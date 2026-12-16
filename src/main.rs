@@ -285,8 +285,13 @@ fn scan_cmd(name: Option<&str>, full: bool) -> Result<()> {
         } else {
             String::new()
         };
+        let chapters = if p.chapters_checked > 0 {
+            format!("; chapters looked for in {} songs, found in {}", p.chapters_checked, p.with_chapters)
+        } else {
+            String::new()
+        };
         format!(
-            "{}: {} folders ({} looked at), {} files ({} read): {} new, {} changed, {} moved, {} missing, {} unreadable, {} errors{waves}",
+            "{}: {} folders ({} looked at), {} files ({} read): {} new, {} changed, {} moved, {} missing, {} unreadable, {} errors{chapters}{waves}",
             p.library, p.folders, p.folders_read, p.files, p.files_read, p.added, p.updated, p.moved, p.missing, p.unreadable, p.errors
         )
     };
