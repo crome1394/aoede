@@ -37,6 +37,7 @@ function draw() {
   chips($('set-palette'), Object.entries(look.PALETTES).map(([id, p]) => [id, p.label, dots(id)]), now.palette,
     (palette) => { look.set({ palette }); draw(); });
   chips($('set-bar'), [['bottom', 'Bottom'], ['top', 'Top']], now.bar, (bar) => { look.set({ bar }); draw(); });
+  chips($('set-seekbar'), [['wave', 'Waveform'], ['plain', 'Plain bar']], player.seekbar(), (kind) => { player.setSeekbar(kind); draw(); });
   $('set-saver').checked = player.saver();
 }
 

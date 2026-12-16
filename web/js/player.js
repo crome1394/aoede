@@ -18,7 +18,10 @@ const savePrefs = () => localStorage.setItem('aoede.player', JSON.stringify(pref
 prefs.volume ??= 1;
 prefs.shuffle ??= false;
 prefs.repeat ??= 'off'; // off | all | one
-prefs.saver ??= false;  // every song as 128 kbit/s Opus, for slow or metered connections
+prefs.saver ??= false;
+prefs.seekbar ??= 'wave'; // wave | plain
+prefs.muted ??= false;
+audio.muted = prefs.muted;  // every song as 128 kbit/s Opus, for slow or metered connections
 audio.volume = prefs.volume;
 
 let queue = [];        // track ids, in play order
@@ -38,6 +41,39 @@ const listeners = new Set();
 export const onChange = (f) => listeners.add(f);
 export const currentId = () => track?.id ?? null;
 export const saver = () => prefs.saver;
+export const seekbar = () => prefs.seekbar;
+
+/// The seek bar as a waveform or a plain bar.
+export function setSeekbar(kind) {
+  prefs.seekbar = kind;
+  savePrefs();
+  $('np-wave').parentElement.classList.toggle('plain', kind === 'plain');
+  if (track) loadWave(track.id);
+}
+
+export function toggleMute() {
+  audio.muted = prefs.muted = !prefs.muted;
+  savePrefs();
+  drawVolume();
+}
+
+function drawVolume() {
+  const v = Math.round(audio.volume * 100);
+  $('np-volume').value = audio.volume;
+  $('np-volume').title = audio.muted ? `Muted (volume ${v}%)` : `Volume ${v}%`;
+  $('np-mute').textContent = audio.muted || v === 0 ? '🔇' : v < 50 ? '🔉' : '🔊';
+  $('np-mute').title = audio.muted ? 'Unmute (M)' : 'Mute (M)';
+}
+
+function setVolume(v) {
+  audio.volume = prefs.volume = Math.round(Math.max(0, Math.min(1, v)) * 100) / 100;
+  if (audio.muted && v > 0) audio.muted = prefs.muted = false;
+  savePrefs();
+  drawVolume();
+}
+
+/// One wheel notch, however the device reports it (lines, pixels, pages).
+const notches = (e) => -Math.sign(e.deltaY || e.deltaX);
 let onInfo = null;
 /// What the bar's info button opens.
 export const setInfo = (f) => { onInfo = f; };
@@ -331,6 +367,13 @@ function toast(text) {
 const wave = { canvas: null, bars: null, id: null, abort: null };
 
 async function loadWave(id) {
+  if (prefs.seekbar === 'plain') {
+    wave.abort?.abort();
+    wave.id = null;
+    wave.bars = null;
+    drawWave();
+    return;
+  }
   if (wave.id === id) return;
   wave.abort?.abort();
   wave.id = id;
@@ -462,11 +505,21 @@ export async function setup() {
   bar.addEventListener('input', () => { dragging = true; $('np-now').textContent = duration(bar.value * 1000); drawWave(); });
   bar.addEventListener('change', () => { dragging = false; seek(Number(bar.value)); });
   const vol = $('np-volume');
-  vol.value = prefs.volume;
-  vol.addEventListener('input', () => {
-    audio.volume = prefs.volume = Number(vol.value);
-    savePrefs();
-  });
+  vol.addEventListener('input', () => setVolume(Number(vol.value)));
+  vol.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    setVolume(audio.volume + notches(e) * 0.05);
+    toast(`Volume ${Math.round(audio.volume * 100)}%`);
+  }, { passive: false });
+  $('np-mute').addEventListener('click', toggleMute);
+  drawVolume();
+  // The wheel over the seek bar: 5 seconds a notch, 30 with Shift.
+  bar.parentElement.addEventListener('wheel', (e) => {
+    if (!track) return;
+    e.preventDefault();
+    skip(notches(e) * (e.shiftKey ? 30 : 5));
+  }, { passive: false });
+  bar.parentElement.classList.toggle('plain', prefs.seekbar === 'plain');
 
   const ul = $('queue-list');
   ul.addEventListener('click', (e) => {

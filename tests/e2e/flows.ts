@@ -211,6 +211,41 @@ await p.waitForFunction(() => {
   return painted > c.width / 3 && gaps > c.width / 5;
 }, { timeout: 15000 }).then(() => check("the seek bar shows a waveform", true)).catch(() => check("the seek bar shows a waveform", false));
 
+// The wheel: over the seek bar it seeks, over the volume it changes the volume.
+const posBefore = seconds((await playing()).now!);
+const wheel = async (sel: string, dy: number) => {
+  const box = (await p.$(sel))!.boundingBox();
+  const b = (await box)!;
+  await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await p.mouse.wheel({ deltaY: dy });
+  await sleep(300);
+};
+await wheel(".np-wave", -100);
+check("wheel up over the seek bar goes forward 5 s", seconds((await playing()).now!) - posBefore >= 4, { posBefore, now: (await playing()).now });
+await wheel("#np-volume", 100);
+await wheel("#np-volume", 100);
+check("wheel down over the volume lowers it", await p.$eval("#np-volume", (v) => (v as HTMLInputElement).value) === "0.9");
+await p.keyboard.press("m");
+check("M mutes", await p.$eval("#np-mute", (b) => b.textContent) === "🔇");
+await p.keyboard.press("m");
+await wheel("#np-volume", -100);
+await wheel("#np-volume", -100);
+
+// Windows keep one size whichever tab is open.
+await p.keyboard.press(",");
+await sleep(200);
+const sizes = [];
+for (const tab of ["appearance", "player"]) {
+  await p.evaluate((t) => (document.querySelector(`#settings [data-tab="${t}"]`) as HTMLElement).click(), tab);
+  sizes.push(await p.$eval("#settings", (d) => `${d.getBoundingClientRect().width}x${d.getBoundingClientRect().height}`));
+}
+check("settings keeps its size across tabs", sizes.every((x) => x === sizes[0]), sizes);
+await p.evaluate(() => [...document.querySelectorAll("#set-seekbar .chip")].find((c) => c.textContent === "Plain bar")!.dispatchEvent(new MouseEvent("click")));
+check("plain seek bar", await p.$eval(".np-wave", (w) => w.classList.contains("plain")));
+await p.evaluate(() => [...document.querySelectorAll("#set-seekbar .chip")].find((c) => c.textContent === "Waveform")!.dispatchEvent(new MouseEvent("click")));
+await p.evaluate(() => (document.querySelector('#settings [data-tab="appearance"]') as HTMLElement).click());
+await p.keyboard.press("Escape");
+
 // Info: the selected song's tags and file; Page Down steps to the next one.
 await p.click(".tl-body");
 await p.keyboard.press("Home");
@@ -222,6 +257,13 @@ await p.evaluate(() => (document.querySelector('#info [data-tab="file"]') as HTM
 const fileFields = await p.$$eval("#info-file .field", (fs) => Object.fromEntries(fs.map((f) => [f.querySelector("span")!.textContent, (f.querySelector("input, textarea") as HTMLInputElement).value])));
 check("the file tab shows location, name and codec", fileFields["Location"]?.endsWith("/Long/01.mp3") && fileFields["File name"] === "01.mp3" && fileFields["Codec"]?.startsWith("mp3"), fileFields);
 await shot("info-file");
+const infoSizes = [];
+for (const tab of ["details", "artwork", "sorting", "file"]) {
+  await p.evaluate((t) => (document.querySelector(`#info [data-tab="${t}"]`) as HTMLElement).click(), tab);
+  infoSizes.push(await p.$eval("#info", (d) => `${d.getBoundingClientRect().width}x${d.getBoundingClientRect().height}`));
+}
+check("info keeps its size across tabs", infoSizes.every((x) => x === infoSizes[0]), infoSizes);
+await p.evaluate(() => (document.querySelector('#info [data-tab="file"]') as HTMLElement).click());
 await p.keyboard.press("PageDown");
 await p.waitForFunction((t) => document.getElementById("info-title")!.textContent !== t, { timeout: 5000 }, first).catch(() => {});
 check("Page Down steps to the next song", (await text("#info-title")) === "Overture", await text("#info-title"));

@@ -153,6 +153,8 @@ h2 { font-size: 1.05rem; margin: 0; }
 .np-wave:has(#np-seek:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 button.tiny { padding: 0 .45rem; font-size: .75rem; line-height: 1.3; border-radius: 1rem; border-color: var(--line); font-style: italic; font-family: Georgia, serif; font-weight: 700; margin-left: .3rem; }
 #np-volume { width: 6rem; accent-color: var(--accent); }
+#np-mute { border-color: transparent; padding: .3rem .4rem; min-width: 2rem; }
+.np-wave.plain { height: 20px; }
 #np-queue { border-color: transparent; }
 #np-saver { font-size: .8rem; padding: .2rem .5rem; border-color: var(--line); color: var(--muted); }
 #np-saver.on { background: var(--select); color: var(--accent); border-color: var(--accent); }
@@ -175,9 +177,13 @@ html.glass body {
 html.glass dialog, html.glass .columns-menu { backdrop-filter: blur(24px) saturate(1.3); }
 
 /* Dialogs with tabs: settings and song info */
-dialog.tabbed { width: min(48rem, 94vw); padding: 0; }
-dialog.tabbed > section { padding: 1rem 1.4rem; max-height: 60vh; overflow: auto; }
-dialog.tabbed > form { padding: 0 1.4rem 1rem; }
+/* One size whichever tab is open: as large as fits the browser window, up
+   to a comfortable reading size; a tab with more in it scrolls inside. */
+dialog.tabbed { width: min(48rem, 94vw); height: min(42rem, 90vh); padding: 0; flex-direction: column; }
+dialog.tabbed[open] { display: flex; }
+dialog.tabbed > section { flex: 1; min-height: 0; padding: 1rem 1.4rem; overflow: auto; }
+dialog.tabbed > .dialog-head, dialog.tabbed > .tabs, dialog.tabbed > .dialog-foot, dialog.tabbed > form { flex: none; }
+dialog.tabbed > form { padding: .6rem 1.4rem 1rem; border-top: 1px solid var(--line); }
 .dialog-head { display: flex; align-items: baseline; gap: .8rem; padding: 1rem 1.4rem .4rem; }
 .tabs { display: flex; gap: .2rem; padding: 0 1.2rem; border-bottom: 1px solid var(--line); }
 .tabs [role="tab"] { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: .45rem .8rem; }

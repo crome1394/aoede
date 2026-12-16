@@ -337,6 +337,8 @@ document.addEventListener('keydown', (e) => {
     $('np-shuffle').click();
   } else if (e.key === 'r' || e.key === 'R') {
     $('np-repeat').click();
+  } else if (e.key === 'm' || e.key === 'M') {
+    player.toggleMute();
   } else if (e.key === 'i' || e.key === 'I') {
     showInfo();
   } else if (e.key === ',') {

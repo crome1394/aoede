@@ -88,6 +88,7 @@
       <input id="np-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position"></div>
     <span id="np-len" class="num"></span>
   </div>
+  <button id="np-mute" type="button" class="quiet" title="Mute (M)" aria-label="Mute">🔊</button>
   <input id="np-volume" type="range" min="0" max="1" step="0.01" aria-label="Volume" title="Volume">
   <button id="np-saver" type="button" class="quiet" title="Data saver">Saver</button>
   <button id="np-queue" type="button" class="quiet" title="Queue (Q)">☰</button>
@@ -109,6 +110,11 @@
   <section data-panel="player" hidden>
     <h3>Play bar</h3>
     <div id="set-bar" class="chips" role="radiogroup" aria-label="Play bar position"></div>
+    <h3>Seek bar</h3>
+    <div id="set-seekbar" class="chips" role="radiogroup" aria-label="Seek bar"></div>
+    <p class="muted small">The waveform shows the song's loud and quiet parts. The plain bar downloads nothing extra.</p>
+    <h3>Mouse wheel</h3>
+    <p class="muted small">Over the seek bar the wheel moves 5 seconds a notch (30 with Shift); over the volume, 5% a notch.</p>
     <h3>Streaming</h3>
     <label class="check"><input id="set-saver" type="checkbox"> Data saver: stream every song as 128 kbit/s Opus
       <span class="muted small">For slow or metered connections, such as away from home.</span></label>
@@ -150,6 +156,7 @@
     <tr><td><kbd>Space</kbd></td><td>Play or pause</td></tr>
     <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Previous and next song</td></tr>
     <tr><td><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Back or forward 10 seconds</td></tr>
+    <tr><td><kbd>M</kbd></td><td>Mute</td></tr>
     <tr><td><kbd>S</kbd> <kbd>R</kbd></td><td>Shuffle; repeat (off, queue, song)</td></tr>
     <tr><td><kbd>I</kbd></td><td>About the selected song (or the one playing); <kbd>PgUp</kbd> <kbd>PgDn</kbd> step through</td></tr>
     <tr><td><kbd>,</kbd></td><td>Settings</td></tr>
