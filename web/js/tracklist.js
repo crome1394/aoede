@@ -9,7 +9,11 @@ const GUESSED = "From the file name: the file's tags have none";
 
 const PAGE = 200;
 
+const TRACKS = 'application/x-aoede-tracks';
+
 export const COLUMNS = [
+  // Only in a plain playlist's view: its order.
+  { key: 'position', label: '№', width: '3.2rem', sort: 'position', num: true, auto: true, title: "The playlist's order", show: (r, i, list) => (list.sort === 'position' ? i + 1 : '') },
   { key: 'track_no', label: '#', width: '3.2rem', sort: 'album', num: true, show: (r) => r.track_no ?? '' },
   { key: 'title', label: 'Title', width: 'minmax(10rem, 3fr)', sort: 'title', guess: 1, show: (r) => r.title },
   { key: 'duration_ms', label: 'Time', width: '5.5rem', sort: 'time', num: true, show: (r) => duration(r.duration_ms) },
@@ -47,9 +51,9 @@ export const NEW_COLUMNS = { 2: ['starred', 'rating', 'plays'] };
 
 export class TrackList {
   // fetchPage(offset, limit) → { total, seconds, rows }
-  constructor(root, { fetchPage, columns, widths, sort, desc, onSort, onColumns, onWidths, onCount, onActivate, onMark }) {
+  constructor(root, { fetchPage, columns, widths, sort, desc, onSort, onColumns, onWidths, onCount, onActivate, onMark, onMenu, onRemove, canReorder, onReorder }) {
     this.fetchPage = fetchPage;
-    Object.assign(this, { onSort, onColumns, onWidths, onCount, onActivate, onMark });
+    Object.assign(this, { onSort, onColumns, onWidths, onCount, onActivate, onMark, onMenu, onRemove, canReorder, onReorder });
     this.widths = { ...(widths ?? {}) }; // column key → pixels, for columns dragged to a size
     this.columns = columns;
     this.sort = sort;
@@ -65,6 +69,14 @@ export class TrackList {
     this.body.addEventListener('keydown', (e) => this.key(e));
     this.rowsEl.addEventListener('mousedown', (e) => this.click(e));
     this.rowsEl.addEventListener('click', (e) => this.mark(e));
+    this.rowsEl.addEventListener('contextmenu', (e) => {
+      const row = e.target.closest('.tl-row');
+      if (!row || !this.onMenu) return;
+      e.preventDefault();
+      this.select(Number(row.dataset.i), false);
+      this.onMenu(this.row(this.selected), this.selected, e.clientX, e.clientY);
+    });
+    this.dragging();
     this.rowsEl.addEventListener('dblclick', () => this.activate());
     this.head.addEventListener('contextmenu', (e) => this.columnsMenu(e));
     this.drawHead();
@@ -79,6 +91,14 @@ export class TrackList {
     this.selected = -1;
     this.body.scrollTop = 0;
     this.load(0);
+  }
+
+  /// Fetch the rows again where they are (a song moved or was removed),
+  /// keeping the scroll position and selection.
+  reload() {
+    this.generation += 1;
+    this.pages = new Map();
+    this.render(true);
   }
 
   get rowHeight() {
@@ -155,7 +175,7 @@ export class TrackList {
     e.preventDefault();
     document.querySelector('.columns-menu')?.remove();
     const menu = el('div', { class: 'columns-menu' });
-    for (const c of COLUMNS) {
+    for (const c of COLUMNS.filter((x) => !x.auto)) {
       const box = el('input', { type: 'checkbox', checked: this.columns.includes(c.key), disabled: c.key === 'title' });
       box.addEventListener('change', () => {
         this.columns = box.checked
@@ -223,6 +243,7 @@ export class TrackList {
       const r = this.row(i);
       const div = el('div', { class: `tl-row${r ? '' : ' loading'}${i === this.selected ? ' sel' : ''}${r && r.id === this.playing ? ' playing' : ''}`, role: 'row' });
       div.dataset.i = i;
+      div.draggable = !!r;
       div.style.gridTemplateColumns = template;
       for (const c of cols) {
         // Names from the file name, not its tags, look different.
@@ -231,7 +252,7 @@ export class TrackList {
           div.append(c.cell(r));
           continue;
         }
-        const cell = el('div', { text: r ? String(c.show(r)) : '·', class: `${c.num ? 'num' : ''}${guessed ? ' guessed' : ''}` });
+        const cell = el('div', { text: r ? String(c.show(r, i, this)) : '·', class: `${c.num ? 'num' : ''}${guessed ? ' guessed' : ''}` });
         if (guessed) cell.title = GUESSED;
         div.append(cell);
       }
@@ -299,6 +320,10 @@ export class TrackList {
   }
 
   key(e) {
+    if (this.moveKey(e)) {
+      e.preventDefault();
+      return;
+    }
     const page = Math.max(1, Math.floor(this.body.clientHeight / this.rowHeight) - 1);
     const moves = {
       ArrowDown: 1, j: 1, ArrowUp: -1, k: -1, PageDown: page, PageUp: -page,
@@ -308,8 +333,64 @@ export class TrackList {
     else if (e.key === 'End') this.select(this.total - 1);
     else if (e.key === 'Enter') this.activate(e.shiftKey ? 'next' : 'play');
     else if (e.key === '+') this.activate('add');
-    else return;
+    else if (e.key === 'Delete' && this.onRemove && this.row(this.selected)) this.onRemove(this.row(this.selected), this.selected);
+    else if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && this.onMenu && this.row(this.selected)) {
+      const row = this.rowsEl.querySelector('.tl-row.sel');
+      const box = (row ?? this.body).getBoundingClientRect();
+      this.onMenu(this.row(this.selected), this.selected, box.left + 40, box.bottom);
+    } else return;
     e.preventDefault();
+  }
+
+  /// Rows drag out as songs (to a playlist in the sidebar), and, in a
+  /// playlist shown in its own order, to a new place in it.
+  dragging() {
+    let over = null;
+    const clear = () => {
+      over?.classList.remove('drop-before', 'drop-after');
+      over = null;
+    };
+    this.rowsEl.addEventListener('dragstart', (e) => {
+      const row = e.target.closest('.tl-row');
+      const r = row && this.row(Number(row.dataset.i));
+      if (!r) return;
+      // Already selected on mouse-down; drawing the rows again now would
+      // take away the row being dragged, which ends the drag.
+      e.dataTransfer.setData(TRACKS, JSON.stringify([r.id]));
+      e.dataTransfer.setData('text/plain', `${r.artist ? `${r.artist} - ` : ''}${r.title}`);
+      e.dataTransfer.effectAllowed = 'copyMove';
+    });
+    this.rowsEl.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer.types.includes(TRACKS) || !this.canReorder?.()) return;
+      const row = e.target.closest('.tl-row');
+      if (!row) return;
+      e.preventDefault();
+      const after = e.offsetY > row.offsetHeight / 2 || e.clientY > row.getBoundingClientRect().top + row.offsetHeight / 2;
+      if (over !== row) clear();
+      over = row;
+      row.classList.toggle('drop-before', !after);
+      row.classList.toggle('drop-after', after);
+    });
+    this.rowsEl.addEventListener('dragleave', (e) => { if (!this.rowsEl.contains(e.relatedTarget)) clear(); });
+    this.rowsEl.addEventListener('drop', (e) => {
+      if (!over) return;
+      e.preventDefault();
+      const to = Number(over.dataset.i) + (over.classList.contains('drop-after') ? 1 : 0);
+      clear();
+      this.onReorder?.(JSON.parse(e.dataTransfer.getData(TRACKS)), to);
+    });
+    this.rowsEl.addEventListener('dragend', clear);
+  }
+
+  /// Alt+↑/↓ in a playlist shown in its own order.
+  moveKey(e) {
+    if (!e.altKey || !(e.key === 'ArrowUp' || e.key === 'ArrowDown') || !this.canReorder?.()) return false;
+    const r = this.row(this.selected);
+    if (!r) return true;
+    const to = e.key === 'ArrowUp' ? this.selected - 1 : this.selected + 2;
+    if (to < 0 || to > this.total) return true;
+    this.onReorder?.([r.id], to, e.key === 'ArrowUp' ? -1 : 1);
+    return true;
   }
 
   focus() {

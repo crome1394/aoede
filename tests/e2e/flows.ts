@@ -449,6 +449,175 @@ await shot("visualizer");
 await p.keyboard.press(" ");
 await p.evaluate(() => { const s = JSON.parse(localStorage.getItem("aoede.player")!); s.visual = "off"; localStorage.setItem("aoede.player", JSON.stringify(s)); });
 
+// ---- Playlists -------------------------------------------------------------
+const sidebarLists = () => texts("#playlists li .name");
+check("starter smart playlists", (await sidebarLists()).includes("Recently added") && (await sidebarLists()).includes("Loved"), await sidebarLists());
+const listRows = () => p.$$eval(".tl-row:not(.loading)", (rs) => rs.map((r) => r.querySelector("div:nth-child(4)")?.textContent ?? ""));
+const titles = () => p.$$eval(".tl-row:not(.loading)", (rs) => rs.map((r) => [...r.children].map((c) => c.textContent).find((t) => /^(Overture|Derezzed|Say You, Say Me|Crazy For You|Converted Tune)$/.test(t!)) ?? ""));
+const openList = async (name: string) => {
+  await p.evaluate((name) => [...document.querySelectorAll("#playlists li")].find((li) => li.querySelector(".name")?.textContent === name)?.dispatchEvent(new MouseEvent("click", { bubbles: true })), name);
+  await sleep(900);
+};
+
+// A new playlist from the + menu.
+await p.click("#pl-new");
+await p.evaluate(() => [...document.querySelectorAll(".menu button")].find((b) => b.textContent === "New playlist…")!.click());
+await p.waitForSelector("#ask[open]");
+await p.$eval("#ask-text", (i) => { (i as HTMLInputElement).value = ""; });
+await p.type("#ask-text", "Workout");
+await p.keyboard.press("Enter");
+await sleep(900);
+check("a new playlist opens, empty", (await text("#pl-head h2")) === "Workout" && (await text("#count")).startsWith("0 songs"), [await text("#pl-head h2"), await text("#count")]);
+
+// P adds the selected song through the picker; dragging a row onto the playlist adds another.
+await p.evaluate(() => { for (const li of document.querySelectorAll("#libs li")) if (li.textContent === "Music") (li as HTMLElement).click(); });
+await sleep(800);
+await p.keyboard.press("/");
+await p.keyboard.type("tron");
+await sleep(800);
+await p.keyboard.press("Enter");
+await p.keyboard.press("p");
+await p.waitForSelector("#pick[open]");
+await p.type("#pick-filter", "work");
+await p.keyboard.press("Enter");
+await sleep(700);
+check("P adds to a playlist", (await text("#np-toast")).startsWith("Added 1 song to “Workout”"), await text("#np-toast"));
+await p.keyboard.press("j");
+await p.evaluate(() => {
+  const dt = new DataTransfer();
+  const row = document.querySelector(".tl-row.sel")!;
+  row.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+  const li = [...document.querySelectorAll("#playlists li")].find((x) => x.querySelector(".name")?.textContent === "Workout")!;
+  li.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+  li.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+});
+await sleep(800);
+check("dragging a song onto a playlist adds it", (await text("#np-toast")).startsWith("Added 1 song"), await text("#np-toast"));
+await p.keyboard.press("j");
+await p.keyboard.press("p");
+await p.waitForSelector("#pick[open]");
+await p.keyboard.press("Enter");
+await sleep(700);
+check("adding a song twice keeps one", (await text("#np-toast")).startsWith("Already in"), await text("#np-toast"));
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await sleep(500);
+await p.keyboard.press("/");
+await p.keyboard.type("crazy");
+await sleep(800);
+await p.keyboard.press("Enter");
+await p.keyboard.press("p");
+await p.waitForSelector("#pick[open]");
+await p.type("#pick-filter", "Workout");
+await p.keyboard.press("Enter");
+await sleep(600);
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await sleep(500);
+
+// In the playlist: its own order, moved with Alt+↓, one taken out with Delete.
+await openList("Workout");
+check("the playlist keeps the order songs were added in", JSON.stringify(await titles()) === JSON.stringify(["Overture", "Derezzed", "Crazy For You"]), await titles());
+check("the order column", (await p.$$eval(".tl-row:not(.loading) > div:first-child", (cs) => cs.map((c) => c.textContent))).join() === "1,2,3");
+await p.click(".tl-body");
+await p.keyboard.press("Home");
+await p.keyboard.down("Alt");
+await p.keyboard.press("ArrowDown");
+await p.keyboard.up("Alt");
+await sleep(800);
+check("Alt+↓ moves a song down", JSON.stringify(await titles()) === JSON.stringify(["Derezzed", "Overture", "Crazy For You"]), await titles());
+check("the moved song stays selected", (await p.$eval(".tl-row.sel", (r) => r.textContent)).includes("Overture"));
+// Dragging a row to the top.
+await p.evaluate(() => {
+  const rows = document.querySelectorAll(".tl-row:not([hidden])");
+  const dt = new DataTransfer();
+  rows[2].dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+  const top = rows[0] as HTMLElement;
+  const box = top.getBoundingClientRect();
+  top.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt, clientY: box.top + 2 }));
+  top.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt, clientY: box.top + 2 }));
+});
+await sleep(900);
+check("dragging a row reorders", JSON.stringify(await titles()) === JSON.stringify(["Crazy For You", "Derezzed", "Overture"]), await titles());
+await shot("playlist");
+await p.click(".tl-body");
+await p.keyboard.press("End");
+await p.keyboard.press("Delete");
+await sleep(900);
+check("Delete takes a song out", JSON.stringify(await titles()) === JSON.stringify(["Crazy For You", "Derezzed"]), await titles());
+check("the footer count follows", (await text("#count")).startsWith("2 songs"), await text("#count"));
+check("the sidebar count follows", (await p.evaluate(() => [...document.querySelectorAll("#playlists li")].find((x) => x.querySelector(".name")?.textContent === "Workout")!.querySelector(".n")!.textContent)) === "2");
+// Right-click menu.
+await p.evaluate(() => {
+  const r = document.querySelector(".tl-row:not([hidden])")!;
+  const b = r.getBoundingClientRect();
+  r.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: b.left + 50, clientY: b.top + 5 }));
+});
+await sleep(300);
+const items = await texts(".menu button");
+check("right-click offers the song's actions", items.includes("Play next") && items.includes("Take out of this playlist") && items.includes("Add to a playlist…"), items);
+await shot("song-menu");
+await p.keyboard.press("Escape");
+check("Esc closes the menu", !(await p.$(".menu")));
+// Playing the playlist from its header.
+await p.evaluate(() => [...document.querySelectorAll("#pl-head button")].find((b) => b.textContent === "▶ Play")!.click());
+await sleep(1500);
+check("Play in the header plays the playlist", (await text("#np-title")) === "Crazy For You", await text("#np-title"));
+await p.keyboard.press(" ");
+
+// A smart playlist: rules, a live count, then its songs.
+await p.click("#pl-new");
+await p.evaluate(() => [...document.querySelectorAll(".menu button")].find((b) => b.textContent === "New smart playlist…")!.click());
+await p.waitForSelector("#smart[open]");
+await p.$eval("#smart-name", (i) => { (i as HTMLInputElement).value = "Tron"; });
+// Rules span every library; these titles are only in the small one.
+const setRule = (i: number, field: string, op: string, value: string) => p.evaluate((i, field, op, value) => {
+  const row = document.querySelectorAll("#smart-rules .rule")[i];
+  const f = row.querySelector("select") as HTMLSelectElement;
+  f.value = field;
+  f.dispatchEvent(new Event("change", { bubbles: true }));
+  const fresh = document.querySelectorAll("#smart-rules .rule")[i];
+  const o = fresh.querySelectorAll("select")[1] as HTMLSelectElement;
+  o.value = op;
+  o.dispatchEvent(new Event("change", { bubbles: true }));
+  const input = document.querySelectorAll("#smart-rules .rule")[i].querySelector("input[type=text]") as HTMLInputElement;
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}, i, field, op, value);
+await setRule(0, "title", "is", "Derezzed");
+await sleep(600);
+check("the editor counts matching songs", (await text("#smart-count")) === "1 song match now" || (await text("#smart-count")) === "1 song matches now", await text("#smart-count"));
+// "Any" of two rules.
+await p.evaluate(() => { const sel = document.querySelector("#smart-rules .group-head select") as HTMLSelectElement; sel.value = "any"; sel.dispatchEvent(new Event("change", { bubbles: true })); });
+await p.evaluate(() => [...document.querySelectorAll("#smart-rules .group.top > .row button")].find((b) => b.textContent === "+ Rule")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+await sleep(100);
+await setRule(1, "title", "starts", "overt");
+await sleep(600);
+check("any-of rules", (await text("#smart-count")) === "2 songs match now", await text("#smart-count"));
+await shot("smart-editor");
+await p.click("#smart-save");
+await sleep(1200);
+check("a smart playlist shows its songs", (await text("#pl-head h2")) === "Tron" && (await text("#count")).startsWith("2 songs"), [await text("#pl-head h2"), await text("#count")]);
+check("smart playlists sort like the library", !(await texts(".tl-head > div")).some((t) => t.startsWith("№")));
+// Rename from the playlist's menu, and delete.
+await p.evaluate(() => [...document.querySelectorAll("#pl-head button")].find((b) => b.textContent === "⋯")!.click());
+await p.evaluate(() => [...document.querySelectorAll(".menu button")].find((b) => b.textContent === "Rename…")!.click());
+await p.waitForSelector("#ask[open]");
+await p.$eval("#ask-text", (i) => { (i as HTMLInputElement).value = ""; });
+await p.type("#ask-text", "Tron bits");
+await p.keyboard.press("Enter");
+await sleep(900);
+check("renaming a playlist", (await text("#pl-head h2")) === "Tron bits" && (await sidebarLists()).includes("Tron bits"), await sidebarLists());
+await p.evaluate(() => [...document.querySelectorAll("#pl-head button")].find((b) => b.textContent === "⋯")!.click());
+await p.evaluate(() => [...document.querySelectorAll(".menu button")].find((b) => b.textContent === "Delete…")!.click());
+await p.waitForSelector("#ask[open]");
+await p.click("#ask-ok");
+await p.waitForFunction(() => ![...document.querySelectorAll("#playlists li .name")].some((n) => n.textContent === "Tron bits"), { timeout: 5000 }).catch(() => {});
+check("deleting a playlist", !(await sidebarLists()).includes("Tron bits") && (await p.$eval("#pl-head", (e) => (e as HTMLElement).hidden)), await sidebarLists());
+await openList("Workout");
+await p.focus("#q");
+await p.keyboard.press("Escape");
+
 // Libraries page.
 await p.evaluate(() => (document.querySelector('[data-page="libraries"]') as HTMLElement).click());
 await sleep(600);

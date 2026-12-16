@@ -57,7 +57,7 @@ button.on { background: var(--accent); color: var(--on-accent); }
 #q:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* Layout */
-.shell { display: grid; grid-template-columns: 12rem minmax(0, 1fr) auto; min-height: 0; }
+.shell { display: grid; grid-template-columns: 14.5rem minmax(0, 1fr) auto; min-height: 0; }
 .side { background: var(--side); border-right: 1px solid var(--line); padding: .5rem 0; overflow: auto; }
 .side h3 { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: .8rem 1rem .3rem; }
 .content { min-width: 0; min-height: 0; display: flex; }
@@ -291,3 +291,59 @@ html.bar-top .player.vis-above { margin-top: 0; margin-bottom: 7rem; }
 .tl-head .grip { position: absolute; top: 0; right: 0; width: 7px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
 .tl-head .grip::after { content: ''; position: absolute; left: 5px; top: 25%; height: 50%; border-left: 1px solid var(--line); }
 .tl-head .grip:hover::after { border-left: 2px solid var(--accent); }
+
+/* ---- Playlists --------------------------------------------------------- */
+.side-head { display: flex; align-items: center; justify-content: space-between; margin-right: .6rem; }
+.side-head button { padding: 0 .45rem; font-size: 1rem; line-height: 1.4; }
+ul.tree li.pl { display: flex; align-items: center; gap: .35rem; }
+ul.tree li.pl .caret { width: .8rem; flex: none; color: var(--muted); font-size: .75rem; cursor: pointer; }
+ul.tree li.pl .icon { flex: none; color: var(--accent); width: 1rem; text-align: center; }
+ul.tree li.pl .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul.tree li.pl .n { flex: none; font-size: .72rem; }
+ul.tree li.empty { cursor: default; padding-left: 1rem; }
+ul.tree li.drop, .tl-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+ul.tree li.drop { background: var(--select); }
+.tl-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.pl-head { display: flex; align-items: center; gap: .5rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.pl-head h2 { margin: 0; font-size: 1.15rem; }
+.pl-title { display: flex; align-items: baseline; gap: .8rem; min-width: 0; }
+
+/* ---- Menus ------------------------------------------------------------- */
+.menu { position: fixed; z-index: 60; min-width: 12rem; max-width: 22rem; padding: .3rem; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
+.menu button { background: none; border: none; color: var(--fg); text-align: left; padding: .35rem .7rem; border-radius: .25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu button:hover:not(:disabled), .menu button:focus { background: var(--accent); color: var(--on-accent); outline: none; }
+.menu button.danger { color: #dc2626; }
+.menu button.danger:hover, .menu button.danger:focus { background: #dc2626; color: #fff; }
+.menu hr { border: none; border-top: 1px solid var(--line); margin: .25rem .2rem; }
+button.danger { background: #dc2626; border-color: #dc2626; color: #fff; }
+
+/* ---- Small windows ----------------------------------------------------- */
+dialog.ask form { display: flex; flex-direction: column; gap: .8rem; min-width: min(26rem, 90vw); }
+dialog.ask h2 { margin: 0; font-size: 1.05rem; }
+dialog input[type="text"], dialog input[type="search"], dialog input[type="number"], dialog input[type="date"], dialog select {
+  font: inherit; padding: .35rem .55rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); }
+.row.end { justify-content: flex-end; }
+dialog.pick-dialog { width: min(26rem, 92vw); }
+dialog.pick-dialog h2 { margin: 0 0 .2rem; font-size: 1.05rem; }
+dialog.pick-dialog input { width: 100%; box-sizing: border-box; }
+.pick-list { list-style: none; margin: .6rem 0; padding: 0; max-height: 18rem; overflow: auto; }
+.pick-list li { display: flex; justify-content: space-between; gap: 1rem; padding: .35rem .6rem; border-radius: .25rem; cursor: pointer; }
+.pick-list li.sel, .pick-list li:hover { background: var(--accent); color: var(--on-accent); }
+.pick-list li.new { color: var(--accent); font-style: italic; }
+.pick-list li.new.sel, .pick-list li.new:hover { color: var(--on-accent); }
+
+/* ---- Smart playlist editor --------------------------------------------- */
+dialog.smart > form { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0; border: 0; }
+dialog.smart section { flex: 1; min-height: 0; overflow: auto; padding: .6rem 1.4rem 1rem; display: flex; flex-direction: column; gap: .8rem; }
+dialog.smart .field { grid-template-columns: 4rem 1fr; }
+.dialog-foot { display: flex; align-items: center; gap: .6rem; padding: .6rem 1.4rem 1rem; border-top: 1px solid var(--line); }
+.group { border-left: 3px solid var(--line); padding: .2rem 0 .2rem .8rem; display: flex; flex-direction: column; gap: .4rem; }
+.group.top { border-left: none; padding-left: 0; }
+.group-head { display: flex; align-items: center; gap: .5rem; }
+.rules { display: flex; flex-direction: column; gap: .4rem; }
+.rule { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.rule input[type="text"] { flex: 1; min-width: 8rem; }
+input.short { width: 5.5rem; }
+.limit { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.check-inline { display: inline-flex; align-items: center; gap: .3rem; }

@@ -4,6 +4,8 @@ import { api, query, n, count, longDuration, el, reveal } from './api.js';
 import { TrackList, DEFAULT_COLUMNS, NEW_COLUMNS } from './tracklist.js';
 import * as marks from './marks.js';
 import { ready } from './signin.js';
+import * as pl from './playlists.js';
+import { menu } from './menu.js';
 import * as libraries from './libraries.js';
 import * as player from './player.js';
 import * as info from './info.js';
@@ -29,6 +31,9 @@ const state = {
   sort: 'artist',
   desc: false,
   columns: DEFAULT_COLUMNS,
+  playlist: null,
+  // The library and plain playlists each keep their own sorting.
+  sorts: {},
   ...saved,
 };
 // Columns added since the columns were chosen are shown once; hiding them
@@ -46,17 +51,27 @@ await ready();
 
 const filter = () => ({
   library: state.library, genre: state.genre, artist: state.artist, album: state.album, q: state.q || null,
+  playlist: state.playlist,
 });
 
 // ---- Songs -------------------------------------------------------------
+
+/// A plain playlist is being shown (it has an order of its own).
+const inList = () => pl.byId(state.playlist)?.kind === 'list';
+const sortContext = () => (inList() ? 'list' : 'library');
+const viewColumns = () => (inList() ? ['position', ...state.columns] : state.columns);
 
 const list = new TrackList($('songs'), {
   columns: state.columns,
   sort: state.sort,
   desc: state.desc,
   fetchPage: (offset, limit) => api(`tracks?${query({ ...filter(), sort: state.sort, desc: state.desc, offset, limit })}`),
-  onSort: (sort, desc) => { Object.assign(state, { sort, desc }); save(); },
-  onColumns: (columns) => { state.columns = columns; save(); },
+  onSort: (sort, desc) => {
+    Object.assign(state, { sort, desc });
+    state.sorts[sortContext()] = { sort, desc };
+    save();
+  },
+  onColumns: (columns) => { state.columns = columns.filter((k) => k !== 'position'); save(); },
   widths: state.widths,
   onWidths: (widths) => { state.widths = { ...widths }; save(); },
   onCount: (total, seconds) => {
@@ -64,7 +79,106 @@ const list = new TrackList($('songs'), {
   },
   onActivate: (row, index, how) => playFromList(row, index, how),
   onMark: (row, change) => markSongs([row.id], change),
+  onMenu: (row, index, x, y) => menu(x, y, songItems(row, index)),
+  onRemove: (row) => { if (inList()) removeFromList(row); },
+  // Dragging and Alt+arrows reorder only a whole playlist in its own order.
+  canReorder: () => inList() && list.sort === 'position' && !list.desc && !state.q && state.genre == null && state.artist == null && state.album == null,
+  onReorder: (ids, to, step) => reorder(ids, to, step),
 });
+
+// ---- Playlists -------------------------------------------------------------
+
+pl.setup({
+  open: (id) => openPlaylist(id),
+  changed: () => { pl.header(state.playlist); showSidebarMarks(); },
+  toast: (text) => player.toast(text),
+  play: (id, shuffle) => playPlaylist(id, shuffle),
+});
+
+/// Shows a playlist, a library, or an artist or album in the library;
+/// `where` replaces the playlist, library and column-browser choices.
+function goTo(where) {
+  Object.assign(state, { playlist: null, library: null, genre: null, artist: null, album: null, ...where });
+  if (state.playlist != null && !pl.byId(state.playlist)) state.playlist = null;
+  const s = state.sorts[sortContext()] ?? (inList() ? { sort: 'position', desc: false } : { sort: 'artist', desc: false });
+  Object.assign(state, s);
+  Object.assign(list, { sort: state.sort, desc: state.desc, columns: viewColumns() });
+  list.drawHead();
+  pl.select(state.playlist);
+  showPage('music');
+  refresh();
+}
+
+const openPlaylist = (id) => goTo({ playlist: id });
+
+async function playPlaylist(id, shuffle) {
+  const p = pl.byId(id);
+  const ids = await api(`tracks/ids?${query({ playlist: id, sort: p?.kind === 'list' ? 'position' : 'artist' })}`);
+  if (!ids.length) return player.toast('This playlist is empty.');
+  if (shuffle && !$('np-shuffle').classList.contains('on')) $('np-shuffle').click();
+  player.start(ids, shuffle ? Math.floor(Math.random() * ids.length) : 0);
+}
+
+async function reorder(ids, to, step) {
+  try {
+    await api(`playlists/${state.playlist}/move`, { method: 'POST', body: JSON.stringify({ ids, at: to }) });
+  } catch (e) {
+    return player.toast(e.message);
+  }
+  // The moved song stays selected where it went.
+  const from = list.selected;
+  const now = step ? from + step : (to > from ? to - 1 : to);
+  list.reload();
+  list.select(now);
+}
+
+async function removeFromList(row) {
+  const name = pl.byId(state.playlist)?.name;
+  try {
+    await api(`playlists/${state.playlist}/remove`, { method: 'POST', body: JSON.stringify({ ids: [row.id] }) });
+  } catch (e) {
+    return player.toast(e.message);
+  }
+  player.toast(`Took “${row.title}” out of “${name}”`);
+  // The page fetched again brings the new total (and the footer's count).
+  const at = list.selected;
+  list.reload();
+  list.select(at >= list.total - 1 ? at - 1 : at);
+  pl.load().then(() => pl.header(state.playlist));
+}
+
+/// Everything that can be done with a song in the list.
+function songItems(row, index) {
+  return [
+    { label: 'Play', action: () => playFromList(row, index, 'play') },
+    { label: 'Play next', action: () => player.playNext([row.id]) },
+    { label: 'Add to the queue', action: () => player.add([row.id]) },
+    '-',
+    { label: 'Add to a playlist…', action: () => pl.addTo([row.id], row.title) },
+    inList() && { label: 'Take out of this playlist', action: () => removeFromList(row) },
+    '-',
+    { label: row.starred ? 'Stop loving' : 'Love', action: () => markSongs([row.id], { starred: !row.starred }) },
+    { label: 'Get info', action: () => showInfo() },
+    '-',
+    row.artist && { label: `Show “${row.album_artist || row.artist}”`, action: () => showIn({ artist: row.album_artist || row.artist }) },
+    row.album && { label: `Show the album “${row.album}”`, action: () => showIn({ artist: row.album_artist, album: row.album }) },
+  ];
+}
+
+/// Leaves any playlist or search to show an artist or album in the library.
+function showIn(where) {
+  state.q = '';
+  $('q').value = '';
+  goTo(where);
+}
+
+// Playlist song counts follow ratings, loves and plays (smart playlists).
+let countsTimer;
+const recount = () => {
+  clearTimeout(countsTimer);
+  countsTimer = setTimeout(() => pl.load().then(() => pl.header(state.playlist)), 1500);
+};
+addEventListener('aoede-track', recount);
 
 /// Loves or rates songs; every view of them follows (see marks.js).
 async function markSongs(ids, change) {
@@ -76,7 +190,21 @@ async function markSongs(ids, change) {
   }
 }
 addEventListener('aoede-track', (e) => list.update(e.detail.ids, e.detail.patch));
-player.onCounted((id) => list.update([id], (r) => ({ plays: r.plays + 1, last_played: Math.floor(Date.now() / 1000) })));
+player.onCounted((id) => {
+  list.update([id], (r) => ({ plays: r.plays + 1, last_played: Math.floor(Date.now() / 1000) }));
+  recount();
+});
+
+/// P: the selected song, or album (album view), or the one playing.
+async function addToPlaylist() {
+  if (state.page === 'music' && state.view === 'albums' && albumAt >= 0) {
+    const a = albumCards[albumAt].album;
+    return pl.addTo(await albumIds(a), a.album || 'this album');
+  }
+  const t = markTarget();
+  const row = state.view === 'songs' && list.selected >= 0 ? list.row(list.selected) : player.current();
+  if (t) pl.addTo([t.id], row?.title ?? 'this song');
+}
 
 /// The song the keys 1–5, 0 and L act on: the selected one in the list,
 /// else the one playing.
@@ -96,7 +224,7 @@ async function playFromList(row, index, how) {
 }
 
 /// Every song of an album, in album order.
-const albumIds = (a) => api(`tracks/ids?${query({ library: state.library, artist: a.artist, album: a.album, sort: 'album' })}`);
+const albumIds = (a) => api(`tracks/ids?${query({ library: state.library, playlist: state.playlist, artist: a.artist, album: a.album, sort: 'album' })}`);
 player.onChange((id) => list.showPlaying(id));
 
 /// Info for the selected song, stepping through the list with Previous and
@@ -250,6 +378,7 @@ $('albums').addEventListener('keydown', (e) => {
 // ---- Wiring ------------------------------------------------------------
 
 function refresh() {
+  pl.header(state.playlist);
   showBrowser();
   if (state.view === 'songs') list.reset();
   else showAlbums();
@@ -271,16 +400,23 @@ function focusMain() {
   }
 }
 
+function showSidebarMarks() {
+  for (const li of document.querySelectorAll('#libs li, .side li[data-page]')) {
+    li.classList.toggle('sel', state.page === 'libraries' ? li.dataset.page === 'libraries'
+      : state.playlist == null && li.dataset.page == null && String(li.entry ?? '') === String(state.library ?? ''));
+  }
+}
+
 function showPage(page) {
   state.page = page;
   save();
   $('page-music').hidden = page !== 'music';
   $('page-libraries').hidden = page !== 'libraries';
-  for (const li of document.querySelectorAll('.side li')) {
-    li.classList.toggle('sel', page === 'libraries' ? li.dataset.page === 'libraries'
-      : li.dataset.page == null && String(li.entry ?? '') === String(state.library ?? ''));
+  showSidebarMarks();
+  if (page === 'libraries') {
+    pl.select(null);
+    libraries.show();
   }
-  if (page === 'libraries') libraries.show();
 }
 
 async function showSidebar() {
@@ -288,11 +424,7 @@ async function showSidebar() {
   const items = [{ id: null, name: 'All music' }, ...libs].map((l) => {
     const li = el('li', { tabIndex: -1, text: l.name });
     li.entry = l.id;
-    li.addEventListener('click', () => {
-      Object.assign(state, { library: l.id, genre: null, artist: null, album: null });
-      showPage('music');
-      refresh();
-    });
+    li.addEventListener('click', () => goTo({ library: l.id }));
     return li;
   });
   $('libs').replaceChildren(...items);
@@ -345,7 +477,7 @@ $('help-button').addEventListener('click', () => $('help').showModal());
 document.addEventListener('keydown', (e) => {
   const typing = e.target.matches('input, textarea, select');
   // An open window (settings, info, help) keeps its keys to itself.
-  if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+  if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open], .menu')) return;
   if (e.key === '/') {
     e.preventDefault();
     $('q').focus();
@@ -385,6 +517,10 @@ document.addEventListener('keydown', (e) => {
     markSongs([markTarget().id], { rating: Number(e.key) });
   } else if ((e.key === 'l' || e.key === 'L') && markTarget()) {
     markSongs([markTarget().id], { starred: !markTarget().starred });
+  } else if (e.key === 'p' || e.key === 'P') {
+    // Not typed into the picker's search box, which it opens.
+    e.preventDefault();
+    addToPlaylist();
   } else if (e.key === 'q' || e.key === 'Q') {
     player.toggleQueue();
   } else if (e.key === 'ArrowLeft' && state.browser && (e.target === list.body || e.target === $('albums'))) {
@@ -393,12 +529,17 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-libraries.setup(() => { showSidebar(); refresh(); });
+libraries.setup(() => { showSidebar(); refresh(); pl.load(); });
 player.setup();
 player.setInfo((id) => info.open(id, null));
 info.setup();
 settings.setup();
 showView();
-await showSidebar();
+await Promise.all([showSidebar(), pl.load()]);
+// A playlist deleted elsewhere: back to all music.
+if (state.playlist != null && !pl.byId(state.playlist)) state.playlist = null;
+Object.assign(list, { columns: viewColumns() });
+list.drawHead();
+pl.select(state.playlist);
 showPage(state.page);
 refresh();

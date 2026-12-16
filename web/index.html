@@ -47,11 +47,15 @@
   <nav class="side" aria-label="Libraries">
     <h3>Library</h3>
     <ul id="libs" class="pick"></ul>
+    <div class="side-head"><h3>Playlists</h3>
+      <button id="pl-new" type="button" class="quiet tiny" title="New playlist, smart playlist or folder" aria-label="New playlist">+</button></div>
+    <ul id="playlists" class="pick tree" aria-label="Playlists"></ul>
     <h3>Manage</h3>
     <ul class="pick"><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li></ul>
   </nav>
   <main class="content">
     <section id="page-music" class="music">
+      <div id="pl-head" class="pl-head" hidden></div>
       <div id="browser" class="browser">
         <div class="col"><h4>Genres</h4><ul class="pick" data-level="genre" tabindex="0"></ul></div>
         <div class="col"><h4>Artists</h4><ul class="pick" data-level="artist" tabindex="0"></ul></div>
@@ -220,6 +224,39 @@
     <form method="dialog"><button>Close</button></form>
   </div>
 </dialog>
+<dialog id="ask" class="ask">
+  <form method="dialog">
+    <h2 id="ask-title"></h2>
+    <input id="ask-text" type="text" spellcheck="false" autocomplete="off">
+    <div class="row end"><button value="cancel" class="quiet" formnovalidate>Cancel</button><button id="ask-ok" value="ok">OK</button></div>
+  </form>
+</dialog>
+<dialog id="pick" class="pick-dialog" aria-label="Add to a playlist">
+  <h2>Add to a playlist</h2>
+  <p id="pick-what" class="muted small"></p>
+  <input id="pick-filter" type="search" placeholder="Find a playlist, or name a new one" spellcheck="false" autocomplete="off" aria-label="Playlist">
+  <ul id="pick-list" class="pick-list"></ul>
+  <form method="dialog" class="row end"><button class="quiet">Cancel</button></form>
+</dialog>
+<dialog id="smart" class="tabbed smart" aria-label="Smart playlist">
+  <form id="smart-form">
+    <div class="dialog-head"><h2 id="smart-heading">New smart playlist</h2></div>
+    <section>
+      <label class="field wide"><span>Name</span><input id="smart-name" type="text" required spellcheck="false"></label>
+      <div id="smart-rules"></div>
+      <div class="limit">
+        <label class="check-inline"><input id="smart-limit-on" type="checkbox"> Limit to</label>
+        <input id="smart-limit-count" type="number" min="0" step="any" class="short" aria-label="How many">
+        <select id="smart-limit-unit" aria-label="Unit"></select>
+        <span>chosen</span>
+        <select id="smart-limit-by" aria-label="Chosen by"></select>
+      </div>
+      <p class="muted small">Smart playlists are always up to date: their songs are picked each time they are shown.</p>
+    </section>
+    <div class="dialog-foot"><span id="smart-count" class="small" aria-live="polite"></span><span class="grow"></span>
+      <button id="smart-cancel" type="button" class="quiet">Cancel</button><button id="smart-save" type="submit">Save</button></div>
+  </form>
+</dialog>
 <dialog id="help">
   <h2>Keyboard</h2>
   <table>
@@ -240,6 +277,10 @@
     <tr><td><kbd>I</kbd></td><td>About the selected song (or the one playing); <kbd>PgUp</kbd> <kbd>PgDn</kbd> step through</td></tr>
     <tr><td><kbd>,</kbd></td><td>Settings</td></tr>
     <tr><td><kbd>Q</kbd></td><td>Show the queue; there <kbd>Enter</kbd> plays, <kbd>Delete</kbd> removes</td></tr>
+    <tr><td><kbd>P</kbd></td><td>Add the selected song (or album) to a playlist</td></tr>
+    <tr><td><kbd>Delete</kbd></td><td>In a playlist: take the selected song out of it</td></tr>
+    <tr><td><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>In a playlist: move the selected song up or down (or drag it)</td></tr>
+    <tr><td><kbd>Menu</kbd> or right-click</td><td>Everything that can be done with a song or playlist</td></tr>
     <tr><td><kbd>B</kbd></td><td>Show or hide the column browser</td></tr>
     <tr><td><kbd>V</kbd></td><td>Switch between songs and albums</td></tr>
     <tr><td><kbd>?</kbd></td><td>This list</td></tr>
