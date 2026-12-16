@@ -131,8 +131,14 @@ AOEDE_HOSTS=music.example.com
 
 ## Upgrades
 
-Run `deploy/push.sh` again. The database is upgraded when the new version
-starts; a database from a newer Aoede is refused rather than guessed at.
+Run `deploy/push.sh` again. `install.sh` first stops Aoede and copies the
+database to `/var/lib/aoede/backups/before-upgrade-<time>.db` (the last
+five are kept). The database is upgraded when the new version starts; a
+database from a newer Aoede is refused rather than guessed at.
+
+To go back: stop Aoede, copy a `before-upgrade-*.db` over
+`/var/lib/aoede/aoede.db` (delete `aoede.db-wal` and `aoede.db-shm`),
+and install the older version.
 
 ## When something is wrong
 
