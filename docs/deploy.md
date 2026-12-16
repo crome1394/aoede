@@ -129,6 +129,19 @@ AOEDE_TRUSTED_PROXIES=192.0.2.1
 AOEDE_HOSTS=music.example.com
 ```
 
+## Changing the port
+
+Settings → Network → Server port. Aoede listens on the new port as well
+as the old, until something (your reverse proxy, or you) has connected on
+the new one; then **Finish** closes the old port. Point the proxy at the
+new port and open it in any firewall before finishing. If you are ever
+locked out, on the server:
+
+```sh
+runuser -u aoede -- aoede network port reset
+systemctl restart aoede
+```
+
 ## Upgrades
 
 Run `deploy/push.sh` again. `install.sh` first stops Aoede and copies the

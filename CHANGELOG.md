@@ -57,6 +57,21 @@ All notable changes to Aoede. The format follows
   and colors (the FreshRSS Android palettes, glass ones included); the play
   bar at the bottom or top; data saver.
 - `Space` always plays or pauses, even after clicking a button.
+- Files without tags get a title, artist and album guessed from the file
+  name (`Artist - Title`, underscores, a trailing site name such as
+  `choons.net` as the album, track numbers and lengths dropped), shown
+  slanted in another color. Nothing is written to the files.
+- Waveforms are kept in the database. A library can have its scans work
+  them out ahead of time, one song at a time at the lowest CPU priority
+  (Libraries & scans → Waveforms, or `aoede library waveforms <name> on`).
+- Settings → Player: a plain seek bar instead of the waveform. The mouse
+  wheel seeks over the seek bar (5 s, 30 s with Shift) and changes the
+  volume over the volume slider; `M` mutes.
+- Settings → Network: how this browser reaches Aoede, a speed check with
+  advice, data saver, and changing the port. The old port stays open until
+  something has connected on the new one, so a change cannot lock you out;
+  `aoede network port reset` goes back to the settings file's port.
+- Settings and info windows keep one size whichever tab is open.
 - Data saver: a per-browser switch that streams every song as 128 kbit/s
   Opus, for listening away from home., hours, size, missing and
   unreadable files, and shows a scan's progress live.

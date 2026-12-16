@@ -30,8 +30,9 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `group.rs` | Album and album-artist grouping, sort keys; run after every scanned folder |
 | `art.rs` | Album art thumbnails (embedded cover, else folder picture), cached in `AOEDE_DATA/art` |
 | `stream.rs` | Sending songs: files as they are with byte ranges, or converted by ffmpeg from a start time |
+| `guess.rs` | Title, artist and album from a file name, for files without tags; stored in `guess_*` columns by `group::regroup` |
 | `info.rs` | Everything about one track for the info window: stored columns, the file now, ffprobe's report |
-| `wave.rs` | Waveforms: ffmpeg decodes to 4 kHz mono, 1,000 loudness bars, cached in `AOEDE_DATA/waves` |
+| `wave.rs` | Waveforms: ffmpeg decodes to 4 kHz mono, 1,000 loudness bars, kept in the `waves` table with the file's time; made on first request, or by scans of libraries with `waveforms` on (after the tag pass, `nice -n 19`) |
 | `library.rs` | Libraries: adding, folders to skip, summaries |
 | `scan.rs` | Scanning a library into the database; progress; the scan lock |
 | `tags.rs` | Reading one file: tags and audio details (lofty, else ffprobe), fingerprint |
@@ -95,6 +96,15 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 - The queue is two settings rows: `queue.tracks` (the ids, written when
   the queue changes) and `queue.place` (current index and position,
   written every 15 s, on pause and when the page closes).
+
+## Listening
+
+`serve::Listeners` holds every open port. Normally one: `AOEDE_ADDR`, with
+the port replaced by `net.port` from the settings table if the page set
+one. Changing the port opens the new one beside the old and counts the
+connections that arrive on it; finishing (allowed only once one has)
+saves `net.port` and closes the rest. Nothing is saved before that, so a
+restart halfway goes back to the old port.
 
 ## Web UI
 
