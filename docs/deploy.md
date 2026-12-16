@@ -104,7 +104,23 @@ AOEDE_ALLOW_FROM=192.0.2.0/24       # your home network
 then `systemctl restart aoede` and open `http://<server>:3050`.
 In Proxmox, also allow TCP 3050 in the container's firewall.
 
-## 4. HTTPS through a reverse proxy
+## 4. Add your music
+
+On the server, as the service user:
+
+```sh
+runuser -u aoede -- aoede library add Music /mnt/music
+runuser -u aoede -- aoede library add Mixes /mnt/mixes --kind mixes
+runuser -u aoede -- aoede library skip Music AudioBooks   # leave a folder out
+runuser -u aoede -- aoede scan                            # or Scan on the page
+```
+
+Scans run only when you start them, and only read the music. Use
+**Full scan** (`aoede scan --full`) after editing tags with another
+program; a normal scan only looks at folders where files were added,
+removed or renamed.
+
+## 5. HTTPS through a reverse proxy
 
 Put Aoede behind a proxy such as Caddy, and tell it who the proxy is:
 

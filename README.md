@@ -50,8 +50,8 @@ For a real installation (Proxmox LXC, music on a NAS, systemd) see
 
 ## Status
 
-Step 0 of the [plan](docs/plan.md): the server runs and deploys, but does
-not show any music yet.
+Step 1 of the [plan](docs/plan.md): libraries are scanned into the
+database; browsing and playing come next.
 
 ## License
 
