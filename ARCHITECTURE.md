@@ -29,6 +29,7 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `browse.rs` | Queries of the library view: song list (filter, sort, page), column browser, albums, search |
 | `group.rs` | Album and album-artist grouping, sort keys; run after every scanned folder |
 | `art.rs` | Album art thumbnails (embedded cover, else folder picture), cached in `AOEDE_DATA/art` |
+| `stream.rs` | Sending songs: files as they are with byte ranges, or converted by ffmpeg from a start time |
 | `library.rs` | Libraries: adding, folders to skip, summaries |
 | `scan.rs` | Scanning a library into the database; progress; the scan lock |
 | `tags.rs` | Reading one file: tags and audio details (lofty, else ffprobe), fingerprint |
@@ -80,11 +81,25 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
   size limits, as pictures come from files anyone could have made) and
   served with an `ETag`.
 
+## Playing
+
+- `GET /api/play/{id}` says how a song will arrive (`direct`, `flac`,
+  `mp3` or `opus`) and where from; `GET /api/stream/{id}` sends it.
+  Whether an MP4 file is AAC or ALAC is asked of ffprobe.
+- A converted stream has no byte positions, so the page seeks by asking
+  for a new stream with `?start=` and adds that start to the element's
+  time. ffmpeg is killed when the browser stops reading (`kill_on_drop`),
+  and a semaphore caps conversions at three.
+- The queue is two settings rows: `queue.tracks` (the ids, written when
+  the queue changes) and `queue.place` (current index and position,
+  written every 15 s, on pause and when the page closes).
+
 ## Web UI
 
 Plain ES modules in `web/js/`, no build step: `api.js` (fetch and small
 helpers), `tracklist.js` (the song list), `libraries.js` (libraries and
-scans page), `main.js` (state, sidebar, browser, albums, keys). The page's
+scans page), `main.js` (state, sidebar, browser, albums, keys), `player.js` (queue,
+now-playing bar, Media Session, queue panel). The page's
 view (filters, sort, columns) is kept in `localStorage`.
 
 ## Security

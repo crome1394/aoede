@@ -37,7 +37,19 @@ All notable changes to Aoede. The format follows
   in CD1/CD2 folders are one album, tracks borrow a missing album artist
   from their album mates, and "Band feat. Guest" files under Band.
   Unknown artists and albums sort last.
-- The libraries and scan page is under **Libraries & scans**., hours, size, missing and
+- The libraries and scan page is under **Libraries & scans**.
+- Playing. Files browsers can play are streamed as they are, with instant
+  seeking; others are converted as they play (ALAC, AIFF, APE and WavPack
+  to FLAC, nothing lost; WMA and other lossy formats to MP3), and seeking
+  in those restarts the conversion at that time. At most three
+  conversions run at once.
+- A now-playing bar (shuffle, repeat off/queue/song, seek, volume), media
+  keys and lock-screen controls, and a queue panel (`Q`). `Enter` plays the
+  songs shown from the selected one, `Shift+Enter` plays a song or album
+  next, `+` adds it to the end. The queue is kept on the server: a reload
+  or another browser carries on paused at the same place.
+- Data saver: a per-browser switch that streams every song as 128 kbit/s
+  Opus, for listening away from home., hours, size, missing and
   unreadable files, and shows a scan's progress live.
 - `tools/survey.py`: a read-only check of a music folder for damaged files,
   with tags and audio details.
