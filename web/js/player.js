@@ -1,0 +1,418 @@
+// Playing: the queue, the now-playing bar, media keys and the queue panel.
+//
+// The queue lives on the server (track ids and the place in it), so a
+// reload or another browser carries on where you left off. A song the
+// browser cannot play is converted by the server as it streams; such a
+// stream cannot be jumped about in, so seeking asks for a new stream that
+// starts at the chosen time (`?start=`), and `offset` remembers where
+// that stream began.
+
+import { api, duration, el, reveal } from './api.js';
+
+const $ = (id) => document.getElementById(id);
+const audio = new Audio();
+audio.preload = 'auto';
+
+const prefs = JSON.parse(localStorage.getItem('aoede.player') || '{}');
+const savePrefs = () => localStorage.setItem('aoede.player', JSON.stringify(prefs));
+prefs.volume ??= 1;
+prefs.shuffle ??= false;
+prefs.repeat ??= 'off'; // off | all | one
+audio.volume = prefs.volume;
+
+let queue = [];        // track ids, in play order
+let unshuffled = null; // the order before shuffling, while shuffle is on
+let at = -1;           // index in queue of the current song
+let track = null;      // the current song's details
+let converted = false;
+let offset = 0;        // seconds into the song where the current stream starts
+let pendingStart = 0;  // a place to start from once play is pressed (after a reload)
+let loaded = false;    // whether audio.src is the current song
+let failures = 0;
+let lastSaved = 0;
+const listeners = new Set();
+
+/// Called with the current track id whenever it changes.
+export const onChange = (f) => listeners.add(f);
+export const currentId = () => track?.id ?? null;
+
+const now = () => offset + (audio.currentTime || 0);
+const length = () => (track?.duration_ms ? track.duration_ms / 1000 : (Number.isFinite(audio.duration) ? audio.duration : 0));
+
+// ---- Queue ---------------------------------------------------------------
+
+function saveQueue() {
+  api('queue', { method: 'PUT', body: JSON.stringify({ tracks: queue, current: Math.max(at, 0), position_ms: Math.round(now() * 1000) }) })
+    .catch((e) => console.error(e));
+}
+
+function savePlace(keepalive = false) {
+  lastSaved = Date.now();
+  const body = JSON.stringify({ current: Math.max(at, 0), position_ms: Math.round((loaded ? now() : pendingStart) * 1000) });
+  fetch('api/queue/position', { method: 'PUT', body, keepalive, headers: { 'content-type': 'application/json' } }).catch(() => {});
+}
+
+function shuffled(ids) {
+  const a = ids.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/// Plays `ids` from `index`, replacing the queue.
+export function start(ids, index) {
+  unshuffled = null;
+  queue = ids.slice();
+  at = Math.max(0, Math.min(index, queue.length - 1));
+  if (prefs.shuffle) shuffleUpcoming();
+  saveQueue();
+  load(at, 0, true);
+}
+
+/// Puts songs right after the current one.
+export function playNext(ids) {
+  if (!queue.length) return start(ids, 0);
+  queue.splice(at + 1, 0, ...ids);
+  unshuffled?.push(...ids);
+  saveQueue();
+  drawQueue();
+  toast(ids.length === 1 ? 'Plays next' : `${ids.length} songs play next`);
+}
+
+/// Puts songs at the end of the queue.
+export function add(ids) {
+  if (!queue.length) return start(ids, 0);
+  queue.push(...ids);
+  unshuffled?.push(...ids);
+  saveQueue();
+  drawQueue();
+  toast(ids.length === 1 ? 'Added to the queue' : `${ids.length} songs added to the queue`);
+}
+
+function shuffleUpcoming() {
+  unshuffled = queue.slice();
+  queue = [...queue.slice(0, at + 1), ...shuffled(queue.slice(at + 1))];
+}
+
+function setShuffle(on) {
+  prefs.shuffle = on;
+  savePrefs();
+  if (on) shuffleUpcoming();
+  else if (unshuffled) {
+    // Back to the order the songs were queued in, carrying on from the current one.
+    const id = queue[at];
+    queue = unshuffled;
+    unshuffled = null;
+    at = Math.max(0, queue.indexOf(id));
+  }
+  saveQueue();
+  drawControls();
+  drawQueue();
+}
+
+function cycleRepeat() {
+  prefs.repeat = { off: 'all', all: 'one', one: 'off' }[prefs.repeat];
+  savePrefs();
+  drawControls();
+}
+
+// ---- Playing -------------------------------------------------------------
+
+async function load(index, startAt, play) {
+  const id = queue[index];
+  if (id == null) return;
+  at = index;
+  let info;
+  try {
+    info = await api(`play/${id}`);
+  } catch (e) {
+    const message = `This song is no longer in the library (${e.message}).`;
+    // After a reload nothing plays by itself, not even the next song.
+    return play ? failed(message) : toast(message);
+  }
+  if (queue[at] !== id) return; // something else was chosen meanwhile
+  track = info.track;
+  converted = info.converted;
+  loaded = false;
+  pendingStart = startAt;
+  drawTrack();
+  drawQueue();
+  for (const f of listeners) f(track.id);
+  if (play) begin(startAt);
+  else {
+    audio.removeAttribute('src');
+    audio.load();
+    drawTime();
+  }
+}
+
+/// Points the audio element at the song, from `t` seconds.
+function begin(t) {
+  const base = `api/stream/${track.id}`;
+  loaded = true;
+  if (converted) {
+    offset = t;
+    audio.src = t > 0 ? `${base}?start=${t.toFixed(3)}` : base;
+  } else {
+    offset = 0;
+    audio.src = base;
+    if (t > 0) audio.addEventListener('loadedmetadata', () => { audio.currentTime = t; }, { once: true });
+  }
+  audio.play().catch((e) => { if (e.name !== 'AbortError') console.error(e); });
+}
+
+export function toggle() {
+  if (!track) {
+    if (queue.length) load(Math.max(at, 0), 0, true);
+    return;
+  }
+  if (!loaded) begin(pendingStart);
+  else if (audio.paused) audio.play();
+  else audio.pause();
+}
+
+export function seek(t) {
+  if (!track) return;
+  t = Math.max(0, Math.min(length() || t, t));
+  if (!loaded) {
+    pendingStart = t;
+    drawTime();
+  } else if (converted) {
+    const playing = !audio.paused;
+    begin(t);
+    if (!playing) audio.pause();
+  } else {
+    audio.currentTime = t;
+  }
+}
+
+export const skip = (seconds) => seek(now() + seconds);
+
+export function next(auto = false) {
+  if (auto && prefs.repeat === 'one') return load(at, 0, true);
+  if (at + 1 < queue.length) return load(at + 1, 0, true);
+  if (prefs.repeat === 'all' && queue.length) return load(0, 0, true);
+  if (auto) {
+    // The end of the queue: stop on the last song, ready to play it again.
+    audio.pause();
+    loaded = false;
+    pendingStart = 0;
+    drawControls();
+    drawTime();
+    savePlace();
+  }
+}
+
+export function previous() {
+  if (now() > 3 || at <= 0) return seek(0);
+  load(at - 1, 0, true);
+}
+
+function failed(message) {
+  failures += 1;
+  toast(message);
+  // Moves on, unless every song tried in a row has failed: then something is
+  // wrong with the server, and trying the whole queue would not help.
+  if (failures < 5) setTimeout(() => next(true), 1500);
+}
+
+audio.addEventListener('ended', () => next(true));
+audio.addEventListener('playing', () => { failures = 0; });
+audio.addEventListener('error', () => {
+  if (!loaded || !audio.getAttribute('src')) return;
+  loaded = false;
+  failed(`Could not play “${track?.title ?? 'this song'}”.`);
+});
+audio.addEventListener('timeupdate', () => {
+  drawTime();
+  if (Date.now() - lastSaved > 15000) savePlace();
+});
+for (const e of ['play', 'pause']) {
+  audio.addEventListener(e, () => {
+    drawControls();
+    savePlace();
+  });
+}
+addEventListener('pagehide', () => { if (track) savePlace(true); });
+
+// ---- Now-playing bar -----------------------------------------------------
+
+function drawTrack() {
+  $('np-title').textContent = track.title;
+  $('np-artist').textContent = [track.artist, track.album].filter(Boolean).join(' — ');
+  $('np-art').replaceChildren(track.has_art
+    ? el('img', { src: `api/art/${track.id}?size=64`, alt: '' })
+    : el('span', { text: '♪' }));
+  $('np-conv').hidden = !converted;
+  document.title = `${track.title}${track.artist ? ` — ${track.artist}` : ''} · Aoede`;
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      artwork: track.has_art ? [200, 400, 600].map((s) => ({ src: new URL(`api/art/${track.id}?size=${s}`, location.href).href, sizes: `${s}x${s}`, type: 'image/jpeg' })) : [],
+    });
+  }
+  drawControls();
+}
+
+function drawControls() {
+  const playing = loaded && !audio.paused;
+  $('np-play').textContent = playing ? '❚❚' : '▶';
+  $('np-play').title = playing ? 'Pause (Space)' : 'Play (Space)';
+  $('np-shuffle').classList.toggle('on', prefs.shuffle);
+  $('np-repeat').classList.toggle('on', prefs.repeat !== 'off');
+  $('np-repeat').textContent = prefs.repeat === 'one' ? '↻1' : '↻';
+  $('np-repeat').title = { off: 'Repeat: off', all: 'Repeat: the whole queue', one: 'Repeat: this song' }[prefs.repeat];
+  $('player').classList.toggle('idle', !track);
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+}
+
+let dragging = false;
+
+function drawTime() {
+  const t = loaded ? now() : pendingStart;
+  const len = length();
+  $('np-now').textContent = duration(t * 1000);
+  $('np-len').textContent = len ? duration(len * 1000) : '';
+  if (!dragging) {
+    $('np-seek').max = len || 0;
+    $('np-seek').value = t;
+  }
+  if ('mediaSession' in navigator && len && loaded) {
+    try {
+      navigator.mediaSession.setPositionState({ duration: len, position: Math.min(t, len), playbackRate: 1 });
+    } catch { /* position briefly past a rounded length */ }
+  }
+}
+
+function toast(text) {
+  const t = $('np-toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, 3000);
+}
+
+// ---- Queue panel ---------------------------------------------------------
+
+const SHOWN = 200;
+
+export function toggleQueue() {
+  $('queue').hidden = !$('queue').hidden;
+  prefs.queueOpen = !$('queue').hidden;
+  savePrefs();
+  drawQueue();
+  if (!$('queue').hidden) $('queue-list').focus();
+}
+
+let queueGeneration = 0;
+
+async function drawQueue() {
+  if ($('queue').hidden) return;
+  const generation = ++queueGeneration;
+  const ids = queue.slice(Math.max(at, 0), Math.max(at, 0) + SHOWN);
+  const rows = ids.length ? await api(`tracks/by-id?ids=${ids.join(',')}`).catch(() => []) : [];
+  if (generation !== queueGeneration) return;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const ul = $('queue-list');
+  ul.replaceChildren(...ids.map((id, k) => {
+    const r = byId.get(id);
+    const li = el('li', { tabIndex: -1, class: k === 0 && track ? 'current' : '' },
+      el('span', { class: 'q-title', text: r?.title ?? 'Not in the library' }),
+      el('span', { class: 'q-by', text: r ? `${r.artist}${r.duration_ms ? ` · ${duration(r.duration_ms)}` : ''}` : '' }),
+      el('button', { type: 'button', class: 'quiet q-remove', title: 'Remove from the queue (Delete)', text: '×' }));
+    li.dataset.at = Math.max(at, 0) + k;
+    return li;
+  }));
+  const rest = queue.length - Math.max(at, 0) - ids.length;
+  $('queue-more').textContent = rest > 0 ? `and ${rest.toLocaleString()} more` : '';
+  $('queue-count').textContent = queue.length ? `${(queue.length - Math.max(at, 0)).toLocaleString()} to play` : 'Empty';
+}
+
+function remove(index) {
+  if (index === at) return; // the playing song stays; skip it instead
+  const [id] = queue.splice(index, 1);
+  if (unshuffled) unshuffled.splice(unshuffled.indexOf(id), 1);
+  if (index < at) at -= 1;
+  saveQueue();
+  drawQueue();
+}
+
+function clearUpcoming() {
+  const kept = queue.slice(0, at + 1);
+  if (unshuffled) unshuffled = unshuffled.filter((id) => kept.includes(id));
+  queue = kept;
+  saveQueue();
+  drawQueue();
+}
+
+// ---- Setup ---------------------------------------------------------------
+
+export async function setup() {
+  $('np-play').addEventListener('click', toggle);
+  $('np-next').addEventListener('click', () => next());
+  $('np-prev').addEventListener('click', previous);
+  $('np-shuffle').addEventListener('click', () => setShuffle(!prefs.shuffle));
+  $('np-repeat').addEventListener('click', cycleRepeat);
+  $('np-queue').addEventListener('click', toggleQueue);
+  const bar = $('np-seek');
+  bar.addEventListener('input', () => { dragging = true; $('np-now').textContent = duration(bar.value * 1000); });
+  bar.addEventListener('change', () => { dragging = false; seek(Number(bar.value)); });
+  const vol = $('np-volume');
+  vol.value = prefs.volume;
+  vol.addEventListener('input', () => {
+    audio.volume = prefs.volume = Number(vol.value);
+    savePrefs();
+  });
+
+  const ul = $('queue-list');
+  ul.addEventListener('click', (e) => {
+    const li = e.target.closest('li');
+    if (!li) return;
+    if (e.target.closest('.q-remove')) remove(Number(li.dataset.at));
+    else li.focus();
+  });
+  ul.addEventListener('dblclick', (e) => {
+    const li = e.target.closest('li');
+    if (li && !e.target.closest('.q-remove')) load(Number(li.dataset.at), 0, true);
+  });
+  ul.addEventListener('keydown', (e) => {
+    const items = [...ul.children];
+    const i = items.indexOf(document.activeElement);
+    const move = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
+    if (move) {
+      const li = items[Math.max(0, Math.min(items.length - 1, (i < 0 ? -1 : i) + move))];
+      li?.focus();
+      if (li) reveal(ul, li);
+    } else if (e.key === 'Enter' && i >= 0) load(Number(items[i].dataset.at), 0, true);
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && i >= 0) {
+      remove(Number(items[i].dataset.at));
+      setTimeout(() => (ul.children[i] ?? ul.lastElementChild)?.focus(), 50);
+    } else return;
+    e.preventDefault();
+  });
+  $('queue-clear').addEventListener('click', clearUpcoming);
+
+  if ('mediaSession' in navigator) {
+    const actions = {
+      play: toggle, pause: toggle, nexttrack: () => next(), previoustrack: previous,
+      seekbackward: () => skip(-10), seekforward: () => skip(10), seekto: (d) => seek(d.seekTime),
+    };
+    for (const [action, f] of Object.entries(actions)) {
+      try { navigator.mediaSession.setActionHandler(action, f); } catch { /* not supported here */ }
+    }
+  }
+
+  $('queue').hidden = !prefs.queueOpen;
+  drawControls();
+  // Carry on from the last visit, paused at the same place.
+  const saved = await api('queue').catch(() => null);
+  if (saved?.tracks?.length) {
+    queue = saved.tracks;
+    at = Math.min(saved.current, queue.length - 1);
+    await load(at, saved.position_ms / 1000, false);
+  }
+}

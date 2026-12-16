@@ -24,7 +24,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
-body { display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
+body { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
 [hidden] { display: none !important; }
 .muted { color: var(--muted); }
 .grow { flex: 1; }
@@ -53,7 +53,7 @@ button.on { background: var(--accent); color: var(--on-accent); }
 #q:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* Layout */
-.shell { display: grid; grid-template-columns: 12rem 1fr; min-height: 0; }
+.shell { display: grid; grid-template-columns: 12rem minmax(0, 1fr) auto; min-height: 0; }
 .side { background: var(--side); border-right: 1px solid var(--line); padding: .5rem 0; overflow: auto; }
 .side h3 { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: .8rem 1rem .3rem; }
 .content { min-width: 0; min-height: 0; display: flex; }
@@ -90,6 +90,8 @@ ul.pick:focus li.sel .n { color: inherit; }
 .tl-row.sel { background: var(--select); color: var(--select-fg); }
 .tl-body:focus .tl-row.sel { background: var(--accent); color: var(--on-accent); }
 .tl-row.loading > div { color: transparent; }
+.tl-row.playing { color: var(--accent); font-weight: 600; }
+.tl-row.playing > div:first-child::before { content: "♪ "; }
 .tl-empty { padding: 2rem; text-align: center; color: var(--muted); }
 .columns-menu { position: fixed; z-index: 10; background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; padding: .4rem 0; box-shadow: 0 4px 16px #0003; }
 .columns-menu label { display: block; padding: .2rem .9rem; white-space: nowrap; }
@@ -113,6 +115,42 @@ h2 { font-size: 1.05rem; margin: 0; }
 .libraries td.path { white-space: normal; word-break: break-all; color: var(--muted); }
 .libraries .num { text-align: right; }
 #progress { min-height: 1.3em; margin: .6rem 0 0; }
+
+/* Queue panel */
+.queue { width: 20rem; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--side); }
+.queue .row { padding: .4rem .6rem .4rem 1rem; gap: .5rem; }
+.queue h3 { margin: 0; font-size: .9rem; }
+#queue-list { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; outline: none; }
+#queue-list li { display: grid; grid-template-columns: 1fr auto; padding: .3rem .4rem .3rem 1rem; cursor: default; outline: none; }
+#queue-list li .q-title, #queue-list li .q-by { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; grid-column: 1; }
+#queue-list li .q-by { font-size: .8rem; color: var(--muted); }
+#queue-list li .q-remove { grid-column: 2; grid-row: 1 / 3; align-self: center; padding: 0 .5rem; border: 0; visibility: hidden; }
+#queue-list li:hover .q-remove, #queue-list li:focus .q-remove { visibility: visible; }
+#queue-list li.current { color: var(--accent); font-weight: 600; }
+#queue-list li:focus { background: var(--accent); color: var(--on-accent); }
+#queue-list li:focus .q-by, #queue-list li:focus .q-remove { color: inherit; }
+#queue-more { margin: .3rem 1rem .6rem; font-size: .85rem; }
+
+/* Now-playing bar */
+.player { position: relative; display: flex; align-items: center; gap: 1rem; padding: .45rem 1rem; border-top: 1px solid var(--line); background: var(--panel); }
+.np-art { width: 48px; height: 48px; flex: none; border-radius: .25rem; background: var(--side); display: grid; place-items: center; color: var(--muted); font-size: 1.4rem; overflow: hidden; }
+.np-art img { width: 100%; height: 100%; object-fit: cover; }
+.np-what { width: 18rem; min-width: 0; flex: 0 1 auto; }
+.np-title, .np-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-title { font-weight: 600; }
+.np-artist { font-size: .85rem; }
+.badge { font-size: .7rem; border: 1px solid var(--line); border-radius: .3rem; padding: 0 .3rem; color: var(--muted); }
+.np-controls { display: flex; gap: .25rem; align-items: center; }
+.np-controls button { min-width: 2.2rem; padding: .3rem .5rem; }
+.np-controls button.quiet { border-color: transparent; }
+.np-controls button.quiet.on { background: var(--select); color: var(--accent); }
+#np-play { min-width: 2.8rem; }
+.np-time { flex: 1; display: flex; align-items: center; gap: .6rem; min-width: 8rem; font-size: .85rem; color: var(--muted); }
+#np-seek { flex: 1; min-width: 0; accent-color: var(--accent); }
+#np-volume { width: 6rem; accent-color: var(--accent); }
+#np-queue { border-color: transparent; }
+.player.idle .np-controls, .player.idle .np-time { opacity: .5; }
+.toast { position: absolute; bottom: calc(100% + .6rem); left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: .4rem .9rem; border-radius: .4rem; font-size: .9rem; box-shadow: 0 4px 16px #0003; white-space: nowrap; }
 
 dialog { border: 1px solid var(--line); border-radius: .5rem; background: var(--panel); color: var(--fg); padding: 1rem 1.4rem; }
 dialog::backdrop { background: #0005; }

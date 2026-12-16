@@ -58,7 +58,36 @@
         <code>runuser -u aoede -- aoede library add &lt;name&gt; &lt;folder&gt;</code>.</p>
     </section>
   </main>
+  <aside id="queue" class="queue" hidden aria-label="Queue">
+    <div class="row"><h3>Queue</h3><span id="queue-count" class="muted"></span><span class="grow"></span>
+      <button id="queue-clear" type="button" class="quiet" title="Take every song after the current one off the queue">Clear</button></div>
+    <ul id="queue-list" tabindex="0"></ul>
+    <p id="queue-more" class="muted"></p>
+  </aside>
 </div>
+<footer id="player" class="player idle">
+  <div id="np-art" class="np-art"><span>♪</span></div>
+  <div class="np-what">
+    <div id="np-title" class="np-title">Nothing playing</div>
+    <div class="np-artist"><span id="np-artist" class="muted">Choose a song and press Enter</span>
+      <span id="np-conv" class="badge" hidden title="This file is converted by the server as it plays">converted</span></div>
+  </div>
+  <div class="np-controls">
+    <button id="np-shuffle" type="button" class="quiet" title="Shuffle (S)">⤨</button>
+    <button id="np-prev" type="button" class="quiet" title="Previous ([)">⏮</button>
+    <button id="np-play" type="button" title="Play (Space)">▶</button>
+    <button id="np-next" type="button" class="quiet" title="Next (])">⏭</button>
+    <button id="np-repeat" type="button" class="quiet" title="Repeat (R)">↻</button>
+  </div>
+  <div class="np-time">
+    <span id="np-now" class="num">0:00</span>
+    <input id="np-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position">
+    <span id="np-len" class="num"></span>
+  </div>
+  <input id="np-volume" type="range" min="0" max="1" step="0.01" aria-label="Volume" title="Volume">
+  <button id="np-queue" type="button" class="quiet" title="Queue (Q)">☰</button>
+  <div id="np-toast" class="toast" role="status" hidden></div>
+</footer>
 <dialog id="help">
   <h2>Keyboard</h2>
   <table>
@@ -66,7 +95,14 @@
     <tr><td><kbd>↑</kbd> <kbd>↓</kbd> or <kbd>K</kbd> <kbd>J</kbd></td><td>Move in the list</td></tr>
     <tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd></td><td>Move a page, to the top, to the end</td></tr>
     <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Between the browser's columns and the song list</td></tr>
-    <tr><td><kbd>Enter</kbd></td><td>Open the selected album or browser entry</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td>Play the songs shown, from the selected one; open the selected album or browser entry</td></tr>
+    <tr><td><kbd>Shift</kbd> <kbd>Enter</kbd></td><td>Play the selected song (or album) next</td></tr>
+    <tr><td><kbd>+</kbd></td><td>Add the selected song (or album) to the end of the queue</td></tr>
+    <tr><td><kbd>Space</kbd></td><td>Play or pause</td></tr>
+    <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Previous and next song</td></tr>
+    <tr><td><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Back or forward 10 seconds</td></tr>
+    <tr><td><kbd>S</kbd> <kbd>R</kbd></td><td>Shuffle; repeat (off, queue, song)</td></tr>
+    <tr><td><kbd>Q</kbd></td><td>Show the queue; there <kbd>Enter</kbd> plays, <kbd>Delete</kbd> removes</td></tr>
     <tr><td><kbd>B</kbd></td><td>Show or hide the column browser</td></tr>
     <tr><td><kbd>V</kbd></td><td>Switch between songs and albums</td></tr>
     <tr><td><kbd>?</kbd></td><td>This list</td></tr>

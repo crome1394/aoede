@@ -37,6 +37,8 @@ def music(root):
     tone(root, "Tron/CD2/01.mp3", 450, 15, title="Derezzed", artist="Daft Punk", album="TRON: Legacy (Disc 2)", genre="Soundtrack", date="2010", track="1", disc="2")
     tone(root, "Long/01.mp3", 550, 5, title="A song with a title long enough to need cutting off in every column it appears in",
          artist="An Artist Whose Name Goes On And On Past Any Column Width", album="An Album Name So Long That No Column Could Ever Hold All Of It (Special Deluxe Remastered Edition)", genre="Soundtrack")
+    # WMA: browsers cannot play it, so the server converts it as it streams.
+    tone(root, "Old/01.wma", 520, 90, title="Converted Tune", artist="Old Rips", album="Old Rips", genre="Rock", track="1")
     tone(root, "Mixes/DJ Scorch - The best of Forever Hardcore part 1.mp3", 500, 60)
     (root / "Tron/CD1/cover.png").write_bytes(png(300, 300, (30, 60, 160)))
     (root / "Hits/folder.png").write_bytes(png(300, 300, (190, 24, 93)))

@@ -155,7 +155,7 @@ export class TrackList {
     const rows = [];
     for (let i = first; i < last; i++) {
       const r = this.row(i);
-      const div = el('div', { class: `tl-row${r ? '' : ' loading'}${i === this.selected ? ' sel' : ''}`, role: 'row' });
+      const div = el('div', { class: `tl-row${r ? '' : ' loading'}${i === this.selected ? ' sel' : ''}${r && r.id === this.playing ? ' playing' : ''}`, role: 'row' });
       div.dataset.i = i;
       div.style.gridTemplateColumns = template;
       for (const c of cols) div.append(el('div', { text: r ? String(c.show(r)) : '·', class: c.num ? 'num' : '' }));
@@ -184,9 +184,15 @@ export class TrackList {
     if (row) this.select(Number(row.dataset.i), false);
   }
 
-  activate() {
+  activate(how = 'play') {
     const r = this.row(this.selected);
-    if (r) this.onActivate?.(r, this.selected);
+    if (r) this.onActivate?.(r, this.selected, how);
+  }
+
+  /// Marks the row of the song that is playing.
+  showPlaying(id) {
+    this.playing = id;
+    this.render(true);
   }
 
   key(e) {
@@ -197,7 +203,8 @@ export class TrackList {
     if (e.key in moves) this.select((this.selected < 0 ? -1 : this.selected) + moves[e.key]);
     else if (e.key === 'Home') this.select(0);
     else if (e.key === 'End') this.select(this.total - 1);
-    else if (e.key === 'Enter') this.activate();
+    else if (e.key === 'Enter') this.activate(e.shiftKey ? 'next' : 'play');
+    else if (e.key === '+') this.activate('add');
     else return;
     e.preventDefault();
   }

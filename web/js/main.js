@@ -3,6 +3,7 @@
 import { api, query, n, count, longDuration, el, reveal } from './api.js';
 import { TrackList, DEFAULT_COLUMNS } from './tracklist.js';
 import * as libraries from './libraries.js';
+import * as player from './player.js';
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ['genre', 'artist', 'album'];
@@ -43,8 +44,22 @@ const list = new TrackList($('songs'), {
   onCount: (total, seconds) => {
     if (state.view === 'songs') $('count').textContent = `${count(total, 'song')}, ${longDuration(seconds)}`;
   },
-  onActivate: () => { $('count').textContent = 'Playing arrives in the next step of the plan.'; },
+  onActivate: (row, index, how) => playFromList(row, index, how),
 });
+
+/// Enter plays every song in the view, in its order, from the chosen one;
+/// Shift+Enter and + queue just the chosen song.
+async function playFromList(row, index, how) {
+  if (how === 'next') return player.playNext([row.id]);
+  if (how === 'add') return player.add([row.id]);
+  const ids = await api(`tracks/ids?${query({ ...filter(), sort: state.sort, desc: state.desc })}`);
+  const at = ids[index] === row.id ? index : ids.indexOf(row.id);
+  player.start(ids, Math.max(0, at));
+}
+
+/// Every song of an album, in album order.
+const albumIds = (a) => api(`tracks/ids?${query({ library: state.library, artist: a.artist, album: a.album, sort: 'album' })}`);
+player.onChange((id) => list.showPlaying(id));
 
 // ---- Column browser ----------------------------------------------------
 
@@ -173,7 +188,9 @@ $('albums').addEventListener('keydown', (e) => {
   const perRow = Math.max(1, Math.round(grid.clientWidth / (albumCards[0].offsetWidth + 16)));
   const step = { ArrowRight: 1, l: 1, ArrowLeft: -1, h: -1, ArrowDown: perRow, j: perRow, ArrowUp: -perRow, k: -perRow, Home: -1e9, End: 1e9 }[e.key];
   if (step != null) pickAlbum((albumAt < 0 ? 0 : albumAt) + step);
+  else if (e.key === 'Enter' && e.shiftKey && albumAt >= 0) albumIds(albumCards[albumAt].album).then(player.playNext);
   else if (e.key === 'Enter' && albumAt >= 0) openAlbum(albumCards[albumAt].album);
+  else if (e.key === '+' && albumAt >= 0) albumIds(albumCards[albumAt].album).then(player.add);
   else return;
   e.preventDefault();
 });
@@ -289,6 +306,22 @@ document.addEventListener('keydown', (e) => {
     save();
     showView();
     refresh();
+  } else if (e.key === ' ' && !e.target.matches('button')) {
+    e.preventDefault();
+    player.toggle();
+  } else if (e.key === ']') {
+    player.next();
+  } else if (e.key === '[') {
+    player.previous();
+  } else if (e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    e.preventDefault();
+    player.skip(e.key === 'ArrowRight' ? 10 : -10);
+  } else if (e.key === 's' || e.key === 'S') {
+    $('np-shuffle').click();
+  } else if (e.key === 'r' || e.key === 'R') {
+    $('np-repeat').click();
+  } else if (e.key === 'q' || e.key === 'Q') {
+    player.toggleQueue();
   } else if (e.key === 'ArrowLeft' && state.browser && (e.target === list.body || e.target === $('albums'))) {
     document.querySelector('ul[data-level="album"]').focus();
     e.preventDefault();
@@ -296,6 +329,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 libraries.setup(() => { showSidebar(); refresh(); });
+player.setup();
 showView();
 await showSidebar();
 showPage(state.page);
