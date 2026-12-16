@@ -36,6 +36,9 @@ mkdir -p "$DIR/big"
 "$BIN" library add Big "$DIR/big" >/dev/null
 "$BIN" scan >/dev/null
 python3 tests/e2e/library.py --synthetic "$AOEDE_DATA/aoede.db" Big 150000
+# No password yet: the page sets one with this, as a person would.
+AOEDE_SETUP_CODE="$("$BIN" setup-code | sed -n 's/^Setup code: //p')"
+export AOEDE_SETUP_CODE
 
 (nohup "$BIN" >"$DIR/server.log" 2>&1 &)
 for _ in $(seq 40); do

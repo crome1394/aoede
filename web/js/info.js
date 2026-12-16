@@ -4,6 +4,7 @@
 
 import { api, duration, el } from './api.js';
 import { tabs } from './tabs.js';
+import * as marks from './marks.js';
 
 const $ = (id) => document.getElementById(id);
 let nav = null;  // { step(+1|-1) → id or null }
@@ -59,6 +60,27 @@ function details(t) {
     field('Disc', of(t.disc_no, t.disc_total)),
     field('Compilation', t.compilation ? 'Yes' : 'No'),
     field('Comment', t.comment, { wide: true }),
+  ];
+}
+
+/// Rating and loved, which can be changed here, and what has been played.
+function yours(id, st) {
+  const stars = el('span', { class: 'info-rating', role: 'group', 'aria-label': 'Rating' });
+  for (let n = 1; n <= 5; n++) {
+    const b = el('button', { type: 'button', text: '★', class: n <= (st.rating ?? 0) ? '' : 'off', title: `${n} star${n > 1 ? 's' : ''} (${n})` });
+    b.addEventListener('click', () => marks.rate([id], st.rating === n ? 0 : n));
+    stars.append(b);
+  }
+  const love = el('button', { type: 'button', class: `quiet${st.starred ? ' on' : ''}`, text: st.starred ? '♥ Loved' : '♡ Love', title: 'L' });
+  love.addEventListener('click', () => marks.love([id], !st.starred));
+  const heard = st.recent.map(([at, secs, counted]) => `${date(at)}: ${duration(secs * 1000)}${counted ? '' : ' (not counted)'}`);
+  return [
+    el('label', { class: 'field' }, el('span', { text: 'Rating' }), stars),
+    el('label', { class: 'field' }, el('span', { text: 'Loved' }), el('span', { class: 'loved' }, love, st.starred ? el('span', { class: 'muted small', text: ` since ${new Date(st.starred * 1000).toLocaleDateString()}` }) : '')),
+    field('Plays', String(st.plays)),
+    field('Skips', String(st.skips)),
+    field('Last played', date(st.last_played)),
+    field('Recent listens', heard.join('\n'), { wide: true }),
   ];
 }
 
@@ -119,8 +141,9 @@ export async function show(id) {
   }
   d.classList.add('loading');
   let info;
+  let stats;
   try {
-    info = await api(`tracks/${id}/info`);
+    [info, stats] = await Promise.all([api(`tracks/${id}/info`), api(`tracks/${id}/stats`)]);
   } catch (e) {
     if (mine === generation) $('info-title').textContent = `Could not load this song: ${e.message}`;
     return;
@@ -135,7 +158,7 @@ export async function show(id) {
   const anyGuess = t.guess_title || t.guess_artist || t.guess_album;
   $('info-guessed').hidden = !anyGuess;
   $('info-thumb').replaceChildren(el('img', { src: `api/art/${id}?size=200`, alt: '', onerror: (e) => e.target.replaceWith(el('span', { text: '♪' })) }));
-  $('info-details').replaceChildren(...details(t));
+  $('info-details').replaceChildren(...yours(id, stats), ...details(t));
   $('info-sorting').replaceChildren(...sorting(t));
   $('info-file').replaceChildren(...file(t, info.file));
   $('info-art').replaceChildren(
@@ -167,12 +190,19 @@ export function setup() {
   $('info-prev').addEventListener('click', () => step(-1));
   $('info-next').addEventListener('click', () => step(1));
   $('info').addEventListener('keydown', (e) => {
+    const typing = e.target.matches('input:not([readonly]), textarea:not([readonly])');
+    if (!typing && showing != null && /^[0-5]$/.test(e.key)) marks.rate([showing], Number(e.key));
+    if (!typing && showing != null && (e.key === 'l' || e.key === 'L')) {
+      api(`tracks/${showing}/stats`).then((st) => marks.love([showing], !st.starred));
+    }
     if (e.key === 'PageUp' || e.key === 'PageDown') {
       e.preventDefault();
       step(e.key === 'PageUp' ? -1 : 1);
     }
   });
   $('info').addEventListener('close', () => { showing = null; });
+  // A rating or love changed anywhere: draw the open song again.
+  marks.follow(() => showing, () => show(showing));
 }
 
 export const current = () => showing;

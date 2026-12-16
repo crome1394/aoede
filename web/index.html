@@ -10,6 +10,26 @@
 <script type="module" src="js/main.js"></script>
 </head>
 <body>
+<div id="signin" class="signin" hidden>
+  <form id="signin-form" class="signin-box">
+    <img src="favicon.svg" width="56" height="56" alt="">
+    <h1 id="signin-title">Sign in to Aoede</h1>
+    <p id="signin-intro" class="muted"></p>
+    <input type="text" name="username" value="aoede" autocomplete="username" hidden>
+    <label id="signin-code-row" hidden><span>Setup code</span>
+      <input id="signin-code" type="text" autocomplete="one-time-code" spellcheck="false" placeholder="abcd-efgh-ijkl"></label>
+    <label><span id="signin-password-label">Password</span>
+      <input id="signin-password" type="password" required></label>
+    <label id="signin-again-row" hidden><span>The same again</span>
+      <input id="signin-again" type="password" autocomplete="new-password"></label>
+    <label class="check"><input id="signin-keep" type="checkbox"> Keep me signed in on this device
+      <span class="muted small">For six months of not using it. Otherwise until the browser closes.</span></label>
+    <p id="signin-error" class="error" aria-live="assertive"></p>
+    <button id="signin-go" type="submit">Sign in</button>
+    <button id="signin-switch" type="button" class="link"></button>
+    <p id="signin-https" class="muted small" hidden>This connection is not HTTPS: the password crosses the network readable.</p>
+  </form>
+</div>
 <header class="top">
   <img src="favicon.svg" width="28" height="28" alt="">
   <h1>Aoede</h1>
@@ -72,6 +92,7 @@
   <div class="np-what">
     <div id="np-title" class="np-title">Nothing playing</div>
     <div class="np-artist"><span id="np-artist" class="muted">Choose a song and press Enter</span>
+      <button id="np-love" type="button" class="quiet tiny" title="Love (L)" aria-label="Love" aria-pressed="false">♥</button>
       <button id="np-info" type="button" class="quiet tiny" title="About this song (I)" aria-label="About this song">i</button>
       <span id="np-conv" class="badge" hidden title="This file is converted by the server as it plays">converted</span></div>
   </div>
@@ -100,6 +121,7 @@
     <button type="button" role="tab" data-tab="appearance">Appearance</button>
     <button type="button" role="tab" data-tab="player">Player</button>
     <button type="button" role="tab" data-tab="network">Network</button>
+    <button type="button" role="tab" data-tab="account">Account</button>
   </div>
   <section data-panel="appearance">
     <h3>Theme</h3>
@@ -147,6 +169,24 @@
     <dl id="net-server" class="facts"></dl>
     <p id="net-file" class="muted small"></p>
   </section>
+  <section data-panel="account" hidden>
+    <div class="row"><button id="acct-signout" type="button">Sign out</button>
+      <span class="muted small">Signs this browser out.</span></div>
+    <h3>Password</h3>
+    <form id="acct-password" class="fields narrow">
+      <input type="text" name="username" value="aoede" autocomplete="username" hidden>
+      <label class="field"><span>Current password</span><input id="acct-current" type="password" autocomplete="current-password" required></label>
+      <label class="field"><span>New password</span><input id="acct-new" type="password" autocomplete="new-password" minlength="10" required></label>
+      <label class="field"><span>The same again</span><input id="acct-again" type="password" autocomplete="new-password" required></label>
+      <div class="row"><button type="submit">Change password</button><span id="acct-password-msg" class="small" aria-live="polite"></span></div>
+    </form>
+    <p class="muted small">Changing it signs every other device out. Forgotten? On the server, <code>aoede setup-code</code>, then "Forgot the password?" when signing in.</p>
+    <h3>Signed in</h3>
+    <ul id="acct-sessions" class="sessions"></ul>
+    <div class="row"><button id="acct-others" type="button" class="quiet">Sign out every other device</button></div>
+    <h3>Activity</h3>
+    <ul id="acct-activity" class="activity"></ul>
+  </section>
   <form method="dialog"><button>Close</button></form>
 </dialog>
 <dialog id="info" class="tabbed info" aria-label="Song info">
@@ -188,6 +228,8 @@
     <tr><td><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Back or forward 10 seconds</td></tr>
     <tr><td><kbd>M</kbd></td><td>Mute</td></tr>
     <tr><td><kbd>S</kbd> <kbd>R</kbd></td><td>Shuffle; repeat (off, queue, song)</td></tr>
+    <tr><td><kbd>1</kbd>–<kbd>5</kbd> <kbd>0</kbd></td><td>Rate the selected song (or the one playing); <kbd>0</kbd> clears</td></tr>
+    <tr><td><kbd>L</kbd></td><td>Love the selected song (or the one playing), or stop loving it</td></tr>
     <tr><td><kbd>I</kbd></td><td>About the selected song (or the one playing); <kbd>PgUp</kbd> <kbd>PgDn</kbd> step through</td></tr>
     <tr><td><kbd>,</kbd></td><td>Settings</td></tr>
     <tr><td><kbd>Q</kbd></td><td>Show the queue; there <kbd>Enter</kbd> plays, <kbd>Delete</kbd> removes</td></tr>

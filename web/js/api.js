@@ -1,12 +1,20 @@
 // Talking to the server.
 
+/// Every request carries `x-aoede`, which another site's page cannot add:
+/// the server refuses changes without it. A 401 means the session has
+/// ended (signed out elsewhere, or the password changed): the page then
+/// asks for the password again.
 export async function api(path, options = {}) {
-  const res = await fetch(`api/${path}`, {
-    ...options,
-    headers: options.body ? { 'content-type': 'application/json' } : {},
-  });
+  const headers = { 'x-aoede': '1', ...(options.body ? { 'content-type': 'application/json' } : {}) };
+  const res = await fetch(`api/${path}`, { ...options, headers });
   const body = res.status === 204 ? null : await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.error ?? res.statusText);
+  if (res.status === 401 && !options.signingIn) dispatchEvent(new Event('aoede-signed-out'));
+  if (!res.ok) {
+    const e = new Error(body?.error ?? res.statusText);
+    e.status = res.status;
+    e.body = body;
+    throw e;
+  }
   return body;
 }
 

@@ -238,3 +238,40 @@ dialog { border: 1px solid var(--line); border-radius: .5rem; background: var(--
 dialog::backdrop { background: #0005; }
 dialog td { padding: .2rem .8rem .2rem 0; }
 dialog form { text-align: right; margin-top: .8rem; }
+
+/* ---- Sign-in ---------------------------------------------------------- */
+.signin { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--bg); overflow: auto; }
+body.signing-in > :not(.signin) { display: none !important; }
+.signin-box { width: min(24rem, 92vw); display: flex; flex-direction: column; gap: .8rem; padding: 2rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--panel, var(--bg)); }
+.signin-box img { align-self: center; }
+.signin-box h1 { margin: 0; text-align: center; font-size: 1.3rem; color: var(--accent); }
+.signin-box p { margin: 0; }
+.signin-box label:not(.check) { display: flex; flex-direction: column; gap: .25rem; font-size: .9rem; }
+.signin-box input[type="password"], .signin-box input[type="text"] { font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); }
+.signin-box input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.error { color: #dc2626; min-height: 1.2em; font-size: .9rem; }
+button.link { background: none; border: none; color: var(--accent); text-decoration: underline; padding: 0; align-self: center; }
+
+/* ---- Loved and ratings ------------------------------------------------ */
+.love { cursor: pointer; color: var(--muted); text-align: center; }
+.love.on { color: var(--accent); }
+.tl-row:not(:hover) .love:not(.on) { color: transparent; }
+.rating { cursor: pointer; letter-spacing: .05em; color: var(--accent); white-space: nowrap; }
+.rating .off { color: color-mix(in srgb, var(--muted) 40%, transparent); }
+.tl-row:not(:hover) .rating .off { color: transparent; }
+.tl-body:focus .tl-row.sel .love, .tl-body:focus .tl-row.sel .rating, .tl-body:focus .tl-row.sel .rating .off { color: var(--on-accent); }
+#np-love { font-size: 1rem; }
+#np-love.on { color: var(--accent); }
+.info-rating { font-size: 1.3rem; letter-spacing: .1em; }
+.info-rating button { background: none; border: none; padding: 0 .05rem; color: var(--accent); font-size: inherit; }
+.info-rating button.off { color: color-mix(in srgb, var(--muted) 50%, transparent); }
+.sessions li { display: flex; gap: .8rem; align-items: baseline; padding: .3rem 0; border-bottom: 1px solid var(--line); }
+.sessions li .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+ul.sessions, ul.activity { list-style: none; margin: 0; padding: 0; }
+.activity li { display: grid; grid-template-columns: 11rem 12rem 1fr; gap: .6rem; padding: .2rem 0; font-size: .85rem; border-bottom: 1px solid var(--line); }
+.activity li.bad { color: #dc2626; }
+.fields.narrow { grid-template-columns: 1fr; max-width: 30rem; }
+.tl-row .rating, .tl-row .love { text-overflow: clip; overflow: hidden; }
+.field .info-rating, .field .loved { justify-self: start; }
+.signin-box code.block { display: block; margin-top: .4rem; padding: .4rem .6rem; border-radius: .3rem; background: var(--select); color: var(--select-fg); overflow-wrap: anywhere; }
+.signin-box #signin-intro { line-height: 1.45; }

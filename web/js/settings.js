@@ -2,6 +2,7 @@
 // localStorage), so a phone and a desktop can each look their own way.
 
 import { api, el } from './api.js';
+import { signOut } from './signin.js';
 import { tabs } from './tabs.js';
 import * as player from './player.js';
 
@@ -153,10 +154,87 @@ async function checkSpeed() {
   }
 }
 
+// ---- Account tab --------------------------------------------------------
+
+const WHAT = {
+  'signed-in': 'Signed in',
+  'signed-out': 'Signed out',
+  'wrong-password': 'Wrong password',
+  'wrong-setup-code': 'Wrong setup code',
+  'password-set': 'Password set',
+  'password-changed': 'Password changed',
+  'setup-code-made': 'Setup code made',
+  'device-signed-out': 'A device signed out',
+  'devices-signed-out': 'Other devices signed out',
+};
+const BAD = new Set(['wrong-password', 'wrong-setup-code']);
+const when = (secs) => new Date(secs * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/// "Firefox on Linux" from a user agent, roughly.
+function device(agent) {
+  if (!agent) return 'Unknown browser';
+  if (agent.startsWith('aoede ')) return 'On the server';
+  const browser = /Edg\//.test(agent) ? 'Edge' : /Firefox\//.test(agent) ? 'Firefox' : /Chrome\//.test(agent) ? 'Chrome'
+    : /Safari\//.test(agent) ? 'Safari' : agent.split(/[ /]/)[0];
+  const os = /Android/.test(agent) ? 'Android' : /iPhone|iPad/.test(agent) ? 'iOS' : /Windows/.test(agent) ? 'Windows'
+    : /Mac OS/.test(agent) ? 'macOS' : /Linux/.test(agent) ? 'Linux' : '';
+  return os ? `${browser} on ${os}` : browser;
+}
+
+async function drawAccount() {
+  let a;
+  try {
+    a = await api('account');
+  } catch (e) {
+    $('acct-sessions').replaceChildren(el('li', { text: e.message }));
+    return;
+  }
+  $('acct-sessions').replaceChildren(...a.sessions.map((s) => {
+    const here = s.id === a.current;
+    const li = el('li', {},
+      el('span', { class: 'grow' }, el('strong', { text: device(s.agent) }), here ? ' (this browser)' : '',
+        el('div', { class: 'muted small', text: `${s.ip} · last used ${when(s.last_seen)} · ${s.long ? 'kept signed in' : 'until the browser closes'}` })));
+    if (!here) {
+      const b = el('button', { type: 'button', class: 'quiet', text: 'Sign out' });
+      b.addEventListener('click', async () => {
+        await api(`account/sessions/${s.id}`, { method: 'DELETE' }).catch(() => {});
+        drawAccount();
+      });
+      li.append(b);
+    }
+    return li;
+  }));
+  $('acct-others').disabled = a.sessions.length < 2;
+  $('acct-activity').replaceChildren(...(a.activity.length ? a.activity.map((x) => el('li', { class: BAD.has(x.what) ? 'bad' : '' },
+    el('span', { text: when(x.at) }),
+    el('span', { text: WHAT[x.what] ?? x.what }),
+    el('span', { class: 'muted', text: [x.detail, x.ip, x.agent && device(x.agent)].filter(Boolean).join(' · ') }))) : [el('li', { text: 'Nothing yet.' })]));
+}
+
+async function changePassword(e) {
+  e.preventDefault();
+  const msg = $('acct-password-msg');
+  msg.className = 'small';
+  if ($('acct-new').value !== $('acct-again').value) {
+    msg.textContent = 'The two new passwords differ.';
+    return;
+  }
+  try {
+    await api('account/password', { method: 'POST', body: JSON.stringify({ current: $('acct-current').value, new: $('acct-new').value }), signingIn: true });
+    $('acct-password').reset();
+    msg.textContent = '✓ Changed. Other devices are signed out.';
+    msg.className = 'small ok';
+    drawAccount();
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+}
+
 export function open() {
   draw();
   $('settings').showModal();
   if (tabber.current() === 'network') drawNetwork();
+  if (tabber.current() === 'account') drawAccount();
   $('settings').querySelector(`[role="tab"][aria-selected="true"]`)?.focus();
 }
 
@@ -166,7 +244,14 @@ export function setup() {
     onChange: (tab) => {
       localStorage.setItem('aoede.settings-tab', tab);
       if (tab === 'network') drawNetwork();
+      if (tab === 'account') drawAccount();
     },
+  });
+  $('acct-signout').addEventListener('click', signOut);
+  $('acct-password').addEventListener('submit', changePassword);
+  $('acct-others').addEventListener('click', async () => {
+    await api('account/sessions/others', { method: 'POST' }).catch(() => {});
+    drawAccount();
   });
   $('net-port-change').addEventListener('click', changePort);
   $('net-port').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); changePort(); } });

@@ -8,6 +8,7 @@
 // that stream began.
 
 import { api, duration, el, reveal } from './api.js';
+import * as marks from './marks.js';
 
 const $ = (id) => document.getElementById(id);
 const audio = new Audio();
@@ -40,6 +41,10 @@ const listeners = new Set();
 /// Called with the current track id whenever it changes.
 export const onChange = (f) => listeners.add(f);
 export const currentId = () => track?.id ?? null;
+export const current = () => track;
+const counted = new Set();
+/// Called with a track id when a listen of it counts as a play.
+export const onCounted = (f) => counted.add(f);
 export const saver = () => prefs.saver;
 export const seekbar = () => prefs.seekbar;
 
@@ -102,7 +107,7 @@ function saveQueue() {
 function savePlace(keepalive = false) {
   lastSaved = Date.now();
   const body = JSON.stringify({ current: Math.max(at, 0), position_ms: Math.round((loaded ? now() : pendingStart) * 1000) });
-  fetch('api/queue/position', { method: 'PUT', body, keepalive, headers: { 'content-type': 'application/json' } }).catch(() => {});
+  api('queue/position', { method: 'PUT', body, keepalive }).catch(() => {});
 }
 
 function shuffled(ids) {
@@ -173,9 +178,50 @@ function cycleRepeat() {
 
 // ---- Playing -------------------------------------------------------------
 
+// ---- Counting plays ------------------------------------------------------
+//
+// Only time really played counts: the seconds between time updates while
+// playing, ignoring jumps (seeks). The server is told every 30 seconds and
+// at the end, and decides what counts (see src/stats.rs).
+
+let listen = null; // { id, play, heard, last, told, counted }
+
+function hear() {
+  if (!listen || audio.paused || listen.id !== track?.id) return;
+  const t = now();
+  if (listen.last != null && t > listen.last && t - listen.last < 2) listen.heard += t - listen.last;
+  listen.last = t;
+  if (listen.heard - listen.told >= 30) tell(false, false);
+}
+
+function tell(done, skipped, keepalive = false) {
+  const l = listen;
+  if (!l || (done && l.heard < 2 && !l.play)) return;
+  l.told = l.heard;
+  const body = JSON.stringify({ track: l.id, play: l.play, heard: Math.floor(l.heard), done, skipped });
+  api('plays', { method: 'POST', body, keepalive })
+    .then((res) => {
+      l.play = res.play ?? l.play;
+      if (res.counted && !l.counted) {
+        l.counted = true;
+        for (const f of counted) f(l.id);
+      }
+    })
+    .catch(() => {});
+}
+
+/// Ends the listen in progress; `skipped` when moved on by hand.
+function endListen(skipped, keepalive = false) {
+  if (!listen) return;
+  hear();
+  tell(true, skipped, keepalive);
+  listen = null;
+}
+
 async function load(index, startAt, play) {
   const id = queue[index];
   if (id == null) return;
+  endListen(true);
   at = index;
   let info;
   try {
@@ -206,6 +252,8 @@ async function load(index, startAt, play) {
 /// Points the audio element at the song, from `t` seconds.
 function begin(t) {
   loaded = true;
+  if (listen?.id !== track.id) listen = { id: track.id, play: null, heard: 0, last: null, told: 0, counted: false };
+  listen.last = null;
   if (converted) {
     offset = t;
     audio.src = t > 0 ? `${url}${url.includes('?') ? '&' : '?'}start=${t.toFixed(3)}` : url;
@@ -240,6 +288,7 @@ export function seek(t) {
   } else {
     audio.currentTime = t;
   }
+  if (listen) listen.last = null;
 }
 
 export const skip = (seconds) => seek(now() + seconds);
@@ -272,7 +321,10 @@ function failed(message) {
   if (failures < 5) setTimeout(() => next(true), 1500);
 }
 
-audio.addEventListener('ended', () => next(true));
+audio.addEventListener('ended', () => {
+  endListen(false);
+  next(true);
+});
 audio.addEventListener('playing', () => { failures = 0; });
 audio.addEventListener('error', () => {
   if (!loaded || !audio.getAttribute('src')) return;
@@ -280,6 +332,7 @@ audio.addEventListener('error', () => {
   failed(`Could not play “${track?.title ?? 'this song'}”.`);
 });
 audio.addEventListener('timeupdate', () => {
+  hear();
   drawTime();
   if (Date.now() - lastSaved > 15000) savePlace();
 });
@@ -289,7 +342,10 @@ for (const e of ['play', 'pause']) {
     savePlace();
   });
 }
-addEventListener('pagehide', () => { if (track) savePlace(true); });
+addEventListener('pagehide', () => {
+  if (track) savePlace(true);
+  endListen(false, true);
+});
 
 // ---- Now-playing bar -----------------------------------------------------
 
@@ -301,6 +357,7 @@ function drawTrack() {
   $('np-art').replaceChildren(track.has_art
     ? el('img', { src: `api/art/${track.id}?size=64`, alt: '' })
     : el('span', { text: '♪' }));
+  drawLove();
   $('np-conv').hidden = !converted;
   $('np-conv').textContent = prefs.saver ? 'data saver' : 'converted';
   document.title = `${track.title}${track.artist ? ` — ${track.artist}` : ''} · Aoede`;
@@ -313,6 +370,12 @@ function drawTrack() {
     });
   }
   drawControls();
+}
+
+function drawLove() {
+  $('np-love').classList.toggle('on', !!track?.starred);
+  $('np-love').title = track?.starred ? 'Loved (L): click to unlove' : 'Love (L)';
+  $('np-love').setAttribute('aria-pressed', String(!!track?.starred));
 }
 
 function drawControls() {
@@ -350,7 +413,7 @@ function drawTime() {
   }
 }
 
-function toast(text) {
+export function toast(text) {
   const t = $('np-toast');
   t.textContent = text;
   t.hidden = false;
@@ -500,6 +563,13 @@ export async function setup() {
   $('np-queue').addEventListener('click', toggleQueue);
   $('np-saver').addEventListener('click', () => setSaver(!prefs.saver));
   $('np-info').addEventListener('click', () => onInfo?.(track?.id));
+  $('np-love').addEventListener('click', () => {
+    if (track) marks.love([track.id], !track.starred).catch((e) => toast(`Could not save that: ${e.message}`));
+  });
+  marks.follow(currentId, (patch) => {
+    Object.assign(track, patch);
+    drawLove();
+  });
   wave.canvas = $('np-wave');
   new ResizeObserver(drawWave).observe(wave.canvas);
   addEventListener('aoede-look', drawWave);

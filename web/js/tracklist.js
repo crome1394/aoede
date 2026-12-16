@@ -3,6 +3,7 @@
 // 150,000 songs scrolls as smoothly as one of 20.
 
 import { duration, el } from './api.js';
+import { ago } from './marks.js';
 
 const GUESSED = "From the file name: the file's tags have none";
 
@@ -22,15 +23,33 @@ export const COLUMNS = [
   { key: 'bitrate', label: 'Bit rate', width: '5.5rem', sort: 'format', num: true, show: (r) => (r.bitrate ? `${r.bitrate} kbps` : '') },
   { key: 'added', label: 'Added', width: '7rem', sort: 'added', show: (r) => new Date(r.added * 1000).toLocaleDateString() },
   { key: 'path', label: 'File', width: 'minmax(10rem, 2fr)', sort: null, show: (r) => r.path },
+  { key: 'starred', label: '♥', width: '2rem', sort: 'starred', cell: loveCell, title: 'Loved (L)' },
+  { key: 'rating', label: 'Rating', width: '6.2rem', sort: 'rating', cell: ratingCell, title: 'Rating (1–5, 0 clears)' },
+  { key: 'plays', label: 'Plays', width: '4rem', sort: 'plays', num: true, show: (r) => r.plays || '' },
+  { key: 'last_played', label: 'Last played', width: '7rem', sort: 'played', show: (r) => ago(r.last_played) },
 ];
 
-export const DEFAULT_COLUMNS = ['track_no', 'title', 'duration_ms', 'artist', 'album', 'genre', 'year'];
+function loveCell(r) {
+  return el('div', { class: `love${r.starred ? ' on' : ''}`, text: '♥', 'data-act': 'love', title: r.starred ? 'Loved: click to unlove' : 'Love' });
+}
+
+function ratingCell(r) {
+  const cell = el('div', { class: 'rating', title: 'Click a star to rate; the same star again clears' });
+  for (let n = 1; n <= 5; n++) {
+    cell.append(el('span', { text: '★', class: n <= (r.rating ?? 0) ? '' : 'off', 'data-act': 'rate', 'data-n': n }));
+  }
+  return cell;
+}
+
+export const DEFAULT_COLUMNS = ['starred', 'track_no', 'title', 'duration_ms', 'artist', 'album', 'genre', 'year', 'rating', 'plays'];
+/// Columns that came after a person may have chosen theirs: shown once.
+export const NEW_COLUMNS = { 2: ['starred', 'rating', 'plays'] };
 
 export class TrackList {
   // fetchPage(offset, limit) → { total, seconds, rows }
-  constructor(root, { fetchPage, columns, sort, desc, onSort, onColumns, onCount, onActivate }) {
+  constructor(root, { fetchPage, columns, sort, desc, onSort, onColumns, onCount, onActivate, onMark }) {
     this.fetchPage = fetchPage;
-    Object.assign(this, { onSort, onColumns, onCount, onActivate });
+    Object.assign(this, { onSort, onColumns, onCount, onActivate, onMark });
     this.columns = columns;
     this.sort = sort;
     this.desc = desc;
@@ -44,6 +63,7 @@ export class TrackList {
     new ResizeObserver(() => this.render()).observe(this.body);
     this.body.addEventListener('keydown', (e) => this.key(e));
     this.rowsEl.addEventListener('mousedown', (e) => this.click(e));
+    this.rowsEl.addEventListener('click', (e) => this.mark(e));
     this.rowsEl.addEventListener('dblclick', () => this.activate());
     this.head.addEventListener('contextmenu', (e) => this.columnsMenu(e));
     this.drawHead();
@@ -73,7 +93,7 @@ export class TrackList {
     this.head.replaceChildren(...this.columns.map((key) => {
       const c = COLUMNS.find((x) => x.key === key);
       const arrow = c.sort && c.sort === this.sort ? (this.desc ? ' ▾' : ' ▴') : '';
-      const cell = el('div', { text: c.label + arrow, class: `${c.num ? 'num' : ''} ${arrow ? 'sorted' : ''}`, title: 'Click to sort; right-click to choose columns' });
+      const cell = el('div', { text: c.label + arrow, class: `${c.num ? 'num' : ''} ${arrow ? 'sorted' : ''}`, title: `${c.title ? `${c.title}. ` : ''}Click to sort; right-click to choose columns` });
       if (c.sort) {
         cell.addEventListener('click', () => {
           this.desc = c.sort === this.sort ? !this.desc : false;
@@ -163,6 +183,10 @@ export class TrackList {
       for (const c of cols) {
         // Names from the file name, not its tags, look different.
         const guessed = r && c.guess && (r.guessed & c.guess);
+        if (r && c.cell) {
+          div.append(c.cell(r));
+          continue;
+        }
         const cell = el('div', { text: r ? String(c.show(r)) : '·', class: `${c.num ? 'num' : ''}${guessed ? ' guessed' : ''}` });
         if (guessed) cell.title = GUESSED;
         div.append(cell);
@@ -190,6 +214,33 @@ export class TrackList {
   click(e) {
     const row = e.target.closest('.tl-row');
     if (row) this.select(Number(row.dataset.i), false);
+  }
+
+  /// A click on a heart or a star.
+  mark(e) {
+    const act = e.target.closest('[data-act]');
+    const row = e.target.closest('.tl-row');
+    const r = row && this.row(Number(row.dataset.i));
+    if (!act || !r) return;
+    if (act.dataset.act === 'love') this.onMark?.(r, { starred: !r.starred });
+    else {
+      const n = Number(act.dataset.n);
+      this.onMark?.(r, { rating: r.rating === n ? 0 : n });
+    }
+  }
+
+  /// Changes loaded rows of these songs (a rating, a play counted).
+  update(ids, patch) {
+    let changed = false;
+    for (const rows of this.pages.values()) {
+      for (const r of rows ?? []) {
+        if (ids.includes(r.id)) {
+          Object.assign(r, typeof patch === 'function' ? patch(r) : patch);
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.render(true);
   }
 
   activate(how = 'play') {

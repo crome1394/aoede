@@ -1,7 +1,9 @@
 // The library view: sidebar, search, column browser, songs and albums.
 
 import { api, query, n, count, longDuration, el, reveal } from './api.js';
-import { TrackList, DEFAULT_COLUMNS } from './tracklist.js';
+import { TrackList, DEFAULT_COLUMNS, NEW_COLUMNS } from './tracklist.js';
+import * as marks from './marks.js';
+import { ready } from './signin.js';
 import * as libraries from './libraries.js';
 import * as player from './player.js';
 import * as info from './info.js';
@@ -29,7 +31,18 @@ const state = {
   columns: DEFAULT_COLUMNS,
   ...saved,
 };
+// Columns added since the columns were chosen are shown once; hiding them
+// again sticks.
+for (const [version, keys] of Object.entries(NEW_COLUMNS)) {
+  if ((state.columnsVersion ?? 1) < Number(version)) {
+    state.columns = [...new Set([...keys.filter((k) => k === 'starred'), ...state.columns, ...keys.filter((k) => k !== 'starred')])];
+    state.columnsVersion = Number(version);
+  }
+}
 const save = () => localStorage.setItem('aoede.ui', JSON.stringify(state));
+save();
+
+await ready();
 
 const filter = () => ({
   library: state.library, genre: state.genre, artist: state.artist, album: state.album, q: state.q || null,
@@ -48,7 +61,27 @@ const list = new TrackList($('songs'), {
     if (state.view === 'songs') $('count').textContent = `${count(total, 'song')}, ${longDuration(seconds)}`;
   },
   onActivate: (row, index, how) => playFromList(row, index, how),
+  onMark: (row, change) => markSongs([row.id], change),
 });
+
+/// Loves or rates songs; every view of them follows (see marks.js).
+async function markSongs(ids, change) {
+  try {
+    if ('starred' in change) await marks.love(ids, change.starred);
+    else await marks.rate(ids, change.rating);
+  } catch (e) {
+    player.toast(`Could not save that: ${e.message}`);
+  }
+}
+addEventListener('aoede-track', (e) => list.update(e.detail.ids, e.detail.patch));
+player.onCounted((id) => list.update([id], (r) => ({ plays: r.plays + 1, last_played: Math.floor(Date.now() / 1000) })));
+
+/// The song the keys 1–5, 0 and L act on: the selected one in the list,
+/// else the one playing.
+function markTarget() {
+  const row = state.page === 'music' && state.view === 'songs' && list.selected >= 0 ? list.row(list.selected) : null;
+  return row ?? (player.current() ? { id: player.current().id, starred: player.current().starred } : null);
+}
 
 /// Enter plays every song in the view, in its order, from the chosen one;
 /// Shift+Enter and + queue just the chosen song.
@@ -346,6 +379,10 @@ document.addEventListener('keydown', (e) => {
     showInfo();
   } else if (e.key === ',') {
     settings.open();
+  } else if (/^[0-5]$/.test(e.key) && markTarget()) {
+    markSongs([markTarget().id], { rating: Number(e.key) });
+  } else if ((e.key === 'l' || e.key === 'L') && markTarget()) {
+    markSongs([markTarget().id], { starred: !markTarget().starred });
   } else if (e.key === 'q' || e.key === 'Q') {
     player.toggleQueue();
   } else if (e.key === 'ArrowLeft' && state.browser && (e.target === list.body || e.target === $('albums'))) {

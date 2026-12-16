@@ -20,8 +20,10 @@ const p = await browser.newPage();
 p.on("pageerror", (e) => { console.log("PAGEERROR:", e.message); failed++; });
 p.on("console", (m) => {
   // Albums without a picture answer 404 by design.
-  if ((m.type() === "error" || m.type() === "warning") && !m.text().includes("404")) { console.log("CONSOLE:", m.text()); failed++; }
+  // 401s: the wrong code and password checks (others are logged below).
+  if ((m.type() === "error" || m.type() === "warning") && !/40[14]/.test(m.text())) { console.log("CONSOLE:", m.text()); failed++; }
 });
+p.on("response", (r) => { if (r.status() === 401 && !/\/api\/(login|setup)$/.test(r.url())) console.log("401:", r.url()); });
 const text = (sel: string) => p.$eval(sel, (e) => e.textContent || "");
 const texts = (sel: string) => p.$$eval(sel, (es) => es.map((e) => e.textContent || ""));
 const shot = (name: string) => p.screenshot({ path: `${OUT}/${name}.png` });
@@ -40,6 +42,23 @@ const pick = async (level: string, label: string) => {
 
 await p.setViewport({ width: 1360, height: 860 });
 await p.goto(BASE, { waitUntil: "networkidle0" });
+
+// No password yet: only the welcome screen, which needs a setup code.
+const PASSWORD = "a test password";
+check("first visit asks for a password", (await text("#signin-title")) === "Welcome to Aoede" && await p.$eval(".top", (e) => getComputedStyle(e).display === "none"), await text("#signin-title"));
+await p.type("#signin-code", "aaaa-bbbb-cccc");
+await p.type("#signin-password", PASSWORD);
+await p.type("#signin-again", PASSWORD);
+await p.click("#signin-go");
+await p.waitForFunction(() => document.getElementById("signin-error")!.textContent, { timeout: 5000 }).catch(() => {});
+check("a wrong setup code is refused", /wrong or has run out/.test(await text("#signin-error")), await text("#signin-error"));
+await shot("welcome");
+await p.$eval("#signin-code", (i) => { (i as HTMLInputElement).value = ""; });
+await p.type("#signin-code", Deno.env.get("AOEDE_SETUP_CODE")!);
+await p.click("#signin-go");
+await p.waitForFunction(() => /songs/.test(document.getElementById("count")!.textContent!), { timeout: 15000 }).catch(() => {});
+check("the setup code sets the password and signs in", await p.$eval("#signin", (e) => (e as HTMLElement).hidden));
+await p.waitForNetworkIdle({ idleTime: 500 });
 // Long names must never widen the page or scroll it sideways.
 const sideways = () => p.evaluate(() => ({
   page: document.documentElement.scrollWidth - innerWidth,
@@ -320,6 +339,67 @@ await sleep(300);
 check("a glass palette", await p.evaluate(() => document.documentElement.classList.contains("glass")));
 await shot("glass");
 await p.evaluate(() => { localStorage.removeItem("aoede.look"); (window as any).AoedeLook.apply(); });
+
+// Rating and loving: keys on the selected song, clicks in the list, the
+// player's heart; and a play counted once a short song has played through.
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await p.evaluate(() => { for (const li of document.querySelectorAll('.side li')) if (li.textContent === "Music") (li as HTMLElement).click(); });
+await sleep(500);
+await p.keyboard.press("/");
+await p.keyboard.type("cutting off");
+await sleep(800);
+await p.keyboard.press("Enter");
+await p.keyboard.press("4");
+await p.keyboard.press("l");
+await sleep(600);
+const marked = await p.$eval(".tl-row.sel", (row) => ({ love: row.querySelector(".love")!.classList.contains("on"), stars: row.querySelectorAll(".rating span:not(.off)").length }));
+check("4 rates and L loves the selected song", marked.love && marked.stars === 4, marked);
+await p.evaluate(() => (document.querySelectorAll(".tl-row.sel .rating span")[1] as HTMLElement).click());
+await sleep(500);
+check("clicking a star rates", await p.$eval(".tl-row.sel", (row) => row.querySelectorAll(".rating span:not(.off)").length) === 2);
+await p.keyboard.press("Enter");
+await sleep(800);
+check("the player shows it loved", await p.$eval("#np-love", (b) => b.classList.contains("on")));
+await p.click("#np-love");
+await sleep(500);
+check("unloving in the player updates the list", !(await p.$eval(".tl-row.sel .love", (e) => e.classList.contains("on"))));
+await p.waitForFunction(() => document.querySelector(".tl-row.sel")?.textContent?.includes("1"), { timeout: 12000 }).catch(() => {});
+const plays = await p.$eval(".tl-row.sel", (row) => [...row.children].map((c) => c.textContent));
+check("a song played through counts once", plays.includes("1"), plays);
+await p.keyboard.press("i");
+await sleep(800);
+const fields = await p.$$eval("#info-details .field", (fs) => fs.map((f) => f.textContent + ((f.querySelector("input") as HTMLInputElement)?.value ?? "")));
+check("info shows plays and rating", fields.some((f) => f === "Plays1") && await p.$$eval("#info-details .info-rating button:not(.off)", (b) => b.length) === 2, fields);
+await shot("info-yours");
+await p.keyboard.press("Escape");
+
+// Account: this browser listed, the log has the sign-in; signing out, wrong
+// password, and back in.
+await p.keyboard.press(",");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="account"]') as HTMLElement).click());
+await p.waitForFunction(() => document.querySelectorAll("#acct-sessions li").length > 0, { timeout: 5000 }).catch(() => {});
+check("account lists this browser", (await text("#acct-sessions")).includes("(this browser)"), await text("#acct-sessions"));
+const log = await texts("#acct-activity li");
+check("activity log", log.some((l) => l.includes("Password set")) && log.some((l) => l.includes("Wrong setup code")), log);
+await shot("settings-account");
+await p.click("#acct-signout");
+await p.waitForFunction(() => !document.getElementById("signin")!.hidden, { timeout: 10000 }).catch(() => {});
+check("signed out", (await text("#signin-title")) === "Sign in to Aoede");
+const locked = await p.evaluate(async () => (await fetch("api/tracks")).status);
+check("the API is closed after signing out", locked === 401, locked);
+await p.type("#signin-password", "not the password");
+await p.click("#signin-go");
+await p.waitForFunction(() => document.getElementById("signin-error")!.textContent, { timeout: 5000 }).catch(() => {});
+check("a wrong password is refused", (await text("#signin-error")) === "That is not the password.", await text("#signin-error"));
+await p.$eval("#signin-password", (i) => { (i as HTMLInputElement).value = ""; });
+await p.type("#signin-password", PASSWORD);
+await p.click("#signin-go");
+await p.waitForFunction(() => /song/.test(document.getElementById("count")!.textContent!), { timeout: 15000 }).catch(() => {});
+check("signed in again", await p.$eval("#signin", (e) => (e as HTMLElement).hidden));
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await sleep(600);
 
 // Libraries page.
 await p.evaluate(() => (document.querySelector('[data-page="libraries"]') as HTMLElement).click());
