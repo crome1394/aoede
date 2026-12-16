@@ -19,6 +19,8 @@ pub struct Library {
     /// Folders (relative to `path`) left out of scans.
     pub skip: Vec<String>,
     pub last_scan: Option<i64>,
+    /// Scans work out waveforms for the seek bar ahead of time.
+    pub waveforms: bool,
 }
 
 /// A library with what is in it, for lists.
@@ -42,6 +44,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Library> {
         kind: r.get("kind")?,
         skip: serde_json::from_str(&skip).unwrap_or_default(),
         last_scan: r.get("last_scan")?,
+        waveforms: r.get("waveforms")?,
     })
 }
 
@@ -96,6 +99,11 @@ pub fn set_skip(conn: &Connection, id: i64, folder: &str, skip: bool) -> Result<
     }
     conn.execute("UPDATE libraries SET skip = ?1 WHERE id = ?2", params![serde_json::to_string(&lib.skip)?, id])?;
     Ok(lib)
+}
+
+/// Switches scan-time waveforms on or off; false when there is no such library.
+pub fn set_waveforms(conn: &Connection, id: i64, on: bool) -> Result<bool> {
+    Ok(conn.execute("UPDATE libraries SET waveforms = ?2 WHERE id = ?1", rusqlite::params![id, on])? == 1)
 }
 
 pub fn get(conn: &Connection, id: i64) -> Result<Option<Library>> {

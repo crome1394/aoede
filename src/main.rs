@@ -16,6 +16,7 @@ Usage:
                                          add a music folder (kind: music)
   aoede library list                     list libraries and what is in them
   aoede library skip <name> <folder>     leave a folder out of scans
+  aoede library waveforms <name> on|off  scans work out seek-bar waveforms too
   aoede library unskip <name> <folder>   take it back in
   aoede scan [<name>] [--full]           scan one library or all of them;
                                          --full checks every file, not only
@@ -79,6 +80,7 @@ fn main() -> Result<()> {
         ["library", "list"] => library_list(),
         ["library", "skip", name, folder] => library_skip(name, folder, true),
         ["library", "unskip", name, folder] => library_skip(name, folder, false),
+        ["library", "waveforms", name, on @ ("on" | "off")] => library_waveforms(name, *on == "on"),
         ["scan"] => scan_cmd(None, false),
         ["scan", "--full"] => scan_cmd(None, true),
         ["scan", name] => scan_cmd(Some(name), false),
@@ -151,6 +153,15 @@ fn library_skip(name: &str, folder: &str, skip: bool) -> Result<()> {
     Ok(())
 }
 
+fn library_waveforms(name: &str, on: bool) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let lib = find_library(&conn, name)?;
+    library::set_waveforms(&conn, lib.id, on)?;
+    println!("{}: scans {} waveforms ahead of time", lib.name, if on { "work out" } else { "do not work out" });
+    Ok(())
+}
+
 fn scan_cmd(name: Option<&str>, full: bool) -> Result<()> {
     let cfg = Config::from_env()?;
     let conn = open_db(&cfg)?;
@@ -165,8 +176,13 @@ fn scan_cmd(name: Option<&str>, full: bool) -> Result<()> {
         std::thread::spawn(move || scanner.run(&db_path, &data, &ids, full))
     };
     let line = |p: &scan::Progress| {
+        let waves = if p.waves_total > 0 {
+            format!("; waveforms {} of {}{}", p.waves_done, p.waves_total, if p.waves_failed > 0 { format!(" ({} failed)", p.waves_failed) } else { String::new() })
+        } else {
+            String::new()
+        };
         format!(
-            "{}: {} folders ({} looked at), {} files ({} read): {} new, {} changed, {} moved, {} missing, {} unreadable, {} errors",
+            "{}: {} folders ({} looked at), {} files ({} read): {} new, {} changed, {} moved, {} missing, {} unreadable, {} errors{waves}",
             p.library, p.folders, p.folders_read, p.files, p.files_read, p.added, p.updated, p.moved, p.missing, p.unreadable, p.errors
         )
     };

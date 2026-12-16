@@ -18,6 +18,24 @@ function cell(text, cls) {
   return td;
 }
 
+/// Whether scans work out this library's waveforms ahead of time.
+function waveSwitch(l) {
+  const td = document.createElement('td');
+  const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: l.waveforms });
+  box.title = 'Scans also work out seek-bar waveforms, one song at a time at low priority. Without, each is made the first time its song plays.';
+  box.setAttribute('aria-label', `Waveforms for ${l.name}`);
+  box.addEventListener('change', async () => {
+    try {
+      await api(`libraries/${l.id}/waveforms`, { method: 'PUT', body: JSON.stringify({ on: box.checked }) });
+    } catch (e) {
+      box.checked = !box.checked;
+      $('progress').textContent = `Could not change it: ${e.message}`;
+    }
+  });
+  td.append(box);
+  return td;
+}
+
 async function showLibraries() {
   const list = await api('libraries');
   $('libraries').tBodies[0].replaceChildren(...list.map((l) => {
@@ -28,6 +46,7 @@ async function showLibraries() {
       cell(n(l.missing), l.missing ? 'num warn' : 'num'),
       cell(n(l.unreadable), l.unreadable ? 'num warn' : 'num'),
       cell(when(l.last_scan)),
+      waveSwitch(l),
     );
     return tr;
   }));
@@ -40,10 +59,14 @@ function describe(p) {
   const counts = `${n(p.folders)} folders, ${n(p.files)} files checked, ${n(p.files_read)} read: `
     + `${n(p.added)} new, ${n(p.updated)} changed, ${n(p.moved)} moved, ${n(p.missing)} missing, `
     + `${n(p.unreadable)} unreadable${p.errors ? `, ${n(p.errors)} could not be opened` : ''}`;
+  const waves = p.waves_total
+    ? `; waveforms ${n(p.waves_done)} of ${n(p.waves_total)}${p.waves_failed ? ` (${n(p.waves_failed)} could not be measured)` : ''}`
+    : '';
+  if (p.running && p.waves_total) return `Waveforms for ${p.library}: ${n(p.waves_done)} of ${n(p.waves_total)}${p.current ? ` (${p.current})` : ''}`;
   if (p.running) return `${p.full ? 'Full scan' : 'Scanning'} ${p.library}… ${counts}${p.current ? ` (${p.current})` : ''}`;
   if (p.error) return `The scan stopped: ${p.error}`;
   if (!p.finished) return '';
-  return `${p.stopped ? 'Scan stopped' : 'Last scan'} (${when(p.finished)}, ${p.finished - p.started} s): ${counts}`;
+  return `${p.stopped ? 'Scan stopped' : 'Last scan'} (${when(p.finished)}, ${p.finished - p.started} s): ${counts}${waves}`;
 }
 
 let polling = false;

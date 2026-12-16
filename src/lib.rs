@@ -41,6 +41,8 @@ pub type State = Arc<App>;
 
 impl App {
     pub fn new(cfg: config::Config, conn: Connection) -> State {
+        // Waveforms were once loose files here; they are in the database now.
+        let _ = std::fs::remove_dir_all(cfg.data.join("waves"));
         Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)) })
     }
 }

@@ -392,3 +392,32 @@ async fn info_and_waveform() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
 }
+
+#[test]
+fn scans_work_out_waveforms_when_switched_on() {
+    let Some(lab) = Lab::new("waves") else { return };
+    lab.make("a.mp3", 440, &[("title", "One")]);
+    lab.make("b.flac", 550, &[("title", "Two")]);
+    let conn = db::open(&lab.db()).unwrap();
+    let lib = library::add(&conn, "Test", &lab.music, "music").unwrap();
+    let count = |c: &rusqlite::Connection| c.query_row("SELECT count(*) FROM waves", [], |r| r.get::<_, i64>(0)).unwrap();
+
+    // Off (the default): the scan reads tags only.
+    lab.scan(false);
+    assert_eq!(count(&conn), 0);
+
+    // On: every song gets one, kept with the file's time.
+    assert!(library::set_waveforms(&conn, lib.id, true).unwrap());
+    let scanner = aoede::scan::Scanner::default();
+    scanner.run(&lab.db(), &lab.dir, &[], false).unwrap();
+    let p = scanner.progress.lock().clone();
+    assert_eq!((p.waves_total, p.waves_done, p.waves_failed), (2, 2, 0));
+    assert_eq!(count(&conn), 2);
+    let id = lab.id_of("a.mp3").unwrap();
+    let w = aoede::wave::stored(&conn, id).unwrap().unwrap();
+    assert_eq!(w.bars.as_ref().map(Vec::len), Some(aoede::wave::BARS));
+
+    // Nothing left to do on the next scan.
+    scanner.run(&lab.db(), &lab.dir, &[], false).unwrap();
+    assert_eq!(scanner.progress.lock().waves_total, 0);
+}

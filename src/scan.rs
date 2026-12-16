@@ -50,6 +50,10 @@ pub struct Progress {
     /// Why the last scan ended early, if it did.
     pub error: Option<String>,
     pub stopped: bool,
+    /// The waveform pass after the tags (libraries with waveforms on).
+    pub waves_total: u64,
+    pub waves_done: u64,
+    pub waves_failed: u64,
 }
 
 /// One scanner at a time, across the server and the command line.
@@ -94,12 +98,21 @@ impl Scanner {
             } else {
                 libraries.iter().filter_map(|id| library::get(&conn, *id).transpose()).collect::<Result<Vec<_>>>()?
             };
-            for lib in libs {
+            for lib in &libs {
                 if self.stopping() {
                     break;
                 }
                 self.update(|p| p.library.clone_from(&lib.name));
-                self.library(&conn, &lib, full)?;
+                self.library(&conn, lib, full)?;
+            }
+            // Tags first for every library, so the whole collection can be
+            // browsed sooner; the slow waveforms after.
+            for lib in libs.iter().filter(|l| l.waveforms) {
+                if self.stopping() {
+                    break;
+                }
+                self.update(|p| p.library.clone_from(&lib.name));
+                self.waveforms(&conn, lib)?;
             }
             Ok(())
         })();
@@ -112,6 +125,28 @@ impl Scanner {
             p.error = result.as_ref().err().map(|e| format!("{e:#}"));
         });
         result
+    }
+
+    /// Measures each song still without a waveform, one at a time at the
+    /// lowest CPU priority. A stopped scan carries on from there next time.
+    fn waveforms(&self, conn: &Connection, lib: &Library) -> Result<()> {
+        let todo = crate::wave::missing(conn, lib.id)?;
+        self.update(|p| p.waves_total += todo.len() as u64);
+        for (id, file, mtime) in todo {
+            if self.stopping() {
+                break;
+            }
+            self.update(|p| p.current = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            match crate::wave::measure(&file, true) {
+                Ok(bars) => crate::wave::save(conn, id, mtime, &bars)?,
+                Err(e) => {
+                    tracing::warn!("waveform for {}: {e:#}", file.display());
+                    self.update(|p| p.waves_failed += 1);
+                }
+            }
+            self.update(|p| p.waves_done += 1);
+        }
+        Ok(())
     }
 
     fn library(&self, conn: &Connection, lib: &Library, full: bool) -> Result<()> {

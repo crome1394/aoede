@@ -21,6 +21,7 @@ pub fn routes() -> Router<State> {
     Router::new()
         .route("/health", get(health))
         .route("/libraries", get(libraries))
+        .route("/libraries/{id}/waveforms", axum::routing::put(library_waveforms))
         .route("/scan", get(scan_status).post(scan_start))
         .route("/scan/stop", post(scan_stop))
         .route("/tracks", get(tracks))
@@ -314,26 +315,49 @@ async fn track_info(AxState(state): AxState<State>, Path(track): Path<i64>) -> R
 
 /// The seek bar's waveform: `wave::BARS` bytes, 0–255.
 async fn waveform(AxState(state): AxState<State>, Path(track): Path<i64>, headers: HeaderMap) -> Response {
-    let (file, mtime) = match wave::locate(&state.db.lock(), track) {
-        Ok(Some(f)) => f,
+    let stored = match wave::stored(&state.db.lock(), track) {
+        Ok(Some(s)) => s,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(e) => return failed(&e),
     };
-    let etag = format!("\"{track}-{mtime}\"");
+    let etag = format!("\"{track}-{}\"", stored.mtime);
     let cache_headers = [(header::ETAG, etag.clone()), (header::CACHE_CONTROL, "private, no-cache".to_string())];
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
         return (StatusCode::NOT_MODIFIED, cache_headers).into_response();
     }
-    // One song is measured at a time; others wait their turn.
-    let Ok(_slot) = state.waves.acquire().await else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
-    match wave::get(&file, mtime, &state.cfg.wave_cache(), track).await {
-        Ok(path) => match tokio::fs::read(&path).await {
-            Ok(bytes) => (cache_headers, [(header::CONTENT_TYPE, "application/octet-stream".to_string())], bytes).into_response(),
-            Err(e) => failed(&e.into()),
-        },
-        Err(e) => {
-            tracing::warn!("waveform for track {track}: {e:#}");
-            StatusCode::NOT_FOUND.into_response()
+    let bars = if let Some(bars) = stored.bars {
+        bars
+    } else {
+        // One song is measured at a time; others wait their turn.
+        let Ok(_slot) = state.waves.acquire().await else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+        let file = stored.file.clone();
+        match tokio::task::spawn_blocking(move || wave::measure(&file, false)).await {
+            Ok(Ok(bars)) => {
+                if let Err(e) = wave::save(&state.db.lock(), track, stored.mtime, &bars) {
+                    tracing::warn!("keeping the waveform for track {track}: {e:#}");
+                }
+                bars
+            }
+            Ok(Err(e)) => {
+                tracing::warn!("waveform for track {track}: {e:#}");
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            Err(e) => return failed(&anyhow::anyhow!("{e}")),
         }
+    };
+    (cache_headers, [(header::CONTENT_TYPE, "application/octet-stream".to_string())], bars).into_response()
+}
+
+#[derive(Deserialize)]
+struct WaveformsSwitch {
+    on: bool,
+}
+
+/// Whether scans of a library work out its waveforms ahead of time.
+async fn library_waveforms(AxState(state): AxState<State>, Path(id): Path<i64>, Json(w): Json<WaveformsSwitch>) -> Response {
+    match library::set_waveforms(&state.db.lock(), id, w.on) {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => failed(&e),
     }
 }
