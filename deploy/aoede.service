@@ -1,0 +1,46 @@
+[Unit]
+Description=Aoede music library and player
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=aoede
+EnvironmentFile=-/etc/aoede.env
+Environment=AOEDE_DATA=/var/lib/aoede
+ExecStart=/usr/local/bin/aoede
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+# New files are readable by the service only (no "other" access).
+# The music library is only read for now; uploads will add it to
+# ReadWritePaths.
+UMask=0077
+
+# Hardening: the service can only write to its data directory, and gets no
+# access to devices, kernel settings or other users' files. If the service
+# won't start inside a particular container, comment out the last group
+# first (run `journalctl -u aoede` to see which setting it names).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/aoede
+PrivateDevices=true
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=true
+
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+
+[Install]
+WantedBy=multi-user.target
