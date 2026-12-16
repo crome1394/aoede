@@ -5,14 +5,24 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use aoede::config::Config;
-use aoede::{App, db};
+use aoede::{App, db, library, scan};
 
 const HELP: &str = "\
 Aoede: a music library and player for the browser
 
 Usage:
-  aoede             run the server
+  aoede                                  run the server
+  aoede library add <name> <folder> [--kind music|mixes|audiobooks]
+                                         add a music folder (kind: music)
+  aoede library list                     list libraries and what is in them
+  aoede library skip <name> <folder>     leave a folder out of scans
+  aoede library unskip <name> <folder>   take it back in
+  aoede scan [<name>] [--full]           scan one library or all of them;
+                                         --full checks every file, not only
+                                         folders that changed
   aoede --version
+
+Scans and the rest only read the music folders.
 
 Settings come from AOEDE_* environment variables; see aoede.env.example.";
 
@@ -64,6 +74,15 @@ fn main() -> Result<()> {
             println!("{HELP}");
             Ok(())
         }
+        ["library", "add", name, folder] => library_add(name, folder, "music"),
+        ["library", "add", name, folder, "--kind", kind] => library_add(name, folder, kind),
+        ["library", "list"] => library_list(),
+        ["library", "skip", name, folder] => library_skip(name, folder, true),
+        ["library", "unskip", name, folder] => library_skip(name, folder, false),
+        ["scan"] => scan_cmd(None, false),
+        ["scan", "--full"] => scan_cmd(None, true),
+        ["scan", name] => scan_cmd(Some(name), false),
+        ["scan", name, "--full"] | ["scan", "--full", name] => scan_cmd(Some(name), true),
         _ => {
             eprintln!("{HELP}");
             std::process::exit(2);
@@ -84,6 +103,86 @@ fn make_private_dir(dir: &Path) -> Result<()> {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+fn find_library(conn: &rusqlite::Connection, name: &str) -> Result<library::Library> {
+    library::by_name(conn, name)?.with_context(|| format!("no library called {name:?} (see: aoede library list)"))
+}
+
+fn library_add(name: &str, folder: &str, kind: &str) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let lib = library::add(&conn, name, Path::new(folder), kind)?;
+    println!("Added {:?} ({}, {}). Scan it with: aoede scan {:?}", lib.name, lib.kind, lib.path.display(), lib.name);
+    Ok(())
+}
+
+fn library_list() -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let list = library::summaries(&conn)?;
+    if list.is_empty() {
+        println!("No libraries yet. Add one with: aoede library add <name> <folder>");
+    }
+    for s in list {
+        let l = &s.library;
+        println!("{}  ({}, {})", l.name, l.kind, l.path.display());
+        println!(
+            "  {} tracks, {} h, {:.1} GB; {} missing, {} unreadable",
+            s.tracks,
+            s.seconds / 3600,
+            s.bytes as f64 / 1e9,
+            s.missing,
+            s.unreadable
+        );
+        if !l.skip.is_empty() {
+            println!("  skipped: {}", l.skip.join(", "));
+        }
+    }
+    Ok(())
+}
+
+fn library_skip(name: &str, folder: &str, skip: bool) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let lib = find_library(&conn, name)?;
+    let lib = library::set_skip(&conn, lib.id, folder, skip)?;
+    println!("{}: skipped folders: {}", lib.name, if lib.skip.is_empty() { "none".into() } else { lib.skip.join(", ") });
+    Ok(())
+}
+
+fn scan_cmd(name: Option<&str>, full: bool) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let ids = match name {
+        Some(n) => vec![find_library(&conn, n)?.id],
+        None => Vec::new(),
+    };
+    drop(conn);
+    let scanner = std::sync::Arc::new(scan::Scanner::default());
+    let worker = {
+        let (scanner, db_path, data) = (scanner.clone(), cfg.db_path(), cfg.data.clone());
+        std::thread::spawn(move || scanner.run(&db_path, &data, &ids, full))
+    };
+    let line = |p: &scan::Progress| {
+        format!(
+            "{}: {} folders ({} looked at), {} files ({} read): {} new, {} changed, {} moved, {} missing, {} unreadable, {} errors",
+            p.library, p.folders, p.folders_read, p.files, p.files_read, p.added, p.updated, p.moved, p.missing, p.unreadable, p.errors
+        )
+    };
+    let started = std::time::Instant::now();
+    let mut shown = started;
+    while !worker.is_finished() {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if shown.elapsed().as_secs() >= 5 {
+            eprintln!("{}", line(&scanner.progress.lock()));
+            shown = std::time::Instant::now();
+        }
+    }
+    let result = worker.join().map_err(|_| anyhow::anyhow!("the scan stopped unexpectedly"))?;
+    println!("{}", line(&scanner.progress.lock()));
+    println!("Took {:.1} s", started.elapsed().as_secs_f64());
+    result
 }
 
 #[tokio::main]

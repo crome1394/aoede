@@ -10,14 +10,17 @@ description = "A self-hosted music library and player for the browser, in one sm
 [dependencies]
 anyhow = "1"
 axum = "0.8"
+hex = "0.4.3"
 hyper = { version = "1", default-features = false, features = ["server", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["server-graceful", "tokio", "service"] }
+lofty = "0.26.0"
 mime_guess = "2"
 parking_lot = "0.13"
 rusqlite = { version = "0.42", features = ["bundled"] }
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11.3"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -47,3 +50,7 @@ cast_precision_loss = "allow"
 unused_async = "allow"
 # Handlers of one router share a signature even when one cannot fail.
 unnecessary_wraps = "allow"
+# Writing a row takes every column; SQL column lists are long by nature.
+too_many_arguments = "allow"
+# A match on Some/None reads more evenly than if-let-else when both arms do work.
+single_match_else = "allow"

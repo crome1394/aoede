@@ -4,7 +4,10 @@ pub mod api;
 pub mod config;
 pub mod db;
 pub mod guard;
+pub mod library;
+pub mod scan;
 pub mod serve;
+pub mod tags;
 pub mod web;
 
 use std::sync::Arc;
@@ -19,13 +22,15 @@ pub struct App {
     pub cfg: config::Config,
     /// The one database connection. Never held across an `.await`.
     pub db: Mutex<Connection>,
+    /// The scanner works on its own connection, in its own thread.
+    pub scanner: Arc<scan::Scanner>,
 }
 
 pub type State = Arc<App>;
 
 impl App {
     pub fn new(cfg: config::Config, conn: Connection) -> State {
-        Arc::new(Self { cfg, db: Mutex::new(conn) })
+        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default() })
     }
 }
 

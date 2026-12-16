@@ -1,0 +1,131 @@
+//! Libraries: named music folders, each with a kind and folders to skip.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Serialize;
+
+use crate::db;
+
+pub const KINDS: &[&str] = &["music", "mixes", "audiobooks"];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Library {
+    pub id: i64,
+    pub name: String,
+    pub path: PathBuf,
+    pub kind: String,
+    /// Folders (relative to `path`) left out of scans.
+    pub skip: Vec<String>,
+    pub last_scan: Option<i64>,
+}
+
+/// A library with what is in it, for lists.
+#[derive(Debug, Clone, Serialize)]
+pub struct Summary {
+    #[serde(flatten)]
+    pub library: Library,
+    pub tracks: i64,
+    pub missing: i64,
+    pub unreadable: i64,
+    pub seconds: i64,
+    pub bytes: i64,
+}
+
+fn from_row(r: &Row) -> rusqlite::Result<Library> {
+    let skip: String = r.get("skip")?;
+    Ok(Library {
+        id: r.get("id")?,
+        name: r.get("name")?,
+        path: PathBuf::from(r.get::<_, String>("path")?),
+        kind: r.get("kind")?,
+        skip: serde_json::from_str(&skip).unwrap_or_default(),
+        last_scan: r.get("last_scan")?,
+    })
+}
+
+/// Adds a library. The folder must exist; it may not lie inside another
+/// library or hold one, so no file is ever counted twice.
+pub fn add(conn: &Connection, name: &str, path: &Path, kind: &str) -> Result<Library> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("a library needs a name");
+    }
+    if !KINDS.contains(&kind) {
+        bail!("kind must be one of: {}", KINDS.join(", "));
+    }
+    if !path.is_absolute() {
+        bail!("give the library's folder as a full path (starting with /)");
+    }
+    let path = path.canonicalize().with_context(|| format!("cannot open {}", path.display()))?;
+    if !path.is_dir() {
+        bail!("{} is not a folder", path.display());
+    }
+    for other in list(conn)? {
+        if path.starts_with(&other.path) || other.path.starts_with(&path) {
+            bail!("{} overlaps library {:?} ({})", path.display(), other.name, other.path.display());
+        }
+    }
+    let text = path.to_str().context("the folder's name is not valid UTF-8")?;
+    conn.execute(
+        "INSERT INTO libraries (name, path, kind, added) VALUES (?1, ?2, ?3, ?4)",
+        params![name, text, kind, db::now()],
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
+            anyhow::anyhow!("there is a library called {name:?} already")
+        }
+        e => e.into(),
+    })?;
+    get(conn, conn.last_insert_rowid())?.context("library vanished")
+}
+
+/// Leaves a folder (relative to the library) out of future scans, or
+/// takes it back in.
+pub fn set_skip(conn: &Connection, id: i64, folder: &str, skip: bool) -> Result<Library> {
+    let mut lib = get(conn, id)?.context("no such library")?;
+    let folder = folder.trim().trim_matches('/').to_string();
+    if folder.is_empty() || folder.split('/').any(|p| p == ".." || p == ".") {
+        bail!("give a folder inside the library, such as AudioBooks");
+    }
+    lib.skip.retain(|f| f != &folder);
+    if skip {
+        lib.skip.push(folder);
+        lib.skip.sort();
+    }
+    conn.execute("UPDATE libraries SET skip = ?1 WHERE id = ?2", params![serde_json::to_string(&lib.skip)?, id])?;
+    Ok(lib)
+}
+
+pub fn get(conn: &Connection, id: i64) -> Result<Option<Library>> {
+    Ok(conn.query_row("SELECT * FROM libraries WHERE id = ?1", [id], from_row).optional()?)
+}
+
+pub fn by_name(conn: &Connection, name: &str) -> Result<Option<Library>> {
+    Ok(conn.query_row("SELECT * FROM libraries WHERE name = ?1 COLLATE NOCASE", [name], from_row).optional()?)
+}
+
+pub fn list(conn: &Connection) -> Result<Vec<Library>> {
+    let mut stmt = conn.prepare("SELECT * FROM libraries ORDER BY name COLLATE NOCASE")?;
+    let rows = stmt.query_map([], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub fn summaries(conn: &Connection) -> Result<Vec<Summary>> {
+    let mut out = Vec::new();
+    for library in list(conn)? {
+        let (tracks, missing, unreadable, ms, bytes) = conn.query_row(
+            "SELECT count(*) FILTER (WHERE status = 'ok'),
+                    count(*) FILTER (WHERE status = 'missing'),
+                    count(*) FILTER (WHERE status = 'unreadable'),
+                    coalesce(sum(duration_ms) FILTER (WHERE status = 'ok'), 0),
+                    coalesce(sum(size) FILTER (WHERE status != 'missing'), 0)
+             FROM tracks WHERE library_id = ?1",
+            [library.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)?, r.get(4)?)),
+        )?;
+        out.push(Summary { library, tracks, missing, unreadable, seconds: ms / 1000, bytes });
+    }
+    Ok(out)
+}
