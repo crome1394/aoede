@@ -1,22 +1,41 @@
 :root {
   color-scheme: light dark;
   --bg: #fbf7fa;
+  --panel: #ffffff;
   --fg: #2a1324;
   --muted: #7a6474;
+  --line: #eadde6;
   --accent: #be185d;
+  --on-accent: #ffffff;
+  --warn: #b45309;
   font-family: system-ui, sans-serif;
+  font-size: 15px;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1c0a17; --fg: #f6e9f1; --muted: #b39aab; --accent: #f9a8d4; }
+  :root {
+    --bg: #1c0a17; --panel: #26101f; --fg: #f6e9f1; --muted: #b39aab;
+    --line: #3d1c33; --accent: #f9a8d4; --on-accent: #3b0d2c; --warn: #fbbf24;
+  }
 }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
-.empty {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: .5rem;
+html, body { margin: 0; background: var(--bg); color: var(--fg); }
+.muted { color: var(--muted); }
+.top { display: flex; align-items: center; gap: .6rem; padding: .6rem 1.2rem; border-bottom: 1px solid var(--line); }
+.top h1 { margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--accent); }
+.page { padding: 1rem 1.2rem; max-width: 72rem; }
+.row { display: flex; align-items: center; gap: .5rem; }
+.grow { flex: 1; }
+h2 { font-size: 1.05rem; margin: 0; }
+button {
+  font: inherit; padding: .35rem .8rem; border-radius: .4rem; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent);
 }
-.empty h1 { margin: .5rem 0 0; font-weight: 600; color: var(--accent); }
-.empty p { margin: 0; color: var(--muted); }
+button:disabled { opacity: .5; cursor: default; }
+button#full, button#stop { background: transparent; color: var(--accent); }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); margin-top: .5rem; }
+th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 600; font-size: .85rem; color: var(--muted); }
+td.path { white-space: normal; word-break: break-all; color: var(--muted); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.warn { color: var(--warn); font-weight: 600; }
+#progress { min-height: 1.3em; margin: .6rem 0 0; }
+code { font-size: .9em; }
