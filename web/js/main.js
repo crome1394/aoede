@@ -57,6 +57,8 @@ const list = new TrackList($('songs'), {
   fetchPage: (offset, limit) => api(`tracks?${query({ ...filter(), sort: state.sort, desc: state.desc, offset, limit })}`),
   onSort: (sort, desc) => { Object.assign(state, { sort, desc }); save(); },
   onColumns: (columns) => { state.columns = columns; save(); },
+  widths: state.widths,
+  onWidths: (widths) => { state.widths = { ...widths }; save(); },
   onCount: (total, seconds) => {
     if (state.view === 'songs') $('count').textContent = `${count(total, 'song')}, ${longDuration(seconds)}`;
   },

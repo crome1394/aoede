@@ -9,6 +9,7 @@
 
 import { api, duration, el, reveal } from './api.js';
 import * as marks from './marks.js';
+import * as visual from './visual.js';
 
 const $ = (id) => document.getElementById(id);
 const audio = new Audio();
@@ -22,6 +23,9 @@ prefs.repeat ??= 'off'; // off | all | one
 prefs.saver ??= false;
 prefs.seekbar ??= 'wave'; // wave | plain
 prefs.muted ??= false;
+prefs.visual ??= 'off'; // see visual.STYLES
+prefs.visualPlace ??= 'behind';
+prefs.timeLeft ??= false; // the right-hand time: the length, or what is left
 audio.muted = prefs.muted;  // every song as 128 kbit/s Opus, for slow or metered connections
 audio.volume = prefs.volume;
 
@@ -49,6 +53,19 @@ export const saver = () => prefs.saver;
 export const seekbar = () => prefs.seekbar;
 
 /// The seek bar as a waveform or a plain bar.
+export const visualizer = () => ({ style: prefs.visual, place: prefs.visualPlace });
+export function setVisualizer(style, place = prefs.visualPlace) {
+  Object.assign(prefs, { visual: style, visualPlace: place });
+  savePrefs();
+  visual.set(style, place);
+}
+
+function toggleTimeLeft() {
+  prefs.timeLeft = !prefs.timeLeft;
+  savePrefs();
+  drawTime();
+}
+
 export function setSeekbar(kind) {
   prefs.seekbar = kind;
   savePrefs();
@@ -400,7 +417,9 @@ function drawTime() {
   const t = loaded ? now() : pendingStart;
   const len = length();
   $('np-now').textContent = duration(t * 1000);
-  $('np-len').textContent = len ? duration(len * 1000) : '';
+  // The length, or (clicked) the time left: −1:23.
+  $('np-len').textContent = len ? (prefs.timeLeft ? `−${duration(Math.max(0, len - t) * 1000)}` : duration(len * 1000)) : '';
+  $('np-len').title = prefs.timeLeft ? 'Time left: click for the length' : 'Length: click for the time left';
   if (!dragging) {
     $('np-seek').max = len || 0;
     $('np-seek').value = t;
@@ -563,6 +582,9 @@ export async function setup() {
   $('np-queue').addEventListener('click', toggleQueue);
   $('np-saver').addEventListener('click', () => setSaver(!prefs.saver));
   $('np-info').addEventListener('click', () => onInfo?.(track?.id));
+  $('np-len').addEventListener('click', toggleTimeLeft);
+  visual.attach(audio);
+  visual.set(prefs.visual, prefs.visualPlace);
   $('np-love').addEventListener('click', () => {
     if (track) marks.love([track.id], !track.starred).catch((e) => toast(`Could not save that: ${e.message}`));
   });

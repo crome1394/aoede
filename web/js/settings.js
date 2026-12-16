@@ -3,6 +3,7 @@
 
 import { api, el } from './api.js';
 import { signOut } from './signin.js';
+import * as visual from './visual.js';
 import { tabs } from './tabs.js';
 import * as player from './player.js';
 
@@ -38,6 +39,9 @@ function draw() {
   chips($('set-palette'), Object.entries(look.PALETTES).map(([id, p]) => [id, p.label, dots(id)]), now.palette,
     (palette) => { look.set({ palette }); draw(); });
   chips($('set-bar'), [['bottom', 'Bottom'], ['top', 'Top']], now.bar, (bar) => { look.set({ bar }); draw(); });
+  const vis = player.visualizer();
+  chips($('set-visual'), visual.STYLES, vis.style, (style) => { player.setVisualizer(style); draw(); });
+  chips($('set-visual-place'), visual.PLACES, vis.place, (place) => { player.setVisualizer(vis.style === 'off' ? 'bars' : vis.style, place); draw(); });
   chips($('set-seekbar'), [['wave', 'Waveform'], ['plain', 'Plain bar']], player.seekbar(), (kind) => { player.setSeekbar(kind); draw(); });
   $('set-saver').checked = player.saver();
 }

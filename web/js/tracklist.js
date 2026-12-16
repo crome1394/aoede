@@ -47,9 +47,10 @@ export const NEW_COLUMNS = { 2: ['starred', 'rating', 'plays'] };
 
 export class TrackList {
   // fetchPage(offset, limit) → { total, seconds, rows }
-  constructor(root, { fetchPage, columns, sort, desc, onSort, onColumns, onCount, onActivate, onMark }) {
+  constructor(root, { fetchPage, columns, widths, sort, desc, onSort, onColumns, onWidths, onCount, onActivate, onMark }) {
     this.fetchPage = fetchPage;
-    Object.assign(this, { onSort, onColumns, onCount, onActivate, onMark });
+    Object.assign(this, { onSort, onColumns, onWidths, onCount, onActivate, onMark });
+    this.widths = { ...(widths ?? {}) }; // column key → pixels, for columns dragged to a size
     this.columns = columns;
     this.sort = sort;
     this.desc = desc;
@@ -85,7 +86,7 @@ export class TrackList {
   }
 
   template() {
-    return this.columns.map((k) => COLUMNS.find((c) => c.key === k).width).join(' ');
+    return this.columns.map((k) => (this.widths[k] ? `${this.widths[k]}px` : COLUMNS.find((c) => c.key === k).width)).join(' ');
   }
 
   drawHead() {
@@ -94,8 +95,10 @@ export class TrackList {
       const c = COLUMNS.find((x) => x.key === key);
       const arrow = c.sort && c.sort === this.sort ? (this.desc ? ' ▾' : ' ▴') : '';
       const cell = el('div', { text: c.label + arrow, class: `${c.num ? 'num' : ''} ${arrow ? 'sorted' : ''}`, title: `${c.title ? `${c.title}. ` : ''}Click to sort; right-click to choose columns` });
+      cell.append(this.grip(key, cell));
       if (c.sort) {
-        cell.addEventListener('click', () => {
+        cell.addEventListener('click', (e) => {
+          if (e.target.classList.contains('grip') || this.justResized) return;
           this.desc = c.sort === this.sort ? !this.desc : false;
           this.sort = c.sort;
           this.drawHead();
@@ -105,6 +108,47 @@ export class TrackList {
       }
       return cell;
     }));
+  }
+
+  /// The handle on a heading's right edge: drag to size the column,
+  /// double-click to give it back its usual size.
+  grip(key, cell) {
+    const grip = el('span', { class: 'grip', title: 'Drag to resize; double-click for the usual width' });
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      grip.setPointerCapture(e.pointerId);
+      const start = e.clientX;
+      const from = cell.getBoundingClientRect().width;
+      const move = (ev) => {
+        this.widths[key] = Math.max(28, Math.round(from + ev.clientX - start));
+        this.applyWidths();
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        grip.removeEventListener('pointerup', up);
+        this.onWidths?.(this.widths);
+        // The click that ends a drag must not sort.
+        this.justResized = true;
+        setTimeout(() => { this.justResized = false; });
+      };
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up);
+    });
+    grip.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      delete this.widths[key];
+      this.applyWidths();
+      this.onWidths?.(this.widths);
+    });
+    return grip;
+  }
+
+  /// New column sizes, without drawing the rows again.
+  applyWidths() {
+    const t = this.template();
+    this.head.style.gridTemplateColumns = t;
+    for (const row of this.rowsEl.children) row.style.gridTemplateColumns = t;
   }
 
   columnsMenu(e) {

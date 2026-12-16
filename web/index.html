@@ -88,6 +88,7 @@
   </aside>
 </div>
 <footer id="player" class="player idle">
+  <canvas id="np-vis" class="np-vis" hidden aria-hidden="true"></canvas>
   <div id="np-art" class="np-art"><span>♪</span></div>
   <div class="np-what">
     <div id="np-title" class="np-title">Nothing playing</div>
@@ -107,7 +108,7 @@
     <span id="np-now" class="num">0:00</span>
     <div class="np-wave"><canvas id="np-wave"></canvas>
       <input id="np-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position"></div>
-    <span id="np-len" class="num"></span>
+    <button id="np-len" type="button" class="num time-toggle"></button>
   </div>
   <button id="np-mute" type="button" class="quiet" title="Mute (M)" aria-label="Mute">🔊</button>
   <input id="np-volume" type="range" min="0" max="1" step="0.01" aria-label="Volume" title="Volume">
@@ -136,6 +137,12 @@
     <h3>Seek bar</h3>
     <div id="set-seekbar" class="chips" role="radiogroup" aria-label="Seek bar"></div>
     <p class="muted small">The waveform shows the song's loud and quiet parts. The plain bar downloads nothing extra.</p>
+    <h3>Visualizer</h3>
+    <div id="set-visual" class="chips" role="radiogroup" aria-label="Visualizer"></div>
+    <div id="set-visual-place" class="chips" role="radiogroup" aria-label="Where the visualizer is drawn"></div>
+    <p class="muted small">Drawn only while a song plays and the page can be seen.</p>
+    <h3>Time</h3>
+    <p class="muted small">Click the time at the right of the seek bar to switch between the song's length and the time left.</p>
     <h3>Mouse wheel</h3>
     <p class="muted small">Over the seek bar the wheel moves 5 seconds a notch (30 with Shift); over the volume, 5% a notch.</p>
   </section>

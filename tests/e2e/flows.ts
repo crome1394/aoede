@@ -401,6 +401,54 @@ await p.focus("#q");
 await p.keyboard.press("Escape");
 await sleep(600);
 
+// Columns resize by dragging a heading's edge, and keep their size.
+const titleHead = await p.$$eval(".tl-head > div", (cs) => cs.findIndex((c) => c.textContent!.startsWith("Title")));
+const grip = await p.$$(".tl-head > div .grip");
+const gb = (await grip[titleHead].boundingBox())!;
+const colBefore = await p.$$eval(".tl-head > div", (cs, i) => cs[i].getBoundingClientRect().width, titleHead);
+await p.mouse.move(gb.x + gb.width / 2, gb.y + gb.height / 2);
+await p.mouse.down();
+await p.mouse.move(gb.x - 120, gb.y + gb.height / 2, { steps: 5 });
+await p.mouse.up();
+await sleep(300);
+const colAfter = await p.$$eval(".tl-head > div", (cs, i) => cs[i].getBoundingClientRect().width, titleHead);
+const rowCell = await p.$$eval(".tl-row:not([hidden])", (rs, i) => rs[0].children[i].getBoundingClientRect().width, titleHead);
+check("a column resizes by dragging", Math.abs(colAfter - (colBefore - 120)) < 6 && Math.abs(rowCell - colAfter) < 2, { colBefore, colAfter, rowCell });
+check("the width is kept", await p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("aoede.ui")!).widths ?? {}).includes("title")));
+await p.$$eval(".tl-head > div .grip", (gs, i) => gs[i].dispatchEvent(new MouseEvent("dblclick", { bubbles: true })), titleHead);
+check("double-click gives the usual width back", await p.evaluate(() => !("title" in (JSON.parse(localStorage.getItem("aoede.ui")!).widths ?? {}))));
+
+// The time at the right: length, or time left when clicked.
+const lenBefore = await text("#np-len");
+await p.click("#np-len");
+check("clicking the time shows the time left", (await text("#np-len")).startsWith("−") && !lenBefore.startsWith("−"), [lenBefore, await text("#np-len")]);
+await p.click("#np-len");
+
+// Visualizer: off by default; bars behind the bar draw while playing.
+check("visualizer off at first", await p.$eval("#np-vis", (c) => (c as HTMLElement).hidden));
+await p.keyboard.press(",");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="player"]') as HTMLElement).click());
+await p.evaluate(() => [...document.querySelectorAll("#set-visual .chip")].find((c) => c.textContent === "Bars")!.dispatchEvent(new MouseEvent("click")));
+await p.evaluate(() => [...document.querySelectorAll("#set-visual-place .chip")].find((c) => c.textContent === "Above the play bar")!.dispatchEvent(new MouseEvent("click")));
+await p.keyboard.press("Escape");
+await p.click(".tl-body");
+await p.keyboard.press("Enter");
+await sleep(1500);
+const lit = await p.$eval("#np-vis", (c) => {
+  const cv = c as HTMLCanvasElement;
+  const d = cv.getContext("2d")!.getImageData(0, 0, cv.width, cv.height).data;
+  let n = 0;
+  for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+  return { n, h: cv.getBoundingClientRect().height };
+});
+check("the visualizer draws while playing", lit.n > 100 && lit.h > 50, lit);
+const songsBottom = await p.$eval(".tl-body", (b) => b.getBoundingClientRect().bottom);
+const visTop = await p.$eval("#np-vis", (c) => c.getBoundingClientRect().top);
+check("above the bar it covers no songs", songsBottom <= visTop + 1, { songsBottom, visTop });
+await shot("visualizer");
+await p.keyboard.press(" ");
+await p.evaluate(() => { const s = JSON.parse(localStorage.getItem("aoede.player")!); s.visual = "off"; localStorage.setItem("aoede.player", JSON.stringify(s)); });
+
 // Libraries page.
 await p.evaluate(() => (document.querySelector('[data-page="libraries"]') as HTMLElement).click());
 await sleep(600);
