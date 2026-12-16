@@ -99,6 +99,7 @@
   <div class="tabs" role="tablist">
     <button type="button" role="tab" data-tab="appearance">Appearance</button>
     <button type="button" role="tab" data-tab="player">Player</button>
+    <button type="button" role="tab" data-tab="network">Network</button>
   </div>
   <section data-panel="appearance">
     <h3>Theme</h3>
@@ -115,9 +116,36 @@
     <p class="muted small">The waveform shows the song's loud and quiet parts. The plain bar downloads nothing extra.</p>
     <h3>Mouse wheel</h3>
     <p class="muted small">Over the seek bar the wheel moves 5 seconds a notch (30 with Shift); over the volume, 5% a notch.</p>
+  </section>
+  <section data-panel="network" hidden>
+    <h3>This connection</h3>
+    <dl id="net-you" class="facts"></dl>
+    <h3>Connection check</h3>
+    <div class="row"><button id="net-check" type="button" class="quiet">Check speed</button><span id="net-speed" class="muted small" aria-live="polite"></span></div>
     <h3>Streaming</h3>
     <label class="check"><input id="set-saver" type="checkbox"> Data saver: stream every song as 128 kbit/s Opus
-      <span class="muted small">For slow or metered connections, such as away from home.</span></label>
+      <span class="muted small">In this browser only. For slow or metered connections, such as away from home.</span></label>
+    <h3>Server port</h3>
+    <div class="row"><label for="net-port">Aoede listens on port</label>
+      <input id="net-port" type="number" min="1024" max="65535" class="port">
+      <button id="net-port-change" type="button" class="quiet">Change</button></div>
+    <p id="net-port-from" class="muted small"></p>
+    <div id="net-change" class="change" hidden>
+      <p><strong>Aoede now listens on both ports</strong>, so nothing is cut off. To finish:</p>
+      <ol>
+        <li>Point your reverse proxy at the new port (in Caddy, the upstream <code id="net-upstream"></code>).</li>
+        <li>Allow the new port in any firewall in front of Aoede.</li>
+        <li>Once a request has come in on the new port, <strong>Finish</strong> closes the old one.</li>
+      </ol>
+      <p id="net-arrived" class="small" aria-live="polite"></p>
+      <p class="small"><a id="net-direct" target="_blank" rel="noopener" hidden>Open Aoede on the new port: with no proxy in front, that is the first connection</a></p>
+      <div class="row"><button id="net-finish" type="button" disabled>Finish</button>
+        <button id="net-cancel" type="button" class="quiet">Call off</button></div>
+    </div>
+    <p class="muted small">Locked out? On the server, <code>aoede network port reset</code> then <code>systemctl restart aoede</code> goes back to the settings file's port.</p>
+    <h3>Server settings</h3>
+    <dl id="net-server" class="facts"></dl>
+    <p id="net-file" class="muted small"></p>
   </section>
   <form method="dialog"><button>Close</button></form>
 </dialog>

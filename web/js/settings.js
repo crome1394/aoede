@@ -1,7 +1,7 @@
 // The settings window. Everything here belongs to this browser (kept in
 // localStorage), so a phone and a desktop can each look their own way.
 
-import { el } from './api.js';
+import { api, el } from './api.js';
 import { tabs } from './tabs.js';
 import * as player from './player.js';
 
@@ -41,17 +41,138 @@ function draw() {
   $('set-saver').checked = player.saver();
 }
 
+// ---- Network tab --------------------------------------------------------
+
+let net = null;
+let changingTo = null;
+let watching = null;
+
+function facts(dl, rows) {
+  dl.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
+}
+
+async function drawNetwork() {
+  try {
+    net = await api('network');
+  } catch (e) {
+    $('net-you').replaceChildren(el('dd', { text: `Could not ask the server: ${e.message}` }));
+    return;
+  }
+  const you = net.you;
+  facts($('net-you'), [
+    ['Address', you.address ?? 'unknown'],
+    ['Reached as', `${location.protocol}//${you.host ?? location.host}`],
+    ['Secure (HTTPS)', you.https || location.protocol === 'https:' ? 'Yes' : 'No: passwords and listening could be seen on the network'],
+    ['Through a proxy', you.via_proxy ? `Yes, ${you.proxy}` : 'No, directly'],
+  ]);
+  const none = (v) => (v.length ? v.join(', ') : 'not set');
+  facts($('net-server'), [
+    ['Listening on', net.open.map((p) => p.address).join(', ')],
+    ['Allowed from', net.allow_from.length ? none(net.allow_from) : 'anywhere that can reach the port'],
+    ['Trusted proxies', none(net.trusted_proxies)],
+    ['Host names', net.hosts.length ? none(net.hosts) : 'any'],
+  ]);
+  $('net-file').textContent = `These are set in ${net.settings_file} on the server: they decide who can reach Aoede, so they are changed there, as root.`;
+  if (document.activeElement !== $('net-port')) $('net-port').value = net.port;
+  $('net-port-from').textContent = net.port_from === 'page'
+    ? `Changed here; the settings file says ${net.file_port}.`
+    : 'From the settings file.';
+  const pending = net.open.find((p) => p.port !== net.port);
+  changingTo = pending?.port ?? null;
+  $('net-change').hidden = !changingTo;
+  $('net-port-change').disabled = !!changingTo;
+  if (changingTo) {
+    $('net-upstream').textContent = `${net.address === '0.0.0.0' || net.address === '::' ? '<this server>' : net.address}:${changingTo}`;
+    $('net-arrived').textContent = pending.arrived
+      ? `✓ ${pending.arrived} connection${pending.arrived === 1 ? '' : 's'} on port ${changingTo}: safe to finish.`
+      : `Waiting for a first connection on port ${changingTo}…`;
+    $('net-arrived').className = pending.arrived ? 'small ok' : 'small';
+    $('net-finish').disabled = !pending.arrived;
+    // Without a proxy, opening the new address is the first connection.
+    const direct = !you.via_proxy;
+    $('net-direct').hidden = !direct;
+    if (direct) $('net-direct').href = `${location.protocol}//${location.hostname}:${changingTo}/`;
+  }
+  clearTimeout(watching);
+  if (changingTo && $('settings').open) watching = setTimeout(drawNetwork, 2000);
+}
+
+async function changePort() {
+  const port = Number($('net-port').value);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+    $('net-port-from').textContent = 'A port is a whole number from 1024 to 65535.';
+    return;
+  }
+  if (port === net?.port) return;
+  try {
+    await api('network/port', { method: 'POST', body: JSON.stringify({ port }) });
+  } catch (e) {
+    $('net-port-from').textContent = e.message;
+    return;
+  }
+  drawNetwork();
+}
+
+async function finishPort(cancel) {
+  try {
+    await api(`network/port/${cancel ? 'cancel' : 'finish'}`, { method: 'POST', body: JSON.stringify({ port: changingTo }) });
+  } catch (e) {
+    $('net-arrived').textContent = e.message;
+    return;
+  }
+  drawNetwork();
+}
+
+/// Latency from three tiny requests, speed from 4 MB, and what that means
+/// for playing.
+async function checkSpeed() {
+  const out = $('net-speed');
+  $('net-check').disabled = true;
+  out.textContent = 'Checking…';
+  try {
+    const pings = [];
+    for (let i = 0; i < 3; i++) {
+      const t = performance.now();
+      await fetch('api/health', { cache: 'no-store' });
+      pings.push(performance.now() - t);
+    }
+    const bytes = 4 << 20;
+    const t = performance.now();
+    const res = await fetch(`api/speed?bytes=${bytes}`, { cache: 'no-store' });
+    await res.arrayBuffer();
+    const mbit = (bytes * 8) / ((performance.now() - t) / 1000) / 1e6;
+    const advice = mbit < 0.4 ? 'too slow even for data saver'
+      : mbit < 2 ? 'turn on data saver'
+      : mbit < 8 ? 'fine for MP3 and data saver; lossless files may stall'
+      : 'plenty, even for lossless (FLAC)';
+    out.textContent = `${mbit >= 100 ? Math.round(mbit) : mbit.toFixed(1)} Mbit/s, ${Math.round(Math.min(...pings))} ms: ${advice}.`;
+  } catch (e) {
+    out.textContent = `The check failed: ${e.message}`;
+  } finally {
+    $('net-check').disabled = false;
+  }
+}
+
 export function open() {
   draw();
   $('settings').showModal();
+  if (tabber.current() === 'network') drawNetwork();
   $('settings').querySelector(`[role="tab"][aria-selected="true"]`)?.focus();
 }
 
 export function setup() {
   tabber = tabs($('settings'), {
     initial: localStorage.getItem('aoede.settings-tab'),
-    onChange: (tab) => localStorage.setItem('aoede.settings-tab', tab),
+    onChange: (tab) => {
+      localStorage.setItem('aoede.settings-tab', tab);
+      if (tab === 'network') drawNetwork();
+    },
   });
+  $('net-port-change').addEventListener('click', changePort);
+  $('net-port').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); changePort(); } });
+  $('net-finish').addEventListener('click', () => finishPort(false));
+  $('net-cancel').addEventListener('click', () => finishPort(true));
+  $('net-check').addEventListener('click', checkSpeed);
   $('settings-button').addEventListener('click', open);
   $('set-saver').addEventListener('change', (e) => player.setSaver(e.target.checked));
   return tabber;

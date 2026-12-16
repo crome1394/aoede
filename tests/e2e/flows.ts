@@ -232,6 +232,7 @@ check("wheel down over the volume lowers it", await p.$eval("#np-volume", (v) =>
 await p.keyboard.press("m");
 check("M mutes", await p.$eval("#np-mute", (b) => b.textContent) === "🔇");
 await p.keyboard.press("m");
+check("M again unmutes", await p.$eval("#np-mute", (b) => b.textContent) === "🔊", await p.$eval("#np-mute", (b) => b.textContent));
 await wheel("#np-volume", -100);
 await wheel("#np-volume", -100);
 
@@ -239,7 +240,7 @@ await wheel("#np-volume", -100);
 await p.keyboard.press(",");
 await sleep(200);
 const sizes = [];
-for (const tab of ["appearance", "player"]) {
+for (const tab of ["appearance", "player", "network"]) {
   await p.evaluate((t) => (document.querySelector(`#settings [data-tab="${t}"]`) as HTMLElement).click(), tab);
   sizes.push(await p.$eval("#settings", (d) => `${d.getBoundingClientRect().width}x${d.getBoundingClientRect().height}`));
 }
@@ -284,6 +285,27 @@ await p.evaluate(() => [...document.querySelectorAll("#set-mode .chip")].find((c
 await p.evaluate(() => [...document.querySelectorAll("#set-palette .chip")].find((c) => c.textContent === "Nord")!.dispatchEvent(new MouseEvent("click")));
 check("Nord dark colors", (await accent()) === "#88c0d0", await accent());
 await shot("settings");
+// Network tab: how this browser connects, a speed check, the port.
+await p.evaluate(() => (document.querySelector('#settings [data-tab="network"]') as HTMLElement).click());
+await p.waitForFunction(() => document.querySelectorAll("#net-you dd").length > 0, { timeout: 5000 }).catch(() => {});
+const you = await p.$$eval("#net-you dd", (d) => d.map((x) => x.textContent));
+check("network tab shows this connection", you[0] === "127.0.0.1" && you[3] === "No, directly", you);
+check("network tab shows the port", await p.$eval("#net-port", (i) => (i as HTMLInputElement).value) === "3951");
+await p.click("#net-check");
+await p.waitForFunction(() => /Mbit\/s/.test(document.getElementById("net-speed")!.textContent!), { timeout: 15000 }).catch(() => {});
+check("speed check", /Mbit\/s, \d+ ms: /.test(await text("#net-speed")), await text("#net-speed"));
+// A port change: both open; finishing waits for a connection on the new one.
+await p.$eval("#net-port", (i) => { (i as HTMLInputElement).value = "3952"; });
+await p.click("#net-port-change");
+await p.waitForFunction(() => !document.getElementById("net-change")!.hidden, { timeout: 5000 }).catch(() => {});
+check("port change starts, finish waits", await p.$eval("#net-finish", (b) => (b as HTMLButtonElement).disabled), await text("#net-arrived"));
+const both = await p.evaluate(async () => (await (await fetch("api/network")).json()).open.map((o: { port: number }) => o.port));
+check("both ports open during a change", JSON.stringify(both) === "[3951,3952]", both);
+await shot("settings-network");
+await p.click("#net-cancel");
+await sleep(500);
+check("a change can be called off", await p.$eval("#net-change", (d) => (d as HTMLElement).hidden));
+
 await p.evaluate(() => (document.querySelector('#settings [data-tab="player"]') as HTMLElement).click());
 await p.evaluate(() => [...document.querySelectorAll("#set-bar .chip")].find((c) => c.textContent === "Top")!.dispatchEvent(new MouseEvent("click")));
 await p.keyboard.press("Escape");
