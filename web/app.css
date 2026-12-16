@@ -27,6 +27,10 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
 body { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
 [hidden] { display: none !important; }
 .muted { color: var(--muted); }
+/* Names from the file name rather than its tags */
+.guessed { font-style: italic; color: color-mix(in srgb, var(--accent) 55%, var(--muted)); }
+.tl-body:focus .tl-row.sel .guessed, ul.pick:focus li.sel .guessed, #queue-list li:focus .guessed { color: inherit; }
+.field input.guessed, .field textarea.guessed { font-style: italic; }
 .grow { flex: 1; }
 .warn { color: var(--warn); font-weight: 600; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }

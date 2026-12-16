@@ -296,6 +296,8 @@ addEventListener('pagehide', () => { if (track) savePlace(true); });
 function drawTrack() {
   $('np-title').textContent = track.title;
   $('np-artist').textContent = [track.artist, track.album].filter(Boolean).join(' — ');
+  $('np-title').classList.toggle('guessed', !!(track.guessed & 1));
+  $('np-artist').classList.toggle('guessed', !!(track.guessed & 2));
   $('np-art').replaceChildren(track.has_art
     ? el('img', { src: `api/art/${track.id}?size=64`, alt: '' })
     : el('span', { text: '♪' }));

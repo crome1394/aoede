@@ -4,14 +4,16 @@
 
 import { duration, el } from './api.js';
 
+const GUESSED = "From the file name: the file's tags have none";
+
 const PAGE = 200;
 
 export const COLUMNS = [
   { key: 'track_no', label: '#', width: '3.2rem', sort: 'album', num: true, show: (r) => r.track_no ?? '' },
-  { key: 'title', label: 'Title', width: 'minmax(10rem, 3fr)', sort: 'title', show: (r) => r.title },
+  { key: 'title', label: 'Title', width: 'minmax(10rem, 3fr)', sort: 'title', guess: 1, show: (r) => r.title },
   { key: 'duration_ms', label: 'Time', width: '5.5rem', sort: 'time', num: true, show: (r) => duration(r.duration_ms) },
-  { key: 'artist', label: 'Artist', width: 'minmax(8rem, 2fr)', sort: 'artist', show: (r) => r.artist },
-  { key: 'album', label: 'Album', width: 'minmax(8rem, 2fr)', sort: 'album', show: (r) => r.album },
+  { key: 'artist', label: 'Artist', width: 'minmax(8rem, 2fr)', sort: 'artist', guess: 2, show: (r) => r.artist },
+  { key: 'album', label: 'Album', width: 'minmax(8rem, 2fr)', sort: 'album', guess: 4, show: (r) => r.album },
   { key: 'album_artist', label: 'Album artist', width: 'minmax(8rem, 1.5fr)', sort: 'artist', show: (r) => r.album_artist },
   { key: 'genre', label: 'Genre', width: 'minmax(5rem, 1fr)', sort: 'genre', show: (r) => r.genre },
   { key: 'year', label: 'Year', width: '4rem', sort: 'year', num: true, show: (r) => r.year ?? '' },
@@ -158,7 +160,13 @@ export class TrackList {
       const div = el('div', { class: `tl-row${r ? '' : ' loading'}${i === this.selected ? ' sel' : ''}${r && r.id === this.playing ? ' playing' : ''}`, role: 'row' });
       div.dataset.i = i;
       div.style.gridTemplateColumns = template;
-      for (const c of cols) div.append(el('div', { text: r ? String(c.show(r)) : '·', class: c.num ? 'num' : '' }));
+      for (const c of cols) {
+        // Names from the file name, not its tags, look different.
+        const guessed = r && c.guess && (r.guessed & c.guess);
+        const cell = el('div', { text: r ? String(c.show(r)) : '·', class: `${c.num ? 'num' : ''}${guessed ? ' guessed' : ''}` });
+        if (guessed) cell.title = GUESSED;
+        div.append(cell);
+      }
       rows.push(div);
     }
     // Keeps even/odd striping steady while scrolling.

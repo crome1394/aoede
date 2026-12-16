@@ -40,6 +40,8 @@ def music(root):
     # WMA: browsers cannot play it, so the server converts it as it streams.
     tone(root, "Old/01.wma", 520, 90, title="Converted Tune", artist="Old Rips", album="Old Rips", genre="Rock", track="1")
     tone(root, "Mixes/DJ Scorch - The best of Forever Hardcore part 1.mp3", 500, 60)
+    # No tags and no "Artist - Title" in the name: the artist stays unknown.
+    tone(root, "Mixes/Untitled.Warehouse.Session.mp3", 480, 8)
     (root / "Tron/CD1/cover.png").write_bytes(png(300, 300, (30, 60, 160)))
     (root / "Hits/folder.png").write_bytes(png(300, 300, (190, 24, 93)))
 

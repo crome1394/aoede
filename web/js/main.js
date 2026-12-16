@@ -9,6 +9,7 @@ import * as settings from './settings.js';
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ['genre', 'artist', 'album'];
+export const GUESSED = "From the file name: the file's tags have none";
 const UNKNOWN = { genre: 'No genre', artist: 'Unknown artist', album: 'No album' };
 
 // What the page shows; kept between visits. A filter level that is null
@@ -85,7 +86,7 @@ async function showBrowser() {
   const cols = await api(`browse?${query(filter())}`);
   if (generation !== browseGeneration) return;
   fill('genre', cols.genres.map((g) => ({ value: g.name, label: g.name, n: g.tracks })));
-  fill('artist', cols.artists.map((a) => ({ value: a.name, label: a.name, n: a.tracks })));
+  fill('artist', cols.artists.map((a) => ({ value: a.name, label: a.name, n: a.tracks, guessed: a.guessed })));
   fill('album', cols.albums.map((a) => ({
     value: a.album, artist: a.artist, n: a.tracks,
     label: state.artist == null && a.album ? `${a.album} — ${a.artist || UNKNOWN.artist}` : a.album,
@@ -97,7 +98,7 @@ function fill(level, entries) {
   const plural = { genre: 'genres', artist: 'artists', album: 'albums' }[level];
   const items = [{ value: null, label: `All (${count(entries.length, level, plural)})` }, ...entries];
   ul.replaceChildren(...items.map((e) => {
-    const li = el('li', { tabIndex: -1 }, e.label || UNKNOWN[level]);
+    const li = el('li', { tabIndex: -1 }, e.guessed ? el('span', { class: 'guessed', title: GUESSED, text: e.label }) : e.label || UNKNOWN[level]);
     if (e.n != null) li.append(el('span', { class: 'n', text: n(e.n) }));
     li.entry = e;
     if (e.value === state[level] && (level !== 'album' || e.value == null || e.artist === state.artist || state.artist == null)) li.classList.add('sel');
@@ -171,8 +172,10 @@ async function showAlbums() {
     img.addEventListener('error', () => img.replaceWith(el('div', { class: 'art placeholder-art', text: '♪' })), { once: true });
     const card = el('div', { class: 'album', title: `${a.album || UNKNOWN.album} — ${a.artist || UNKNOWN.artist}` },
       img,
-      el('div', { class: 'name', text: a.album || UNKNOWN.album }),
-      el('div', { class: 'by', text: [a.artist || UNKNOWN.artist, a.year].filter(Boolean).join(' · ') }));
+      el('div', { class: `name${a.guessed_album ? ' guessed' : ''}`, text: a.album || UNKNOWN.album }),
+      el('div', { class: 'by' },
+        el('span', { class: a.guessed_artist ? 'guessed' : '', text: a.artist || UNKNOWN.artist }),
+        a.year ? ` · ${a.year}` : ''));
     card.album = a;
     card.addEventListener('click', () => pickAlbum(i));
     card.addEventListener('dblclick', () => openAlbum(a));

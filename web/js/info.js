@@ -19,12 +19,19 @@ const kb = (bytes) => {
 };
 const of = (n, total) => (n == null ? '' : total ? `${n} of ${total}` : String(n));
 
-function field(label, value, { wide = false, copy = false } = {}) {
+function field(label, value, { wide = false, copy = false, guess = null } = {}) {
+  // No tag, but a name from the file name: shown, marked as a guess.
+  const guessed = (value == null || value === '') && guess;
+  if (guessed) value = guess;
   // Long values (paths) wrap onto more lines, so all of them can be read.
   const long = wide && String(value ?? '').length > 60;
   const input = long
     ? el('textarea', { readOnly: true, value: value ?? '', spellcheck: false, rows: Math.min(4, Math.ceil(String(value).length / 64)) })
     : el('input', { type: 'text', readOnly: true, value: value ?? '', spellcheck: false });
+  if (guessed) {
+    input.classList.add('guessed');
+    input.title = "From the file name: the file's tags have none";
+  }
   const wrap = el('label', { class: `field${wide ? ' wide' : ''}` }, el('span', { text: label }), input);
   if (copy && value) {
     const b = el('button', { type: 'button', class: 'quiet copy', text: 'Copy', title: `Copy the ${label.toLowerCase()}` });
@@ -41,10 +48,10 @@ function field(label, value, { wide = false, copy = false } = {}) {
 
 function details(t) {
   return [
-    field('Title', t.title ?? '', { wide: true }),
-    field('Artist', t.artist, { wide: true }),
+    field('Title', t.title, { wide: true, guess: t.guess_title }),
+    field('Artist', t.artist, { wide: true, guess: t.guess_artist }),
     field('Album artist', t.album_artist, { wide: true }),
-    field('Album', t.album, { wide: true }),
+    field('Album', t.album, { wide: true, guess: t.guess_album }),
     field('Composer', t.composer, { wide: true }),
     field('Genre', t.genre),
     field('Year', t.date ?? t.year ?? ''),
@@ -121,9 +128,12 @@ export async function show(id) {
   if (mine !== generation) return;
   d.classList.remove('loading');
   const t = info.track;
-  const title = t.title ?? info.file.file_name;
+  const title = t.title ?? t.guess_title ?? info.file.file_name;
   $('info-title').textContent = title;
-  $('info-sub').textContent = [t.artist, t.album].filter(Boolean).join(' — ');
+  $('info-sub').textContent = [t.artist ?? t.guess_artist, t.album ?? t.guess_album].filter(Boolean).join(' — ');
+  $('info-title').classList.toggle('guessed', !t.title);
+  const anyGuess = t.guess_title || t.guess_artist || t.guess_album;
+  $('info-guessed').hidden = !anyGuess;
   $('info-thumb').replaceChildren(el('img', { src: `api/art/${id}?size=200`, alt: '', onerror: (e) => e.target.replaceWith(el('span', { text: '♪' })) }));
   $('info-details').replaceChildren(...details(t));
   $('info-sorting').replaceChildren(...sorting(t));

@@ -47,7 +47,7 @@ const sideways = () => p.evaluate(() => ({
 }));
 
 // The whole collection: 150,005 songs, only the visible rows in the page.
-check("count shows every song", (await text("#count")).startsWith("150,007 songs"), await text("#count"));
+check("count shows every song", (await text("#count")).startsWith("150,008 songs"), await text("#count"));
 const rendered = (await p.$$(".tl-row")).length;
 check("only visible rows are drawn", rendered > 10 && rendered < 80, rendered);
 await shot("songs");
@@ -61,7 +61,11 @@ await p.waitForFunction(() => {
 }, { timeout: 5000 }).catch(() => {});
 const last = await texts(".tl-row.sel > div");
 check("End selects the last song", last.length > 0 && !last.includes("·"), last);
-check("songs without an artist sort last", last.includes("DJ Scorch - The best of Forever Hardcore part 1"), last);
+check("songs without an artist sort last", last.includes("Untitled Warehouse Session"), last);
+// Names guessed from the file name are marked.
+await p.click(".tl-body");
+const guessedCells = await p.$$eval(".tl-row .guessed", (cs) => cs.map((c) => c.textContent));
+check("guessed names are marked", guessedCells.includes("Untitled Warehouse Session"), guessedCells);
 
 // Column browser: a genre narrows artists; the compilation stays one album.
 await pick("genre", "Pop");
@@ -96,7 +100,7 @@ await p.evaluate(() => {
 });
 await sleep(1200);
 const names = await texts(".album .name");
-check("albums of the Music library", names.includes("TRON: Legacy") && names.includes("Hits of 1985") && names.length === 5, names);
+check("albums of the Music library", names.includes("TRON: Legacy") && names.includes("Hits of 1985") && names.length === 6, names);
 check("page never scrolls sideways", JSON.stringify(await sideways()) === '{"page":0,"left":0}', await sideways());
 const art = await p.$$eval(".album img.art", (imgs) => imgs.map((i) => (i as HTMLImageElement).naturalWidth));
 check("covers load from the folder pictures", art.filter((w) => w === 200).length === 2, art);
