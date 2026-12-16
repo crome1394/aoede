@@ -4,6 +4,8 @@ import { api, query, n, count, longDuration, el, reveal } from './api.js';
 import { TrackList, DEFAULT_COLUMNS } from './tracklist.js';
 import * as libraries from './libraries.js';
 import * as player from './player.js';
+import * as info from './info.js';
+import * as settings from './settings.js';
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ['genre', 'artist', 'album'];
@@ -60,6 +62,18 @@ async function playFromList(row, index, how) {
 /// Every song of an album, in album order.
 const albumIds = (a) => api(`tracks/ids?${query({ library: state.library, artist: a.artist, album: a.album, sort: 'album' })}`);
 player.onChange((id) => list.showPlaying(id));
+
+/// Info for the selected song, stepping through the list with Previous and
+/// Next; or for the song playing, when no song is selected.
+function showInfo() {
+  const row = state.page === 'music' && state.view === 'songs' && list.selected >= 0 ? list.row(list.selected) : null;
+  if (!row) return info.open(player.currentId(), null);
+  info.open(row.id, async (by) => {
+    list.select(list.selected + by);
+    for (let i = 0; i < 20 && !list.row(list.selected); i++) await new Promise((r) => setTimeout(r, 100));
+    return list.row(list.selected)?.id ?? null;
+  });
+}
 
 // ---- Column browser ----------------------------------------------------
 
@@ -292,7 +306,8 @@ $('help-button').addEventListener('click', () => $('help').showModal());
 
 document.addEventListener('keydown', (e) => {
   const typing = e.target.matches('input, textarea, select');
-  if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  // An open window (settings, info, help) keeps its keys to itself.
+  if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
   if (e.key === '/') {
     e.preventDefault();
     $('q').focus();
@@ -306,7 +321,9 @@ document.addEventListener('keydown', (e) => {
     save();
     showView();
     refresh();
-  } else if (e.key === ' ' && !e.target.matches('button')) {
+  } else if (e.key === ' ') {
+    // Always play or pause, even when a button has focus after a click
+    // (Enter still presses a focused button).
     e.preventDefault();
     player.toggle();
   } else if (e.key === ']') {
@@ -320,6 +337,10 @@ document.addEventListener('keydown', (e) => {
     $('np-shuffle').click();
   } else if (e.key === 'r' || e.key === 'R') {
     $('np-repeat').click();
+  } else if (e.key === 'i' || e.key === 'I') {
+    showInfo();
+  } else if (e.key === ',') {
+    settings.open();
   } else if (e.key === 'q' || e.key === 'Q') {
     player.toggleQueue();
   } else if (e.key === 'ArrowLeft' && state.browser && (e.target === list.body || e.target === $('albums'))) {
@@ -330,6 +351,9 @@ document.addEventListener('keydown', (e) => {
 
 libraries.setup(() => { showSidebar(); refresh(); });
 player.setup();
+player.setInfo((id) => info.open(id, null));
+info.setup();
+settings.setup();
 showView();
 await showSidebar();
 showPage(state.page);

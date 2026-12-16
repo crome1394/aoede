@@ -180,9 +180,17 @@ check("data saver switches the song in place", np.converted && np.play === "❚�
 check("data saver is marked", (await text("#np-conv")) === "data saver");
 await p.click("#np-saver");
 await sleep(1500);
+// Space after clicking a button plays or pauses; it does not press the button again.
+const beforeSpace = (await playing()).play;
+await p.keyboard.press(" ");
+await sleep(300);
+check("Space after clicking a button", (await playing()).play !== beforeSpace && !(await p.$eval("#np-saver", (b) => b.classList.contains("on"))), await playing());
+await p.keyboard.press(" ");
+await sleep(300);
+check("data saver switches off again", await p.evaluate(() => !JSON.parse(localStorage.getItem("aoede.player")!).saver && !document.getElementById("np-saver")!.classList.contains("on")), await p.evaluate(() => localStorage.getItem("aoede.player")));
 
 // After a reload: the same song, paused at the same place.
-await p.keyboard.press(" ");
+if ((await playing()).play === "❚❚") await p.keyboard.press(" ");
 await sleep(500);
 const before = await playing();
 await p.reload({ waitUntil: "networkidle0" });
@@ -191,6 +199,59 @@ np = await playing();
 check("a reload carries on from the same place", np.title === before.title && np.now === before.now && np.play === "▶", { before, np });
 await p.keyboard.press("q");
 await sleep(300);
+
+// Waveform: drawn on the seek bar once the server has measured the song.
+await p.waitForFunction(() => {
+  const c = document.getElementById("np-wave") as HTMLCanvasElement;
+  const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+  // Bars with gaps between them, across the middle (the plain bar has none).
+  const y = Math.floor(c.height / 2);
+  let painted = 0, gaps = 0;
+  for (let x = 0; x < c.width; x++) d[(y * c.width + x) * 4 + 3] > 0 ? painted++ : gaps++;
+  return painted > c.width / 3 && gaps > c.width / 5;
+}, { timeout: 15000 }).then(() => check("the seek bar shows a waveform", true)).catch(() => check("the seek bar shows a waveform", false));
+
+// Info: the selected song's tags and file; Page Down steps to the next one.
+await p.click(".tl-body");
+await p.keyboard.press("Home");
+await p.keyboard.press("i");
+await p.waitForFunction(() => !document.getElementById("info")!.classList.contains("loading"), { timeout: 5000 }).catch(() => {});
+const first = await text("#info-title");
+check("I opens the selected song's info", first.startsWith("A song with a title long"), first);
+await p.evaluate(() => (document.querySelector('#info [data-tab="file"]') as HTMLElement).click());
+const fileFields = await p.$$eval("#info-file .field", (fs) => Object.fromEntries(fs.map((f) => [f.querySelector("span")!.textContent, (f.querySelector("input") as HTMLInputElement).value])));
+check("the file tab shows location, name and codec", fileFields["Location"]?.endsWith("/Long/01.mp3") && fileFields["File name"] === "01.mp3" && fileFields["Codec"]?.startsWith("mp3"), fileFields);
+await shot("info-file");
+await p.keyboard.press("PageDown");
+await p.waitForFunction((t) => document.getElementById("info-title")!.textContent !== t, { timeout: 5000 }, first).catch(() => {});
+check("Page Down steps to the next song", (await text("#info-title")) === "Overture", await text("#info-title"));
+await p.evaluate(() => (document.querySelector('#info [data-tab="details"]') as HTMLElement).click());
+await shot("info-details");
+await p.keyboard.press("Escape");
+
+// Settings: colors and the play bar's place, kept after a reload.
+await p.keyboard.press(",");
+await sleep(300);
+check(", opens settings", await p.$eval("#settings", (d) => (d as HTMLDialogElement).open));
+const accent = () => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+await p.evaluate(() => [...document.querySelectorAll("#set-mode .chip")].find((c) => c.textContent === "Dark")!.dispatchEvent(new MouseEvent("click")));
+await p.evaluate(() => [...document.querySelectorAll("#set-palette .chip")].find((c) => c.textContent === "Nord")!.dispatchEvent(new MouseEvent("click")));
+check("Nord dark colors", (await accent()) === "#88c0d0", await accent());
+await shot("settings");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="player"]') as HTMLElement).click());
+await p.evaluate(() => [...document.querySelectorAll("#set-bar .chip")].find((c) => c.textContent === "Top")!.dispatchEvent(new MouseEvent("click")));
+await p.keyboard.press("Escape");
+await p.reload({ waitUntil: "networkidle0" });
+await sleep(800);
+const where = await p.evaluate(() => ({ bar: document.getElementById("player")!.getBoundingClientRect().top, shell: document.querySelector(".shell")!.getBoundingClientRect().top }));
+check("the play bar can sit at the top", where.bar < where.shell, where);
+check("colors kept after a reload", (await accent()) === "#88c0d0", await accent());
+await shot("bar-top-nord");
+await p.evaluate(() => { localStorage.setItem("aoede.look", JSON.stringify({ palette: "liquid_glass", mode: "dark", bar: "bottom" })); (window as any).AoedeLook.apply(); });
+await sleep(300);
+check("a glass palette", await p.evaluate(() => document.documentElement.classList.contains("glass")));
+await shot("glass");
+await p.evaluate(() => { localStorage.removeItem("aoede.look"); (window as any).AoedeLook.apply(); });
 
 // Libraries page.
 await p.evaluate(() => (document.querySelector('[data-page="libraries"]') as HTMLElement).click());

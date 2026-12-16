@@ -37,6 +37,21 @@ const listeners = new Set();
 /// Called with the current track id whenever it changes.
 export const onChange = (f) => listeners.add(f);
 export const currentId = () => track?.id ?? null;
+export const saver = () => prefs.saver;
+let onInfo = null;
+/// What the bar's info button opens.
+export const setInfo = (f) => { onInfo = f; };
+
+export function setSaver(on) {
+  if (on === prefs.saver) return;
+  prefs.saver = on;
+  savePrefs();
+  drawControls();
+  toast(prefs.saver ? 'Data saver on: songs stream as 128 kbit/s Opus' : 'Data saver off: songs stream as they are');
+  // Switches the song that is playing too, carrying on from the same place.
+  if (track && loaded) load(at, now(), !audio.paused);
+  else if (track) load(at, pendingStart, false);
+}
 
 const now = () => offset + (audio.currentTime || 0);
 const length = () => (track?.duration_ms ? track.duration_ms / 1000 : (Number.isFinite(audio.duration) ? audio.duration : 0));
@@ -142,6 +157,7 @@ async function load(index, startAt, play) {
   pendingStart = startAt;
   drawTrack();
   drawQueue();
+  loadWave(track.id);
   for (const f of listeners) f(track.id);
   if (play) begin(startAt);
   else {
@@ -288,6 +304,7 @@ function drawTime() {
     $('np-seek').max = len || 0;
     $('np-seek').value = t;
   }
+  drawWave();
   if ('mediaSession' in navigator && len && loaded) {
     try {
       navigator.mediaSession.setPositionState({ duration: len, position: Math.min(t, len), playbackRate: 1 });
@@ -301,6 +318,77 @@ function toast(text) {
   t.hidden = false;
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { t.hidden = true; }, 3000);
+}
+
+// ---- Waveform ------------------------------------------------------------
+//
+// The seek bar is a canvas drawing the song's waveform (fetched from the
+// server, which measures each song once), the played part in the accent
+// color. A see-through range input lies over it, so dragging, clicking and
+// screen readers work as with any slider. Until the waveform arrives, or
+// if it cannot be made, a plain bar is drawn.
+
+const wave = { canvas: null, bars: null, id: null, abort: null };
+
+async function loadWave(id) {
+  if (wave.id === id) return;
+  wave.abort?.abort();
+  wave.id = id;
+  wave.bars = null;
+  drawWave();
+  const abort = new AbortController();
+  wave.abort = abort;
+  try {
+    const res = await fetch(`api/wave/${id}`, { signal: abort.signal });
+    if (!res.ok || wave.id !== id) return;
+    wave.bars = new Uint8Array(await res.arrayBuffer());
+    drawWave();
+  } catch { /* moved on, or no waveform: the plain bar stays */ }
+}
+
+function drawWave() {
+  const c = wave.canvas;
+  if (!c) return;
+  const dpr = devicePixelRatio || 1;
+  const w = Math.round(c.clientWidth * dpr);
+  const h = Math.round(c.clientHeight * dpr);
+  if (!w || !h) return;
+  if (c.width !== w || c.height !== h) Object.assign(c, { width: w, height: h });
+  const g = c.getContext('2d');
+  const css = getComputedStyle(document.documentElement);
+  const played = css.getPropertyValue('--accent').trim() || '#be185d';
+  const rest = css.getPropertyValue('--muted').trim() || '#888';
+  const len = length();
+  const bar = $('np-seek');
+  const t = dragging ? Number(bar.value) : (loaded ? now() : pendingStart);
+  const split = len ? Math.min(1, t / len) * w : 0;
+  g.clearRect(0, 0, w, h);
+  if (!wave.bars) {
+    const y = h / 2 - 2 * dpr;
+    g.globalAlpha = 0.35;
+    g.fillStyle = rest;
+    g.fillRect(0, y, w, 4 * dpr);
+    g.globalAlpha = 1;
+    g.fillStyle = played;
+    g.fillRect(0, y, split, 4 * dpr);
+    return;
+  }
+  const step = 3 * dpr;
+  const width = 2 * dpr;
+  const n = Math.max(1, Math.floor(w / step));
+  for (let i = 0; i < n; i++) {
+    // The loudest of the bars this column covers.
+    const from = Math.floor((i * wave.bars.length) / n);
+    const to = Math.max(from + 1, Math.floor(((i + 1) * wave.bars.length) / n));
+    let v = 0;
+    for (let k = from; k < to; k++) v = Math.max(v, wave.bars[k]);
+    const bh = Math.max(2 * dpr, (v / 255) * h);
+    const x = i * step;
+    g.fillStyle = x < split ? played : rest;
+    g.globalAlpha = x < split ? 1 : 0.45;
+    g.fillRect(x, (h - bh) / 2, width, bh);
+  }
+  g.globalAlpha = 1;
 }
 
 // ---- Queue panel ---------------------------------------------------------
@@ -365,17 +453,13 @@ export async function setup() {
   $('np-shuffle').addEventListener('click', () => setShuffle(!prefs.shuffle));
   $('np-repeat').addEventListener('click', cycleRepeat);
   $('np-queue').addEventListener('click', toggleQueue);
-  $('np-saver').addEventListener('click', () => {
-    prefs.saver = !prefs.saver;
-    savePrefs();
-    drawControls();
-    toast(prefs.saver ? 'Data saver on: songs stream as 128 kbit/s Opus' : 'Data saver off: songs stream as they are');
-    // Switches the song that is playing too, carrying on from the same place.
-    if (track && loaded) load(at, now(), !audio.paused);
-    else if (track) load(at, pendingStart, false);
-  });
+  $('np-saver').addEventListener('click', () => setSaver(!prefs.saver));
+  $('np-info').addEventListener('click', () => onInfo?.(track?.id));
+  wave.canvas = $('np-wave');
+  new ResizeObserver(drawWave).observe(wave.canvas);
+  addEventListener('aoede-look', drawWave);
   const bar = $('np-seek');
-  bar.addEventListener('input', () => { dragging = true; $('np-now').textContent = duration(bar.value * 1000); });
+  bar.addEventListener('input', () => { dragging = true; $('np-now').textContent = duration(bar.value * 1000); drawWave(); });
   bar.addEventListener('change', () => { dragging = false; seek(Number(bar.value)); });
   const vol = $('np-volume');
   vol.value = prefs.volume;
