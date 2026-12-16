@@ -10,29 +10,68 @@
 </head>
 <body>
 <header class="top">
-  <img src="favicon.svg" width="32" height="32" alt="">
+  <img src="favicon.svg" width="28" height="28" alt="">
   <h1>Aoede</h1>
-  <span id="version" class="muted"></span>
+  <div class="views" role="tablist" aria-label="View">
+    <button type="button" role="tab" data-view="songs" title="Songs (V)">Songs</button>
+    <button type="button" role="tab" data-view="albums" title="Albums (V)">Albums</button>
+  </div>
+  <button type="button" id="toggle-browser" class="quiet" title="Show or hide the column browser (B)">Browser</button>
+  <span class="grow"></span>
+  <input id="q" type="search" placeholder="Search   /" aria-label="Search" autocomplete="off" spellcheck="false">
+  <button type="button" id="help-button" class="quiet" title="Keyboard shortcuts (?)">?</button>
 </header>
-<main class="page">
-  <section>
-    <div class="row">
-      <h2>Libraries</h2>
-      <span class="grow"></span>
-      <button id="scan" type="button" title="Look at folders that changed since the last scan">Scan</button>
-      <button id="full" type="button" title="Check every file's size and time; catches tags edited elsewhere">Full scan</button>
-      <button id="stop" type="button" hidden>Stop</button>
-    </div>
-    <p id="progress" class="muted" aria-live="polite"></p>
-    <table id="libraries">
-      <thead>
-        <tr><th>Name</th><th>Kind</th><th>Folder</th><th class="num">Tracks</th><th class="num">Hours</th><th class="num">Size</th><th class="num">Missing</th><th class="num">Unreadable</th><th>Last scan</th></tr>
-      </thead>
-      <tbody></tbody>
-    </table>
-    <p id="empty" class="muted" hidden>No libraries yet. On the server, add one with
-      <code>runuser -u aoede -- aoede library add &lt;name&gt; &lt;folder&gt;</code>.</p>
-  </section>
-</main>
+<div class="shell">
+  <nav class="side" aria-label="Libraries">
+    <h3>Library</h3>
+    <ul id="libs" class="pick"></ul>
+    <h3>Manage</h3>
+    <ul class="pick"><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li></ul>
+  </nav>
+  <main class="content">
+    <section id="page-music" class="music">
+      <div id="browser" class="browser">
+        <div class="col"><h4>Genres</h4><ul class="pick" data-level="genre" tabindex="0"></ul></div>
+        <div class="col"><h4>Artists</h4><ul class="pick" data-level="artist" tabindex="0"></ul></div>
+        <div class="col"><h4>Albums</h4><ul class="pick" data-level="album" tabindex="0"></ul></div>
+      </div>
+      <div id="songs" class="tracklist"></div>
+      <div id="albums" class="albums" hidden tabindex="0"></div>
+      <footer id="count" class="status muted"></footer>
+    </section>
+    <section id="page-libraries" class="libraries" hidden>
+      <div class="row">
+        <h2>Libraries</h2>
+        <span class="grow"></span>
+        <button id="scan" type="button" title="Look at folders that changed since the last scan">Scan</button>
+        <button id="full" type="button" class="quiet" title="Check every file's size and time; catches tags edited elsewhere">Full scan</button>
+        <button id="stop" type="button" class="quiet" hidden>Stop</button>
+      </div>
+      <p id="progress" class="muted" aria-live="polite"></p>
+      <table id="libraries">
+        <thead>
+          <tr><th>Name</th><th>Kind</th><th>Folder</th><th class="num">Tracks</th><th class="num">Hours</th><th class="num">Size</th><th class="num">Missing</th><th class="num">Unreadable</th><th>Last scan</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p id="empty" class="muted" hidden>No libraries yet. On the server, add one with
+        <code>runuser -u aoede -- aoede library add &lt;name&gt; &lt;folder&gt;</code>.</p>
+    </section>
+  </main>
+</div>
+<dialog id="help">
+  <h2>Keyboard</h2>
+  <table>
+    <tr><td><kbd>/</kbd></td><td>Search; <kbd>Esc</kbd> clears it</td></tr>
+    <tr><td><kbd>↑</kbd> <kbd>↓</kbd> or <kbd>K</kbd> <kbd>J</kbd></td><td>Move in the list</td></tr>
+    <tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Home</kbd> <kbd>End</kbd></td><td>Move a page, to the top, to the end</td></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Between the browser's columns and the song list</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td>Open the selected album or browser entry</td></tr>
+    <tr><td><kbd>B</kbd></td><td>Show or hide the column browser</td></tr>
+    <tr><td><kbd>V</kbd></td><td>Switch between songs and albums</td></tr>
+    <tr><td><kbd>?</kbd></td><td>This list</td></tr>
+  </table>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
 </body>
 </html>

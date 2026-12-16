@@ -1,0 +1,54 @@
+// Talking to the server.
+
+export async function api(path, options = {}) {
+  const res = await fetch(`api/${path}`, {
+    ...options,
+    headers: options.body ? { 'content-type': 'application/json' } : {},
+  });
+  const body = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) throw new Error(body?.error ?? res.statusText);
+  return body;
+}
+
+/// A query string from an object, leaving out undefined and null values
+/// (an empty string is kept: it means "has no value").
+export function query(params) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null) q.set(k, v);
+  }
+  return q.toString();
+}
+
+export const n = (x) => x.toLocaleString();
+
+/// "1 song", "2 songs".
+export const count = (x, one, many = `${one}s`) => `${n(x)} ${x === 1 ? one : many}`;
+
+export function duration(ms) {
+  if (ms == null) return '';
+  const s = Math.round(ms / 1000);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+export function longDuration(seconds) {
+  if (seconds >= 86400) return `${(seconds / 86400).toFixed(1)} days`;
+  if (seconds >= 3600) return `${(seconds / 3600).toFixed(1)} hours`;
+  const m = Math.round(seconds / 60);
+  return m === 1 ? '1 minute' : `${m} minutes`;
+}
+
+export function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('data-')) e.setAttribute(k, v);
+    else e[k] = v;
+  }
+  e.append(...children);
+  return e;
+}

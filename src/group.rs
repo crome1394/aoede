@@ -93,9 +93,15 @@ fn is_disc_marker(s: &str) -> bool {
     tail.is_empty() || tail.strip_prefix("of").is_some_and(|t| t.trim().chars().all(|c| c.is_ascii_digit()) && !t.trim().is_empty())
 }
 
+/// Sorts after every name: unknown artists and albums go last.
+pub const LAST: &str = "\u{10FFFF}";
+
 /// A case-insensitive sort key without a leading article.
 pub fn sort_key(s: &str) -> String {
     let lower = s.trim().to_lowercase();
+    if lower.is_empty() {
+        return LAST.to_string();
+    }
     for article in ["the ", "a ", "an "] {
         if let Some(rest) = lower.strip_prefix(article)
             && !rest.trim().is_empty()
@@ -240,6 +246,8 @@ mod tests {
         assert_eq!(sort_key("The Beatles"), "beatles");
         assert_eq!(sort_key("A Tribe Called Quest"), "tribe called quest");
         assert_eq!(sort_key("The"), "the");
+        assert_eq!(sort_key(""), LAST);
+        assert!(sort_key("") > sort_key("zzz") && sort_key("") > sort_key("ÿ"));
         assert_eq!(file_stem("A/01 - Song.mp3"), "01 - Song");
     }
 

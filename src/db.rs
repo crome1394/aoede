@@ -145,8 +145,12 @@ ALTER TABLE tracks ADD COLUMN group_album TEXT;    -- album without disc marker
 ALTER TABLE tracks ADD COLUMN artist_key TEXT;     -- sort keys, lower-case
 ALTER TABLE tracks ADD COLUMN album_key TEXT;
 ALTER TABLE tracks ADD COLUMN title_key TEXT;
-CREATE INDEX tracks_artist ON tracks (artist_key, album_key, disc_no, track_no);
-CREATE INDEX tracks_album ON tracks (album_key, disc_no, track_no);
+-- Each sort order of the song list has an index in the same order, so
+-- scrolling far down a big library does not sort the whole table.
+CREATE INDEX tracks_artist ON tracks (artist_key, album_key, disc_no, track_no, title_key);
+CREATE INDEX tracks_album ON tracks (album_key, group_artist, disc_no, track_no);
+CREATE INDEX tracks_title ON tracks (title_key, artist_key);
+CREATE INDEX tracks_added ON tracks (added, id);
 CREATE INDEX tracks_genre ON tracks (genre COLLATE NOCASE);
 CREATE INDEX tracks_group ON tracks (group_artist COLLATE NOCASE, group_album COLLATE NOCASE);
 

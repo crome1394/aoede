@@ -1,0 +1,115 @@
+// Browser test of the library view against a throwaway server (see run.sh).
+// Prints one line per check and saves screenshots in the folder given.
+import puppeteer from "npm:puppeteer-core@23.11.1";
+
+const OUT = Deno.args[0];
+const BASE = Deno.env.get("AOEDE_URL") ?? "http://127.0.0.1:3951";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let failed = 0;
+const check = (name: string, ok: boolean, extra: unknown = "") => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${name} ${ok ? "" : JSON.stringify(extra)}`);
+  if (!ok) failed++;
+};
+
+const browser = await puppeteer.launch({
+  executablePath: Deno.env.get("CHROME") ?? "/usr/bin/google-chrome-stable",
+  headless: true,
+  args: ["--no-sandbox"],
+});
+const p = await browser.newPage();
+p.on("pageerror", (e) => { console.log("PAGEERROR:", e.message); failed++; });
+p.on("console", (m) => {
+  // Albums without a picture answer 404 by design.
+  if ((m.type() === "error" || m.type() === "warning") && !m.text().includes("404")) { console.log("CONSOLE:", m.text()); failed++; }
+});
+const text = (sel: string) => p.$eval(sel, (e) => e.textContent || "");
+const texts = (sel: string) => p.$$eval(sel, (es) => es.map((e) => e.textContent || ""));
+const shot = (name: string) => p.screenshot({ path: `${OUT}/${name}.png` });
+const pick = async (level: string, label: string) => {
+  const ok = await p.evaluate((level, label) => {
+    const li = [...document.querySelectorAll(`ul[data-level="${level}"] li`)].find((x) => x.textContent!.startsWith(label));
+    li?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    return !!li;
+  }, level, label);
+  if (!ok) { console.log("FAIL no entry", level, label); failed++; }
+  await sleep(500);
+};
+
+await p.setViewport({ width: 1360, height: 860 });
+await p.goto(BASE, { waitUntil: "networkidle0" });
+
+// The whole collection: 150,005 songs, only the visible rows in the page.
+check("count shows every song", (await text("#count")).startsWith("150,005 songs"), await text("#count"));
+const rendered = (await p.$$(".tl-row")).length;
+check("only visible rows are drawn", rendered > 10 && rendered < 80, rendered);
+await shot("songs");
+
+// Jump to the end with the keyboard: the last rows load.
+await p.click(".tl-body");
+await p.keyboard.press("End");
+await p.waitForFunction(() => {
+  const sel = document.querySelector(".tl-row.sel");
+  return sel && !sel.classList.contains("loading");
+}, { timeout: 5000 }).catch(() => {});
+const last = await texts(".tl-row.sel > div");
+check("End selects the last song", last.length > 0 && !last.includes("·"), last);
+check("songs without an artist sort last", last.includes("DJ Scorch - The best of Forever Hardcore part 1"), last);
+
+// Column browser: a genre narrows artists; the compilation stays one album.
+await pick("genre", "Pop");
+check("Pop has Various Artists", (await texts('ul[data-level="artist"] li')).some((t) => t.startsWith("Various Artists")));
+await pick("artist", "Various Artists");
+const albums = await texts('ul[data-level="album"] li');
+check("compilation is one album without disc marker", albums.filter((t) => t.startsWith("Hits of 1985")).length === 1, albums);
+check("two songs listed", (await text("#count")).startsWith("2 songs"), await text("#count"));
+await shot("browser");
+
+// Back to everything, then search.
+await pick("genre", "All");
+await p.focus("#q");
+await p.keyboard.type("derez");
+await sleep(800);
+check("search finds Derezzed", (await text("#count")).startsWith("1 song,"), await text("#count"));
+const row = await texts(".tl-row > div");
+check("search result row", row.includes("Derezzed"), row);
+await p.keyboard.press("Escape");
+await sleep(600);
+
+// Albums view: the box set split in two folders is one album with its cover.
+await p.keyboard.press("v");
+await sleep(400);
+await p.evaluate(() => {
+  for (const li of document.querySelectorAll('.side li')) if (li.textContent === "Music") (li as HTMLElement).click();
+});
+await sleep(1200);
+const names = await texts(".album .name");
+check("albums of the Music library", names.includes("TRON: Legacy") && names.includes("Hits of 1985") && names.length === 3, names);
+const art = await p.$$eval(".album img.art", (imgs) => imgs.map((i) => (i as HTMLImageElement).naturalWidth));
+check("covers load from the folder pictures", art.length === 2 && art.every((w) => w === 200), art);
+await shot("albums");
+
+// Opening an album lists its songs.
+await p.evaluate(() => {
+  const card = [...document.querySelectorAll(".album")].find((c) => c.textContent!.includes("TRON"));
+  card!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+});
+await sleep(800);
+const tron = await texts(".tl-row > div");
+check("album opens as songs", tron.includes("Overture") && tron.includes("Derezzed"), tron);
+
+// Libraries page.
+await p.evaluate(() => (document.querySelector('[data-page="libraries"]') as HTMLElement).click());
+await sleep(600);
+const libs = await texts("#libraries tbody tr td:first-child");
+check("libraries page lists both", libs.includes("Music") && libs.includes("Big"), libs);
+await shot("libraries");
+
+// Dark mode.
+await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+await p.evaluate(() => (document.querySelector('.side li') as HTMLElement).click());
+await sleep(800);
+await shot("albums-dark");
+
+await browser.close();
+console.log(failed ? `${failed} check(s) failed` : "all checks passed");
+Deno.exit(failed ? 1 : 0);

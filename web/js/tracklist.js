@@ -1,0 +1,209 @@
+// The song list. Only the rows on screen exist in the page; the rest are
+// fetched from the server a page at a time as you scroll, so a list of
+// 150,000 songs scrolls as smoothly as one of 20.
+
+import { duration, el } from './api.js';
+
+const PAGE = 200;
+
+export const COLUMNS = [
+  { key: 'track_no', label: '#', width: '3.2rem', sort: 'album', num: true, show: (r) => r.track_no ?? '' },
+  { key: 'title', label: 'Title', width: 'minmax(10rem, 3fr)', sort: 'title', show: (r) => r.title },
+  { key: 'duration_ms', label: 'Time', width: '4.5rem', sort: 'time', num: true, show: (r) => duration(r.duration_ms) },
+  { key: 'artist', label: 'Artist', width: 'minmax(8rem, 2fr)', sort: 'artist', show: (r) => r.artist },
+  { key: 'album', label: 'Album', width: 'minmax(8rem, 2fr)', sort: 'album', show: (r) => r.album },
+  { key: 'album_artist', label: 'Album artist', width: 'minmax(8rem, 1.5fr)', sort: 'artist', show: (r) => r.album_artist },
+  { key: 'genre', label: 'Genre', width: 'minmax(5rem, 1fr)', sort: 'genre', show: (r) => r.genre },
+  { key: 'year', label: 'Year', width: '4rem', sort: 'year', num: true, show: (r) => r.year ?? '' },
+  { key: 'disc_no', label: 'Disc', width: '3.2rem', sort: 'album', num: true, show: (r) => r.disc_no ?? '' },
+  { key: 'format', label: 'Format', width: '5rem', sort: 'format', show: (r) => r.format },
+  { key: 'bitrate', label: 'Bit rate', width: '5.5rem', sort: 'format', num: true, show: (r) => (r.bitrate ? `${r.bitrate} kbps` : '') },
+  { key: 'added', label: 'Added', width: '7rem', sort: 'added', show: (r) => new Date(r.added * 1000).toLocaleDateString() },
+  { key: 'path', label: 'File', width: 'minmax(10rem, 2fr)', sort: null, show: (r) => r.path },
+];
+
+export const DEFAULT_COLUMNS = ['track_no', 'title', 'duration_ms', 'artist', 'album', 'genre', 'year'];
+
+export class TrackList {
+  // fetchPage(offset, limit) → { total, seconds, rows }
+  constructor(root, { fetchPage, columns, sort, desc, onSort, onColumns, onCount, onActivate }) {
+    this.fetchPage = fetchPage;
+    Object.assign(this, { onSort, onColumns, onCount, onActivate });
+    this.columns = columns;
+    this.sort = sort;
+    this.desc = desc;
+    this.head = el('div', { class: 'tl-head', role: 'row' });
+    this.body = el('div', { class: 'tl-body', tabIndex: 0, role: 'grid', 'aria-label': 'Songs' });
+    this.spacer = el('div');
+    this.rowsEl = el('div', { class: 'tl-rows' });
+    this.body.append(this.spacer, this.rowsEl);
+    root.replaceChildren(this.head, this.body);
+    this.body.addEventListener('scroll', () => this.render());
+    new ResizeObserver(() => this.render()).observe(this.body);
+    this.body.addEventListener('keydown', (e) => this.key(e));
+    this.rowsEl.addEventListener('mousedown', (e) => this.click(e));
+    this.rowsEl.addEventListener('dblclick', () => this.activate());
+    this.head.addEventListener('contextmenu', (e) => this.columnsMenu(e));
+    this.drawHead();
+    this.reset();
+  }
+
+  /// Forget everything loaded and start again from the top (new filter).
+  reset() {
+    this.generation = (this.generation ?? 0) + 1;
+    this.pages = new Map();
+    this.total = null;
+    this.selected = -1;
+    this.body.scrollTop = 0;
+    this.load(0);
+  }
+
+  get rowHeight() {
+    return parseFloat(getComputedStyle(this.body).getPropertyValue('--row')) || 28;
+  }
+
+  template() {
+    return this.columns.map((k) => COLUMNS.find((c) => c.key === k).width).join(' ');
+  }
+
+  drawHead() {
+    this.head.style.gridTemplateColumns = this.template();
+    this.head.replaceChildren(...this.columns.map((key) => {
+      const c = COLUMNS.find((x) => x.key === key);
+      const arrow = c.sort && c.sort === this.sort ? (this.desc ? ' ▾' : ' ▴') : '';
+      const cell = el('div', { text: c.label + arrow, class: `${c.num ? 'num' : ''} ${arrow ? 'sorted' : ''}`, title: 'Click to sort; right-click to choose columns' });
+      if (c.sort) {
+        cell.addEventListener('click', () => {
+          this.desc = c.sort === this.sort ? !this.desc : false;
+          this.sort = c.sort;
+          this.drawHead();
+          this.onSort(this.sort, this.desc);
+          this.reset();
+        });
+      }
+      return cell;
+    }));
+  }
+
+  columnsMenu(e) {
+    e.preventDefault();
+    document.querySelector('.columns-menu')?.remove();
+    const menu = el('div', { class: 'columns-menu' });
+    for (const c of COLUMNS) {
+      const box = el('input', { type: 'checkbox', checked: this.columns.includes(c.key), disabled: c.key === 'title' });
+      box.addEventListener('change', () => {
+        this.columns = box.checked
+          ? COLUMNS.map((x) => x.key).filter((k) => k === c.key || this.columns.includes(k))
+          : this.columns.filter((k) => k !== c.key);
+        this.onColumns(this.columns);
+        this.drawHead();
+        this.render(true);
+      });
+      menu.append(el('label', {}, box, ` ${c.label}`));
+    }
+    menu.style.left = `${e.clientX}px`;
+    menu.style.top = `${e.clientY}px`;
+    document.body.append(menu);
+    const close = (ev) => {
+      if (!menu.contains(ev.target)) {
+        menu.remove();
+        document.removeEventListener('mousedown', close);
+      }
+    };
+    setTimeout(() => document.addEventListener('mousedown', close));
+  }
+
+  async load(page) {
+    if (this.pages.has(page)) return;
+    const generation = this.generation;
+    this.pages.set(page, null); // being fetched
+    try {
+      const res = await this.fetchPage(page * PAGE, PAGE);
+      if (generation !== this.generation) return;
+      this.pages.set(page, res.rows);
+      if (this.total !== res.total) {
+        this.total = res.total;
+        this.onCount(res.total, res.seconds);
+      }
+      this.render(true);
+    } catch (e) {
+      if (generation === this.generation) this.pages.delete(page);
+      console.error(e);
+    }
+  }
+
+  row(i) {
+    return this.pages.get(Math.floor(i / PAGE))?.[i % PAGE];
+  }
+
+  render(force = false) {
+    if (this.total == null) return;
+    const h = this.rowHeight;
+    this.spacer.style.height = `${this.total * h}px`;
+    const first = Math.max(0, Math.floor(this.body.scrollTop / h) - 5);
+    const last = Math.min(this.total, Math.ceil((this.body.scrollTop + this.body.clientHeight) / h) + 5);
+    if (!force && first === this.first && last === this.last) return;
+    this.first = first;
+    this.last = last;
+    for (let p = Math.floor(first / PAGE); p <= Math.floor(Math.max(first, last - 1) / PAGE); p++) this.load(p);
+    if (this.total === 0) {
+      this.rowsEl.replaceChildren(el('div', { class: 'tl-empty', text: 'No songs here.' }));
+      return;
+    }
+    const template = this.template();
+    const cols = this.columns.map((k) => COLUMNS.find((c) => c.key === k));
+    const rows = [];
+    for (let i = first; i < last; i++) {
+      const r = this.row(i);
+      const div = el('div', { class: `tl-row${r ? '' : ' loading'}${i === this.selected ? ' sel' : ''}`, role: 'row' });
+      div.dataset.i = i;
+      div.style.gridTemplateColumns = template;
+      for (const c of cols) div.append(el('div', { text: r ? String(c.show(r)) : '·', class: c.num ? 'num' : '' }));
+      rows.push(div);
+    }
+    // Keeps even/odd striping steady while scrolling.
+    if (first % 2) rows.unshift(el('div', { hidden: true }));
+    this.rowsEl.style.transform = `translateY(${first * h}px)`;
+    this.rowsEl.replaceChildren(...rows);
+  }
+
+  select(i, reveal = true) {
+    if (!this.total) return;
+    this.selected = Math.max(0, Math.min(this.total - 1, i));
+    if (reveal) {
+      const h = this.rowHeight;
+      const top = this.selected * h;
+      if (top < this.body.scrollTop) this.body.scrollTop = top;
+      else if (top + h > this.body.scrollTop + this.body.clientHeight) this.body.scrollTop = top + h - this.body.clientHeight;
+    }
+    this.render(true);
+  }
+
+  click(e) {
+    const row = e.target.closest('.tl-row');
+    if (row) this.select(Number(row.dataset.i), false);
+  }
+
+  activate() {
+    const r = this.row(this.selected);
+    if (r) this.onActivate?.(r, this.selected);
+  }
+
+  key(e) {
+    const page = Math.max(1, Math.floor(this.body.clientHeight / this.rowHeight) - 1);
+    const moves = {
+      ArrowDown: 1, j: 1, ArrowUp: -1, k: -1, PageDown: page, PageUp: -page,
+    };
+    if (e.key in moves) this.select((this.selected < 0 ? -1 : this.selected) + moves[e.key]);
+    else if (e.key === 'Home') this.select(0);
+    else if (e.key === 'End') this.select(this.total - 1);
+    else if (e.key === 'Enter') this.activate();
+    else return;
+    e.preventDefault();
+  }
+
+  focus() {
+    this.body.focus();
+    if (this.selected < 0) this.select(0);
+  }
+}

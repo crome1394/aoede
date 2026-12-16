@@ -68,17 +68,18 @@ impl Filter {
 /// Columns the track list can be sorted by.
 pub fn order_by(sort: &str, descending: bool) -> String {
     let dir = if descending { "DESC" } else { "ASC" };
-    let album_order = "t.album_key, t.group_album, t.disc_no, t.track_no, t.title_key";
+    // Kept in step with the indexes in db.rs (SCHEMA_3).
+    let album_order = "t.album_key, t.disc_no, t.track_no, t.title_key";
     match sort {
-        "title" => format!("t.title_key {dir}, t.artist_key"),
-        "album" => format!("t.album_key {dir}, t.group_artist, t.disc_no, t.track_no"),
+        "title" => format!("t.title_key {dir}, t.artist_key {dir}"),
+        "album" => format!("t.album_key {dir}, t.group_artist {dir}, t.disc_no {dir}, t.track_no {dir}"),
         "genre" => format!("coalesce(t.genre, '') = '' , t.genre COLLATE NOCASE {dir}, t.artist_key, {album_order}"),
         "year" => format!("t.year IS NULL, t.year {dir}, t.artist_key, {album_order}"),
         "time" => format!("t.duration_ms {dir}, t.title_key"),
         "added" => format!("t.added {dir}, t.id {dir}"),
         "format" => format!("t.format {dir}, t.bitrate {dir}, t.title_key"),
         // "artist", the default: artist, then their albums in order.
-        _ => format!("t.artist_key {dir}, {album_order}"),
+        _ => format!("t.artist_key {dir}, t.album_key {dir}, t.disc_no {dir}, t.track_no {dir}, t.title_key {dir}"),
     }
 }
 
@@ -105,14 +106,19 @@ pub struct TrackRow {
 #[derive(Debug, Serialize)]
 pub struct Page {
     pub total: i64,
+    /// Length of all the tracks in the view, not just this page.
+    pub seconds: i64,
     pub offset: i64,
     pub rows: Vec<TrackRow>,
 }
 
 pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offset: i64, limit: i64) -> Result<Page> {
     let w = f.clause(&[]);
-    let total: i64 =
-        conn.query_row(&format!("SELECT count(*) FROM tracks t WHERE {}", w.sql), params_from_iter(&w.args), |r| r.get(0))?;
+    let (total, ms): (i64, i64) = conn.query_row(
+        &format!("SELECT count(*), coalesce(sum(t.duration_ms), 0) FROM tracks t WHERE {}", w.sql),
+        params_from_iter(&w.args),
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     let sql = format!(
         "SELECT t.id, t.title, t.path, coalesce(t.artist, ''), coalesce(t.group_album, ''), coalesce(t.group_artist, ''),
                 coalesce(t.genre, ''), t.year, t.track_no, t.disc_no, t.duration_ms, coalesce(t.format, ''), t.bitrate,
@@ -148,7 +154,7 @@ pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offse
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(Page { total, offset, rows })
+    Ok(Page { total, seconds: ms / 1000, offset, rows })
 }
 
 #[derive(Debug, Serialize)]

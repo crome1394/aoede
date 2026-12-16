@@ -1,100 +1,302 @@
-// Step 1: libraries and scans. The library browser replaces most of this.
+// The library view: sidebar, search, column browser, songs and albums.
+
+import { api, query, n, count, longDuration, el } from './api.js';
+import { TrackList, DEFAULT_COLUMNS } from './tracklist.js';
+import * as libraries from './libraries.js';
+
 const $ = (id) => document.getElementById(id);
+const LEVELS = ['genre', 'artist', 'album'];
+const UNKNOWN = { genre: 'No genre', artist: 'Unknown artist', album: 'No album' };
 
-async function api(path, options = {}) {
-  const res = await fetch(`api/${path}`, {
-    ...options,
-    headers: options.body ? { 'content-type': 'application/json' } : {},
-  });
-  const body = res.status === 204 ? null : await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.error ?? res.statusText);
-  return body;
+// What the page shows; kept between visits. A filter level that is null
+// means "all"; an empty string means "has no value".
+const saved = JSON.parse(localStorage.getItem('aoede.ui') || '{}');
+const state = {
+  page: 'music',
+  library: null,
+  genre: null,
+  artist: null,
+  album: null,
+  q: '',
+  view: 'songs',
+  browser: true,
+  sort: 'artist',
+  desc: false,
+  columns: DEFAULT_COLUMNS,
+  ...saved,
+};
+const save = () => localStorage.setItem('aoede.ui', JSON.stringify(state));
+
+const filter = () => ({
+  library: state.library, genre: state.genre, artist: state.artist, album: state.album, q: state.q || null,
+});
+
+// ---- Songs -------------------------------------------------------------
+
+const list = new TrackList($('songs'), {
+  columns: state.columns,
+  sort: state.sort,
+  desc: state.desc,
+  fetchPage: (offset, limit) => api(`tracks?${query({ ...filter(), sort: state.sort, desc: state.desc, offset, limit })}`),
+  onSort: (sort, desc) => { Object.assign(state, { sort, desc }); save(); },
+  onColumns: (columns) => { state.columns = columns; save(); },
+  onCount: (total, seconds) => {
+    if (state.view === 'songs') $('count').textContent = `${count(total, 'song')}, ${longDuration(seconds)}`;
+  },
+  onActivate: () => { $('count').textContent = 'Playing arrives in the next step of the plan.'; },
+});
+
+// ---- Column browser ----------------------------------------------------
+
+let browseGeneration = 0;
+
+async function showBrowser() {
+  if (!state.browser) return;
+  const generation = ++browseGeneration;
+  const cols = await api(`browse?${query(filter())}`);
+  if (generation !== browseGeneration) return;
+  fill('genre', cols.genres.map((g) => ({ value: g.name, label: g.name, n: g.tracks })));
+  fill('artist', cols.artists.map((a) => ({ value: a.name, label: a.name, n: a.tracks })));
+  fill('album', cols.albums.map((a) => ({
+    value: a.album, artist: a.artist, n: a.tracks,
+    label: state.artist == null && a.album ? `${a.album} — ${a.artist || UNKNOWN.artist}` : a.album,
+  })));
 }
 
-function cell(text, cls) {
-  const td = document.createElement('td');
-  td.textContent = text;
-  if (cls) td.className = cls;
-  return td;
-}
-
-const n = (x) => x.toLocaleString();
-const when = (t) => (t ? new Date(t * 1000).toLocaleString() : 'never');
-
-function size(bytes) {
-  return bytes >= 1e12 ? `${(bytes / 1e12).toFixed(2)} TB`
-    : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB`
-    : `${Math.round(bytes / 1e6)} MB`;
-}
-
-async function showLibraries() {
-  const list = await api('libraries');
-  const body = $('libraries').tBodies[0];
-  body.replaceChildren(...list.map((l) => {
-    const tr = document.createElement('tr');
-    tr.append(
-      cell(l.name), cell(l.kind), cell(l.path, 'path'),
-      cell(n(l.tracks), 'num'), cell((l.seconds / 3600).toFixed(1), 'num'), cell(size(l.bytes), 'num'),
-      cell(n(l.missing), l.missing ? 'num warn' : 'num'),
-      cell(n(l.unreadable), l.unreadable ? 'num warn' : 'num'),
-      cell(when(l.last_scan)),
-    );
-    return tr;
+function fill(level, entries) {
+  const ul = document.querySelector(`ul[data-level="${level}"]`);
+  const plural = { genre: 'genres', artist: 'artists', album: 'albums' }[level];
+  const items = [{ value: null, label: `All (${count(entries.length, level, plural)})` }, ...entries];
+  ul.replaceChildren(...items.map((e) => {
+    const li = el('li', { tabIndex: -1 }, e.label || UNKNOWN[level]);
+    if (e.n != null) li.append(el('span', { class: 'n', text: n(e.n) }));
+    li.entry = e;
+    if (e.value === state[level] && (level !== 'album' || e.value == null || e.artist === state.artist || state.artist == null)) li.classList.add('sel');
+    return li;
   }));
-  $('libraries').hidden = list.length === 0;
-  $('empty').hidden = list.length > 0;
-  $('scan').disabled = $('full').disabled = list.length === 0;
+  ul.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
 }
 
-function describe(p) {
-  const counts = `${n(p.folders)} folders, ${n(p.files)} files checked, ${n(p.files_read)} read: `
-    + `${n(p.added)} new, ${n(p.updated)} changed, ${n(p.moved)} moved, ${n(p.missing)} missing, `
-    + `${n(p.unreadable)} unreadable${p.errors ? `, ${n(p.errors)} could not be opened` : ''}`;
-  if (p.running) return `${p.full ? 'Full scan' : 'Scanning'} ${p.library}… ${counts}${p.current ? ` (${p.current})` : ''}`;
-  if (p.error) return `The scan stopped: ${p.error}`;
-  if (!p.finished) return '';
-  const secs = p.finished - p.started;
-  return `${p.stopped ? 'Scan stopped' : 'Last scan'} (${when(p.finished)}, ${secs} s): ${counts}`;
+function choose(level, entry) {
+  state[level] = entry.value;
+  // Levels below the one chosen start again from "all".
+  for (const lower of LEVELS.slice(LEVELS.indexOf(level) + 1)) state[lower] = null;
+  // An album is found by its name and its artist.
+  if (level === 'album' && entry.value != null) state.artist = entry.artist;
+  save();
+  refresh();
 }
 
-let polling = false;
-async function watchScan() {
-  if (polling) return;
-  polling = true;
-  try {
-    for (;;) {
-      const p = await api('scan');
-      $('progress').textContent = describe(p);
-      $('stop').hidden = !p.running;
-      $('scan').hidden = $('full').hidden = p.running;
-      if (!p.running) break;
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-  } finally {
-    polling = false;
+let chooseTimer;
+for (const ul of document.querySelectorAll('.browser ul')) {
+  const level = ul.dataset.level;
+  ul.addEventListener('mousedown', (e) => {
+    const li = e.target.closest('li');
+    if (!li) return;
+    e.preventDefault();
+    ul.focus();
+    mark(ul, li);
+    choose(level, li.entry);
+  });
+  ul.addEventListener('keydown', (e) => {
+    const items = [...ul.children];
+    const at = items.findIndex((li) => li.classList.contains('sel'));
+    const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1, PageDown: 15, PageUp: -15, Home: -1e9, End: 1e9 }[e.key];
+    if (step != null) {
+      const li = items[Math.max(0, Math.min(items.length - 1, (at < 0 ? 0 : at) + step))];
+      mark(ul, li);
+      // Wait for the keys to settle before asking the server.
+      clearTimeout(chooseTimer);
+      chooseTimer = setTimeout(() => choose(level, li.entry), 150);
+    } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
+      const next = LEVELS.indexOf(level) + 1;
+      if (next < LEVELS.length && e.key === 'ArrowRight') document.querySelector(`ul[data-level="${LEVELS[next]}"]`).focus();
+      else focusMain();
+    } else if (e.key === 'ArrowLeft' && level !== 'genre') {
+      document.querySelector(`ul[data-level="${LEVELS[LEVELS.indexOf(level) - 1]}"]`).focus();
+    } else return;
+    e.preventDefault();
+  });
+}
+
+function mark(ul, li) {
+  ul.querySelector('.sel')?.classList.remove('sel');
+  li.classList.add('sel');
+  li.scrollIntoView({ block: 'nearest' });
+}
+
+// ---- Albums ------------------------------------------------------------
+
+let albumGeneration = 0;
+let albumCards = [];
+let albumAt = -1;
+
+async function showAlbums() {
+  const generation = ++albumGeneration;
+  const albums = await api(`albums?${query(filter())}`);
+  if (generation !== albumGeneration) return;
+  $('count').textContent = count(albums.length, 'album');
+  albumAt = -1;
+  albumCards = albums.map((a, i) => {
+    const img = el('img', { class: 'art', loading: 'lazy', alt: '', src: `api/art/${a.art}?size=200` });
+    img.addEventListener('error', () => img.replaceWith(el('div', { class: 'art placeholder-art', text: '♪' })), { once: true });
+    const card = el('div', { class: 'album', title: `${a.album || UNKNOWN.album} — ${a.artist || UNKNOWN.artist}` },
+      img,
+      el('div', { class: 'name', text: a.album || UNKNOWN.album }),
+      el('div', { class: 'by', text: [a.artist || UNKNOWN.artist, a.year].filter(Boolean).join(' · ') }));
+    card.album = a;
+    card.addEventListener('click', () => pickAlbum(i));
+    card.addEventListener('dblclick', () => openAlbum(a));
+    return card;
+  });
+  $('albums').replaceChildren(...albumCards);
+  $('albums').scrollTop = 0;
+}
+
+function pickAlbum(i) {
+  albumCards[albumAt]?.classList.remove('sel');
+  albumAt = Math.max(0, Math.min(albumCards.length - 1, i));
+  albumCards[albumAt]?.classList.add('sel');
+  albumCards[albumAt]?.scrollIntoView({ block: 'nearest' });
+}
+
+function openAlbum(a) {
+  Object.assign(state, { album: a.album, artist: a.artist, view: 'songs' });
+  save();
+  showView();
+  refresh();
+}
+
+$('albums').addEventListener('keydown', (e) => {
+  if (!albumCards.length) return;
+  const grid = $('albums');
+  const perRow = Math.max(1, Math.round(grid.clientWidth / (albumCards[0].offsetWidth + 16)));
+  const step = { ArrowRight: 1, l: 1, ArrowLeft: -1, h: -1, ArrowDown: perRow, j: perRow, ArrowUp: -perRow, k: -perRow, Home: -1e9, End: 1e9 }[e.key];
+  if (step != null) pickAlbum((albumAt < 0 ? 0 : albumAt) + step);
+  else if (e.key === 'Enter' && albumAt >= 0) openAlbum(albumCards[albumAt].album);
+  else return;
+  e.preventDefault();
+});
+
+// ---- Wiring ------------------------------------------------------------
+
+function refresh() {
+  showBrowser();
+  if (state.view === 'songs') list.reset();
+  else showAlbums();
+}
+
+function showView() {
+  for (const b of document.querySelectorAll('.views button')) b.setAttribute('aria-selected', b.dataset.view === state.view);
+  $('songs').hidden = state.view !== 'songs';
+  $('albums').hidden = state.view !== 'albums';
+  $('browser').hidden = !state.browser;
+  $('toggle-browser').classList.toggle('on', state.browser);
+}
+
+function focusMain() {
+  if (state.view === 'songs') list.focus();
+  else {
+    $('albums').focus();
+    if (albumAt < 0) pickAlbum(0);
   }
-  await showLibraries();
 }
 
-async function start(full) {
-  try {
-    await api('scan', { method: 'POST', body: JSON.stringify({ full }) });
-  } catch (e) {
-    $('progress').textContent = `Could not start a scan: ${e.message}`;
-    return;
+function showPage(page) {
+  state.page = page;
+  save();
+  $('page-music').hidden = page !== 'music';
+  $('page-libraries').hidden = page !== 'libraries';
+  for (const li of document.querySelectorAll('.side li')) {
+    li.classList.toggle('sel', page === 'libraries' ? li.dataset.page === 'libraries'
+      : li.dataset.page == null && String(li.entry ?? '') === String(state.library ?? ''));
   }
-  watchScan();
+  if (page === 'libraries') libraries.show();
 }
 
-$('scan').addEventListener('click', () => start(false));
-$('full').addEventListener('click', () => start(true));
-$('stop').addEventListener('click', () => api('scan/stop', { method: 'POST' }));
-
-try {
-  const h = await api('health');
-  $('version').textContent = `version ${h.version}`;
-  await showLibraries();
-  await watchScan();
-} catch (e) {
-  $('progress').textContent = `The server did not answer (${e.message}).`;
+async function showSidebar() {
+  const libs = await api('libraries');
+  const items = [{ id: null, name: 'All music' }, ...libs].map((l) => {
+    const li = el('li', { tabIndex: -1, text: l.name });
+    li.entry = l.id;
+    li.addEventListener('click', () => {
+      Object.assign(state, { library: l.id, genre: null, artist: null, album: null });
+      showPage('music');
+      refresh();
+    });
+    return li;
+  });
+  $('libs').replaceChildren(...items);
+  if (state.library != null && !libs.some((l) => l.id === state.library)) state.library = null;
 }
+
+document.querySelector('[data-page="libraries"]').addEventListener('click', () => showPage('libraries'));
+
+for (const b of document.querySelectorAll('.views button')) {
+  b.addEventListener('click', () => {
+    state.view = b.dataset.view;
+    save();
+    showView();
+    refresh();
+  });
+}
+
+$('toggle-browser').addEventListener('click', () => toggleBrowser());
+function toggleBrowser() {
+  state.browser = !state.browser;
+  save();
+  showView();
+  showBrowser();
+}
+
+let searchTimer;
+$('q').value = state.q;
+$('q').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    state.q = $('q').value.trim();
+    save();
+    if (state.page !== 'music') showPage('music');
+    refresh();
+  }, 200);
+});
+$('q').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    $('q').value = '';
+    $('q').dispatchEvent(new Event('input'));
+    focusMain();
+  } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    focusMain();
+  }
+});
+
+$('help-button').addEventListener('click', () => $('help').showModal());
+
+document.addEventListener('keydown', (e) => {
+  const typing = e.target.matches('input, textarea, select');
+  if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === '/') {
+    e.preventDefault();
+    $('q').focus();
+    $('q').select();
+  } else if (e.key === '?') {
+    $('help').showModal();
+  } else if (e.key === 'b' || e.key === 'B') {
+    toggleBrowser();
+  } else if (e.key === 'v' || e.key === 'V') {
+    state.view = state.view === 'songs' ? 'albums' : 'songs';
+    save();
+    showView();
+    refresh();
+  } else if (e.key === 'ArrowLeft' && state.browser && (e.target === list.body || e.target === $('albums'))) {
+    document.querySelector('ul[data-level="album"]').focus();
+    e.preventDefault();
+  }
+});
+
+libraries.setup(() => { showSidebar(); refresh(); });
+showView();
+await showSidebar();
+showPage(state.page);
+refresh();
