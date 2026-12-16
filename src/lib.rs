@@ -11,6 +11,7 @@ pub mod group;
 pub mod guess;
 pub mod guard;
 pub mod library;
+pub mod playlists;
 pub mod scan;
 pub mod stats;
 pub mod serve;

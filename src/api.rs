@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::browse::{self, Filter};
-use crate::{State, art, db, info, library, stats, stream, wave};
+use crate::{State, art, db, info, library, playlists, stats, stream, wave};
 
 pub fn routes(state: State) -> Router<State> {
     Router::new()
@@ -42,6 +42,14 @@ pub fn routes(state: State) -> Router<State> {
         .route("/tracks/rating", axum::routing::put(rate))
         .route("/tracks/star", axum::routing::put(star))
         .route("/tracks/{track}/stats", get(track_stats))
+        .route("/playlists", get(playlist_list).post(playlist_create))
+        .route("/playlists/check", post(playlist_check))
+        .route("/playlists/import", post(playlist_import))
+        .route("/playlists/{id}", axum::routing::put(playlist_change).delete(playlist_delete))
+        .route("/playlists/{id}/add", post(playlist_add))
+        .route("/playlists/{id}/remove", post(playlist_remove))
+        .route("/playlists/{id}/move", post(playlist_move))
+        .route("/playlists/{id}/m3u", get(playlist_m3u))
         .merge(crate::account::routes())
         .layer(axum::middleware::from_fn_with_state(state, crate::account::require))
         .route("/health", get(health))
@@ -169,6 +177,7 @@ struct ListQuery {
     artist: Option<String>,
     album: Option<String>,
     q: Option<String>,
+    playlist: Option<i64>,
     #[serde(default)]
     sort: String,
     #[serde(default)]
@@ -179,33 +188,43 @@ struct ListQuery {
 }
 
 impl ListQuery {
-    fn filter(&self) -> Filter {
-        Filter {
+    fn filter(&self, conn: &rusqlite::Connection) -> anyhow::Result<Filter> {
+        let members = self.playlist.map(|id| playlists::members(conn, id)).transpose()?;
+        let list = match self.playlist {
+            Some(id) => playlists::get(conn, id)?.filter(|p| p.1 == playlists::Kind::List).map(|_| id),
+            None => None,
+        };
+        Ok(Filter {
             library: self.library,
             genre: self.genre.clone(),
             artist: self.artist.clone(),
             album: self.album.clone(),
             q: self.q.clone(),
-        }
+            members,
+            list,
+        })
     }
 }
 
 async fn tracks(AxState(state): AxState<State>, Query(q): Query<ListQuery>) -> Response {
-    match browse::tracks(&state.db.lock(), &q.filter(), &q.sort, q.desc, q.offset, q.limit.unwrap_or(200)) {
+    let conn = state.db.lock();
+    match q.filter(&conn).and_then(|f| browse::tracks(&conn, &f, &q.sort, q.desc, q.offset, q.limit.unwrap_or(200))) {
         Ok(page) => Json(page).into_response(),
         Err(e) => failed(&e),
     }
 }
 
 async fn columns(AxState(state): AxState<State>, Query(q): Query<ListQuery>) -> Response {
-    match browse::columns(&state.db.lock(), &q.filter()) {
+    let conn = state.db.lock();
+    match q.filter(&conn).and_then(|f| browse::columns(&conn, &f)) {
         Ok(c) => Json(c).into_response(),
         Err(e) => failed(&e),
     }
 }
 
 async fn albums(AxState(state): AxState<State>, Query(q): Query<ListQuery>) -> Response {
-    match browse::albums(&state.db.lock(), &q.filter(), &[]) {
+    let conn = state.db.lock();
+    match q.filter(&conn).and_then(|f| browse::albums(&conn, &f, &[])) {
         Ok(a) => Json(a).into_response(),
         Err(e) => failed(&e),
     }
@@ -250,7 +269,8 @@ async fn art(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): Q
 }
 
 async fn track_ids(AxState(state): AxState<State>, Query(q): Query<ListQuery>) -> Response {
-    match browse::ids(&state.db.lock(), &q.filter(), &q.sort, q.desc) {
+    let conn = state.db.lock();
+    match q.filter(&conn).and_then(|f| browse::ids(&conn, &f, &q.sort, q.desc)) {
         Ok(ids) => Json(ids).into_response(),
         Err(e) => failed(&e),
     }
@@ -565,4 +585,134 @@ async fn speed(Query(q): Query<SpeedQuery>) -> Response {
     }
     body.truncate(n);
     ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], body).into_response()
+}
+
+// ---- Playlists (see `playlists`) -------------------------------------------------
+
+/// A mistake in what was asked (a bad rule, a missing playlist): 400 with
+/// a sentence the page can show.
+fn bad(e: &anyhow::Error) -> Response {
+    refuse(StatusCode::BAD_REQUEST, &format!("{e:#}"))
+}
+
+async fn playlist_list(AxState(state): AxState<State>) -> Response {
+    match playlists::list(&state.db.lock()) {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct NewPlaylist {
+    name: String,
+    kind: playlists::Kind,
+    parent: Option<i64>,
+    rules: Option<playlists::Rules>,
+    /// Songs to start a plain playlist with.
+    #[serde(default)]
+    tracks: Vec<i64>,
+}
+
+async fn playlist_create(AxState(state): AxState<State>, Json(n): Json<NewPlaylist>) -> Response {
+    let conn = state.db.lock();
+    let made = db::atomic(&conn, || -> anyhow::Result<i64> {
+        let id = playlists::create(&conn, &n.name, n.kind, n.parent, n.rules.as_ref())?;
+        if !n.tracks.is_empty() {
+            playlists::add(&conn, id, &n.tracks, None)?;
+        }
+        Ok(id)
+    });
+    match made {
+        Ok(id) => (StatusCode::CREATED, Json(json!({ "id": id }))).into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+/// How many songs rules would pick, or what is wrong with them.
+async fn playlist_check(AxState(state): AxState<State>, Json(rules): Json<playlists::Rules>) -> Response {
+    match playlists::check_rules(&state.db.lock(), &rules) {
+        Ok(n) => Json(json!({ "count": n })).into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+async fn playlist_change(AxState(state): AxState<State>, Path(id): Path<i64>, Json(c): Json<playlists::Change>) -> Response {
+    match playlists::change(&state.db.lock(), id, &c) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+async fn playlist_delete(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
+    match playlists::delete(&state.db.lock(), id) {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => refuse(StatusCode::NOT_FOUND, "No such playlist."),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct Songs {
+    ids: Vec<i64>,
+    /// Add before this position, or move to it.
+    at: Option<usize>,
+}
+
+async fn playlist_add(AxState(state): AxState<State>, Path(id): Path<i64>, Json(s): Json<Songs>) -> Response {
+    match playlists::add(&state.db.lock(), id, &s.ids, s.at) {
+        Ok(a) => Json(a).into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+async fn playlist_remove(AxState(state): AxState<State>, Path(id): Path<i64>, Json(s): Json<Songs>) -> Response {
+    match playlists::remove(&state.db.lock(), id, &s.ids) {
+        Ok(n) => Json(json!({ "removed": n })).into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+async fn playlist_move(AxState(state): AxState<State>, Path(id): Path<i64>, Json(s): Json<Songs>) -> Response {
+    match playlists::reorder(&state.db.lock(), id, &s.ids, s.at.unwrap_or(usize::MAX)) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct Import {
+    name: String,
+    text: String,
+    parent: Option<i64>,
+}
+
+async fn playlist_import(AxState(state): AxState<State>, Json(i): Json<Import>) -> Response {
+    match playlists::import_m3u(&state.db.lock(), &i.name, &i.text, i.parent) {
+        Ok(done) => (StatusCode::CREATED, Json(done)).into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+async fn playlist_m3u(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
+    let conn = state.db.lock();
+    let name = match playlists::get(&conn, id) {
+        Ok(Some((name, _, _))) => name,
+        Ok(None) => return refuse(StatusCode::NOT_FOUND, "No such playlist."),
+        Err(e) => return failed(&e),
+    };
+    match playlists::export_m3u(&conn, id) {
+        Ok(text) => {
+            // A file name with nothing that could break the header.
+            let file: String = name.chars().map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' }).collect();
+            (
+                [
+                    (header::CONTENT_TYPE, "audio/x-mpegurl; charset=utf-8".to_string()),
+                    (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}.m3u8\"", file.trim())),
+                ],
+                text,
+            )
+                .into_response()
+        }
+        Err(e) => failed(&e),
+    }
 }

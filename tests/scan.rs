@@ -519,3 +519,118 @@ fn skips_count_only_early_moves_on() {
     let s = stats::of(&conn, id).unwrap();
     assert_eq!((s.skips, s.plays, s.recent.len()), (1, 0, 3), "only a hand skip in the first 20 s is a skip");
 }
+
+#[test]
+fn playlists_folders_smart_rules_and_m3u() {
+    use aoede::browse::{self, Filter};
+    use aoede::playlists::{self, Kind, Rules};
+    let Some(lab) = Lab::new("playlists") else { return };
+    lab.make("Pop/a.mp3", 300, &[("title", "Alpha"), ("artist", "Ann"), ("genre", "Pop"), ("date", "1985")]);
+    lab.make("Pop/b.mp3", 350, &[("title", "Bravo"), ("artist", "Ben"), ("genre", "Pop"), ("date", "1999")]);
+    lab.make("Rock/c.mp3", 400, &[("title", "Charlie 100%"), ("artist", "Cat"), ("genre", "Rock"), ("date", "2010")]);
+    lab.make("Rock/d.mp3", 450, &[("title", "Delta_x"), ("artist", "Dan"), ("genre", "Rock")]);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Test", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let [a, b, c, d] = ["Pop/a.mp3", "Pop/b.mp3", "Rock/c.mp3", "Rock/d.mp3"].map(|p| lab.id_of(p).unwrap());
+
+    // The starters exist, and a fresh library has nothing in most of them.
+    let all = playlists::list(&conn).unwrap();
+    let never = all.iter().find(|p| p.name == "Never played").unwrap();
+    assert_eq!((never.kind, never.count), (Kind::Smart, 4));
+
+    // What a view of a playlist shows, in its own order.
+    let shown = |conn: &rusqlite::Connection, id: i64, sort: &str| {
+        let filter = Filter {
+            members: Some(playlists::members(conn, id).unwrap()),
+            list: (playlists::get(conn, id).unwrap().unwrap().1 == Kind::List).then_some(id),
+            ..Filter::default()
+        };
+        browse::ids(conn, &filter, sort, false).unwrap()
+    };
+
+    // A plain playlist: order kept, a song once, moves and removals.
+    let gym = playlists::create(&conn, "Gym", Kind::List, None, None).unwrap();
+    assert_eq!(playlists::add(&conn, gym, &[c, a, c], None).unwrap(), playlists::Added { added: 2, already: 1 });
+    playlists::add(&conn, gym, &[b, a], Some(1)).unwrap();
+    assert_eq!(shown(&conn, gym, "position"), [c, b, a]);
+    playlists::reorder(&conn, gym, &[a], 0).unwrap();
+    assert_eq!(shown(&conn, gym, "position"), [a, c, b]);
+    playlists::reorder(&conn, gym, &[a], 99).unwrap();
+    assert_eq!(shown(&conn, gym, "position"), [c, b, a]);
+    playlists::reorder(&conn, gym, &[c, a], 2).unwrap();
+    assert_eq!(shown(&conn, gym, "position"), [b, c, a], "moved songs keep their order");
+    assert_eq!(shown(&conn, gym, "title"), [a, b, c], "and the view can sort it any way");
+    playlists::remove(&conn, gym, &[c]).unwrap();
+    assert_eq!(shown(&conn, gym, "position"), [b, a]);
+
+    // A folder holds the songs of what is in it; deleting it keeps them.
+    let folder = playlists::create(&conn, "Sport", Kind::Folder, None, None).unwrap();
+    let run = playlists::create(&conn, "Run", Kind::List, Some(folder), None).unwrap();
+    playlists::add(&conn, run, &[d], None).unwrap();
+    playlists::change(&conn, gym, &serde_json::from_str(&format!(r#"{{"parent": {folder}}}"#)).unwrap()).unwrap();
+    let mut in_folder = shown(&conn, folder, "title");
+    in_folder.sort_unstable();
+    let mut expected = vec![a, b, d];
+    expected.sort_unstable();
+    assert_eq!(in_folder, expected);
+    assert!(playlists::add(&conn, folder, &[a], None).is_err(), "songs go in plain playlists only");
+    assert!(playlists::change(&conn, folder, &serde_json::from_str(&format!(r#"{{"parent": {folder}}}"#)).unwrap()).is_err());
+    playlists::change(&conn, gym, &serde_json::from_str(r#"{"parent": null}"#).unwrap()).unwrap();
+    assert_eq!(playlists::get(&conn, gym).unwrap().unwrap().2, None, "null takes it out of the folder");
+
+    // Smart rules: text, numbers, dates, nested groups, other playlists.
+    let rules = |json: &str| -> Rules { serde_json::from_str(json).unwrap() };
+    let count = |json: &str| playlists::check_rules(&conn, &rules(json)).unwrap();
+    assert_eq!(count(r#"{"rules": [{"field": "genre", "op": "is", "value": "pop"}]}"#), 2);
+    assert_eq!(count(r#"{"rules": [{"field": "title", "op": "contains", "value": "100%"}]}"#), 1, "% is not a wildcard");
+    assert_eq!(count(r#"{"rules": [{"field": "title", "op": "contains", "value": "_"}]}"#), 1, "nor is _");
+    assert_eq!(count(r#"{"rules": [{"field": "year", "op": "between", "value": 2000, "value2": 1980}]}"#), 2);
+    assert_eq!(count(r#"{"rules": [{"field": "year", "op": "is_not", "value": 1985}]}"#), 3, "a song without a year is not 1985");
+    assert_eq!(count(r#"{"rules": [{"field": "added", "op": "in_last", "value": 1, "value2": "days"}]}"#), 4);
+    assert_eq!(count(r#"{"rules": [{"field": "last_played", "op": "not_in_last", "value": 1, "value2": "days"}]}"#), 4, "never played counts as not lately");
+    assert_eq!(count(r#"{"rules": [{"field": "added", "op": "before", "value": "2000-01-01"}]}"#), 0);
+    assert_eq!(
+        count(r#"{"match": "any", "rules": [{"field": "artist", "op": "starts", "value": "a"},
+                   {"rules": [{"field": "genre", "op": "is", "value": "Rock"}, {"field": "year", "op": "gt", "value": 2000}]}]}"#),
+        2,
+        "Ann, or rock after 2000 (Cat)"
+    );
+    assert_eq!(count(&format!(r#"{{"rules": [{{"field": "playlist", "op": "is_not", "value": {gym}}}]}}"#)), 2);
+    assert!(playlists::check_rules(&conn, &rules(r#"{"rules": [{"field": "nonsense", "op": "is", "value": 1}]}"#)).is_err());
+    assert!(playlists::check_rules(&conn, &rules(r#"{"rules": [{"field": "year", "op": "contains", "value": 1}]}"#)).is_err());
+
+    // Limits: songs by an order, time, and a random pick that holds still.
+    assert_eq!(count(r#"{"limit": {"count": 2, "unit": "songs", "by": "title"}}"#), 2);
+    assert_eq!(count(r#"{"limit": {"count": 0.12, "unit": "minutes", "by": "title"}}"#), 2, "two 3-second songs (a little over, with MP3 padding) fit in 7.2 s");
+    let random = playlists::create(&conn, "Two at random", Kind::Smart, None, Some(&rules(r#"{"limit": {"count": 2, "unit": "songs", "by": "random"}, "seed": 7}"#))).unwrap();
+    assert_eq!(shown(&conn, random, "title"), shown(&conn, random, "title"));
+    // Loved and played.
+    aoede::stats::star(&conn, &[c], true).unwrap();
+    aoede::stats::report(&conn, d, None, 3, true, false).unwrap();
+    assert_eq!(count(r#"{"rules": [{"field": "loved", "op": "is", "value": true}]}"#), 1);
+    let top = playlists::list(&conn).unwrap().into_iter().find(|p| p.name == "Top 25 most played").unwrap();
+    assert_eq!(shown(&conn, top.id, "title"), [d]);
+
+    // A smart playlist cannot include itself.
+    let me = playlists::create(&conn, "Me", Kind::Smart, None, None).unwrap();
+    let selfish = format!(r#"{{"rules": [{{"rules": [{{"field": "playlist", "op": "is", "value": {me}}}]}}]}}"#);
+    assert!(playlists::change(&conn, me, &serde_json::from_str(&format!(r#"{{"rules": {selfish}}}"#)).unwrap()).is_err());
+    assert!(playlists::members(&conn, me).is_ok(), "the bad rules were not kept");
+
+    // .m3u: Windows paths from another machine, matched by their tail.
+    let m3u = "#EXTM3U\r\n#EXTINF:3,Ann - Alpha\r\nC:\\Old Music\\Pop\\a.mp3\r\n/elsewhere/Rock/d.mp3\r\nnot/here.mp3\r\n";
+    let done = playlists::import_m3u(&conn, "Old", m3u, None).unwrap();
+    assert_eq!((done.added, done.missing), (2, vec!["not/here.mp3".to_string()]));
+    assert_eq!(shown(&conn, done.id, "position"), [a, d]);
+    let out = playlists::export_m3u(&conn, done.id).unwrap();
+    assert!(out.starts_with("#EXTM3U\n#EXTINF:3,Ann - Alpha\n") && out.contains("/Rock/d.mp3"), "{out}");
+
+    // Songs keep their place in playlists through a full rescan.
+    drop(conn);
+    lab.scan(true);
+    let conn = db::open(&lab.db()).unwrap();
+    assert_eq!(shown(&conn, gym, "position"), [b, a]);
+    assert!(playlists::delete(&conn, folder).unwrap());
+    assert_eq!(playlists::get(&conn, run).unwrap().unwrap().2, None, "what was in a deleted folder moves up");
+}

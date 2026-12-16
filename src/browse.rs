@@ -18,6 +18,13 @@ pub struct Filter {
     /// Search text: every word must match the start of a word in the
     /// title, artist, album, composer, genre or file path.
     pub q: Option<String>,
+    /// Only the songs of a playlist: a subquery of track ids and its
+    /// parameters (see `playlists::members`).
+    #[serde(skip)]
+    pub members: Option<(String, Vec<Sql>)>,
+    /// A plain playlist being shown, for sorting by its order ("position").
+    #[serde(skip)]
+    pub list: Option<i64>,
 }
 
 /// The search box's text as an FTS5 query, or `None` when it has no words.
@@ -57,11 +64,27 @@ impl Filter {
         text("genre", "t.genre", &self.genre);
         text("artist", "t.group_artist", &self.artist);
         text("album", "t.group_album", &self.album);
+        if let Some((members, member_args)) = &self.members {
+            sql.push(format!("t.id IN ({members})"));
+            args.extend(member_args.iter().cloned());
+        }
         if let Some(q) = self.q.as_deref().and_then(fts_query) {
             sql.push("t.id IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)".into());
             args.push(q.into());
         }
         Where { sql: sql.join(" AND "), args }
+    }
+}
+
+/// `order_by`, plus a plain playlist's own order ("position").
+fn ordering(f: &Filter, sort: &str, descending: bool) -> String {
+    match (sort, f.list) {
+        // The id is a number from the database, not text from the request.
+        ("position", Some(id)) => format!(
+            "(SELECT position FROM playlist_items WHERE playlist_id = {id} AND track_id = t.id) {}",
+            if descending { "DESC" } else { "ASC" }
+        ),
+        _ => order_by(sort, descending),
     }
 }
 
@@ -131,7 +154,7 @@ pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offse
         params_from_iter(&w.args),
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let sql = format!("SELECT {ROW} FROM {FROM} WHERE {} ORDER BY {} LIMIT ? OFFSET ?", w.sql, order_by(sort, descending));
+    let sql = format!("SELECT {ROW} FROM {FROM} WHERE {} ORDER BY {} LIMIT ? OFFSET ?", w.sql, ordering(f, sort, descending));
     let mut args = w.args;
     args.push(limit.clamp(1, 1000).into());
     args.push(offset.max(0).into());
@@ -179,7 +202,7 @@ fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
 /// Every track id in the view, in its order (what "play" queues up).
 pub fn ids(conn: &Connection, f: &Filter, sort: &str, descending: bool) -> Result<Vec<i64>> {
     let w = f.clause(&[]);
-    let mut stmt = conn.prepare(&format!("SELECT t.id FROM {FROM} WHERE {} ORDER BY {}", w.sql, order_by(sort, descending)))?;
+    let mut stmt = conn.prepare(&format!("SELECT t.id FROM {FROM} WHERE {} ORDER BY {}", w.sql, ordering(f, sort, descending)))?;
     let ids = stmt.query_map(params_from_iter(&w.args), |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(ids)
 }

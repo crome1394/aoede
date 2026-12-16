@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use aoede::config::Config;
-use aoede::{App, auth, db, library, scan};
+use aoede::{App, auth, db, library, playlists, scan};
 
 const HELP: &str = "\
 Aoede: a music library and player for the browser
@@ -18,6 +18,10 @@ Usage:
   aoede library skip <name> <folder>     leave a folder out of scans
   aoede library waveforms <name> on|off  scans work out seek-bar waveforms too
   aoede library unskip <name> <folder>   take it back in
+  aoede playlist list                    list playlists and their song counts
+  aoede playlist import <file.m3u> [<name>]
+                                         make a playlist from an .m3u file,
+                                         finding its songs in the libraries
   aoede network port <port>|reset        port to listen on after a restart
                                          (reset: the one in the settings file)
   aoede password                         set the password (signs every
@@ -87,6 +91,9 @@ fn main() -> Result<()> {
         ["library", "skip", name, folder] => library_skip(name, folder, true),
         ["library", "unskip", name, folder] => library_skip(name, folder, false),
         ["library", "waveforms", name, on @ ("on" | "off")] => library_waveforms(name, *on == "on"),
+        ["playlist", "list"] => playlist_list(),
+        ["playlist", "import", file] => playlist_import(file, None),
+        ["playlist", "import", file, name] => playlist_import(file, Some(name)),
         ["password"] => password(),
         ["setup-code"] => setup_code(),
         ["network", "port", "reset"] => network_port(None),
@@ -166,6 +173,38 @@ fn library_skip(name: &str, folder: &str, skip: bool) -> Result<()> {
 /// Sets the port in the database (as Settings → Network does), or takes it
 /// out so the settings file's port is used again: the way back if a change
 /// from the page ever locks you out. Takes effect when Aoede restarts.
+fn playlist_list() -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    for p in playlists::list(&conn)? {
+        let kind = match p.kind {
+            playlists::Kind::List => "",
+            playlists::Kind::Smart => " (smart)",
+            playlists::Kind::Folder => " (folder)",
+        };
+        println!("{}{kind}: {} songs, {:.1} hours", p.name, p.count, p.seconds as f64 / 3600.0);
+    }
+    Ok(())
+}
+
+fn playlist_import(file: &str, name: Option<&str>) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let bytes = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+    // .m3u files from Windows players are often not UTF-8.
+    let text = String::from_utf8(bytes.clone()).unwrap_or_else(|_| bytes.iter().map(|&b| char::from(b)).collect());
+    let stem = Path::new(file).file_stem().map_or_else(|| "Imported".into(), |s| s.to_string_lossy().into_owned());
+    let done = playlists::import_m3u(&conn, name.unwrap_or(&stem), &text, None)?;
+    println!("Made playlist {:?} with {} songs.", name.unwrap_or(&stem), done.added);
+    if !done.missing.is_empty() {
+        println!("Not found ({}):", done.missing.len());
+        for m in &done.missing {
+            println!("  {m}");
+        }
+    }
+    Ok(())
+}
+
 /// Asks twice on a terminal; reads one line when piped (for scripts).
 fn password() -> Result<()> {
     let cfg = Config::from_env()?;

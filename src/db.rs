@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -88,8 +88,45 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 5 {
         conn.execute_batch(&format!("BEGIN;{SCHEMA_5}PRAGMA user_version = 5;COMMIT;"))?;
     }
+    if version < 6 {
+        atomic(conn, || -> Result<()> {
+            conn.execute_batch(SCHEMA_6)?;
+            let starters: Vec<(String, serde_json::Value)> = serde_json::from_str(crate::playlists::STARTERS)?;
+            for (name, rules) in starters {
+                conn.execute(
+                    "INSERT INTO playlists (name, kind, rules, created, changed) VALUES (?1, 'smart', ?2, ?3, ?3)",
+                    rusqlite::params![name, rules.to_string(), now()],
+                )?;
+            }
+            conn.execute_batch("PRAGMA user_version = 6;")?;
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+/// Playlists, folders of them, and smart playlists (step 5). A song is in
+/// a playlist once; `position` orders it.
+const SCHEMA_6: &str = "
+CREATE TABLE playlists (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL,
+    kind    TEXT NOT NULL CHECK (kind IN ('list', 'smart', 'folder')),
+    parent  INTEGER REFERENCES playlists ON DELETE SET NULL,   -- the folder it is in
+    rules   TEXT,                                               -- smart: playlists::Rules as JSON
+    created INTEGER NOT NULL,
+    changed INTEGER NOT NULL
+) STRICT;
+CREATE TABLE playlist_items (
+    playlist_id INTEGER NOT NULL REFERENCES playlists ON DELETE CASCADE,
+    track_id    INTEGER NOT NULL REFERENCES tracks ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    added       INTEGER NOT NULL,
+    PRIMARY KEY (playlist_id, track_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX playlist_items_order ON playlist_items (playlist_id, position);
+CREATE INDEX playlist_items_track ON playlist_items (track_id);
+";
 
 /// Signing in, and what you do with your music (step 4 of the plan).
 ///
