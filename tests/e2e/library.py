@@ -58,6 +58,13 @@ def sets(root):
         b'  TRACK 03 AUDIO\n    TITLE "Cool down"\n    INDEX 01 01:20:00\n')
 
 
+def uploads(root):
+    """Files to upload through the page: one new song, and a copy of one
+    already in the Music library."""
+    root = Path(root)
+    tone(root, "Upload Artist - New Song.mp3", 610, 6, title="New Song", artist="Upload Artist", album="Fresh", date="2020", track="1")
+
+
 def synthetic(db_path, library, count):
     db = sqlite3.connect(db_path)
     lib = db.execute("SELECT id FROM libraries WHERE name = ?", (library,)).fetchone()[0]
@@ -84,5 +91,7 @@ if __name__ == "__main__":
         synthetic(sys.argv[2], sys.argv[3], int(sys.argv[4]))
     elif sys.argv[1] == "--sets":
         sets(sys.argv[2])
+    elif sys.argv[1] == "--uploads":
+        uploads(sys.argv[2])
     else:
         music(sys.argv[1])

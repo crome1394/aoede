@@ -21,7 +21,8 @@ p.on("pageerror", (e) => { console.log("PAGEERROR:", e.message); failed++; });
 p.on("console", (m) => {
   // Albums without a picture answer 404 by design.
   // 401s: the wrong code and password checks (others are logged below).
-  if ((m.type() === "error" || m.type() === "warning") && !/40[14]/.test(m.text())) { console.log("CONSOLE:", m.text()); failed++; }
+  // 409: a plan refused on purpose (a file would be overwritten).
+  if ((m.type() === "error" || m.type() === "warning") && !/40[149]/.test(m.text())) { console.log("CONSOLE:", m.text()); failed++; }
 });
 p.on("response", (r) => { if (r.status() === 401 && !/\/api\/(login|setup)$/.test(r.url())) console.log("401:", r.url()); });
 const text = (sel: string) => p.$eval(sel, (e) => e.textContent || "");
@@ -678,6 +679,80 @@ await p.evaluate(() => (document.querySelector("#np-toast button") as HTMLElemen
 await sleep(800);
 check("Start over", seconds((await playing()).now!) <= 2, await playing());
 await p.keyboard.press(" ");
+await p.focus("#q");
+await p.keyboard.press("Escape");
+
+// The inbox: upload, place, plan, add.
+await p.evaluate(() => (document.querySelector('[data-page="inbox"]') as HTMLElement).click());
+await sleep(600);
+check("the inbox starts empty", !(await p.$eval("#inbox-empty", (e) => (e as HTMLElement).hidden)));
+check("a read-only library is said plainly", /Sets: Aoede may not write/.test(await text("#inbox-note")), await text("#inbox-note"));
+const picker = await p.$("#inbox-files");
+await (picker as any).uploadFile(`${OUT}/uploads/Upload Artist - New Song.mp3`, `${OUT}/uploads/copy of Overture.mp3`);
+await p.waitForFunction(() => document.querySelectorAll("#inbox-list tr").length === 2, { timeout: 10000 }).catch(() => {});
+const inboxRows = () => p.$$eval("#inbox-list tr", (rs) => rs.map((r) => r.textContent ?? ""));
+check("uploads land in the inbox", (await inboxRows()).length === 2 && (await text("#inbox-n")) === "2", await inboxRows());
+check("a copy of a song in the library is marked", (await inboxRows()).some((r) => r.includes("copy of Overture") && r.includes("already in the library")), await inboxRows());
+await p.evaluate(() => {
+  const row = [...document.querySelectorAll("#inbox-list tr")].find((r) => r.textContent!.includes("New Song"))!;
+  const s = row.querySelector("select") as HTMLSelectElement;
+  s.value = [...s.options].find((o) => o.text === "Music")!.value;
+  s.dispatchEvent(new Event("change"));
+});
+await sleep(800);
+const goes = await p.evaluate(() => ([...document.querySelectorAll("#inbox-list tr")].find((r) => r.textContent!.includes("New Song"))!.querySelector("td.goes input") as HTMLInputElement).placeholder);
+check("the naming template proposes a path", goes === "Upload Artist/2020 - Fresh/01 New Song.mp3", goes);
+// The copy, aimed at the file it copies: refused before anything happens.
+await p.evaluate(() => {
+  const row = [...document.querySelectorAll("#inbox-list tr")].find((r) => r.textContent!.includes("copy of Overture"))!;
+  const s = row.querySelector("select") as HTMLSelectElement;
+  s.value = [...s.options].find((o) => o.text === "Music")!.value;
+  s.dispatchEvent(new Event("change"));
+});
+await sleep(800);
+await p.evaluate(() => {
+  const row = [...document.querySelectorAll("#inbox-list tr")].find((r) => r.textContent!.includes("copy of Overture"))!;
+  const i = row.querySelector("td.goes input") as HTMLInputElement;
+  i.value = "Tron/CD1/01.mp3";
+  i.dispatchEvent(new Event("change"));
+  (row.querySelector("input[type=checkbox]") as HTMLInputElement).click();
+});
+await sleep(800);
+await p.click("#inbox-add");
+await p.waitForSelector("#plan[open]");
+check("a file is never put over another", /never overwritten/.test(await text("#plan-steps")) && await p.$eval("#plan-ok", (b) => (b as HTMLElement).hidden), await text("#plan-steps"));
+await p.click("#plan-cancel");
+await sleep(300);
+// Only the new song.
+await p.evaluate(() => {
+  for (const r of document.querySelectorAll("#inbox-list tr")) {
+    const box = r.querySelector("input[type=checkbox]") as HTMLInputElement;
+    if (box.checked !== r.textContent!.includes("New Song")) box.click();
+  }
+});
+await p.click("#inbox-add");
+await p.waitForSelector("#plan[open]");
+check("the plan lists where it goes", (await text("#plan-steps")).includes("Music › Upload Artist/2020 - Fresh/01 New Song.mp3"), await text("#plan-steps"));
+await shot("plan");
+await p.click("#plan-ok");
+await p.waitForFunction(() => /^Added/.test(document.getElementById("plan-text")!.textContent!), { timeout: 10000 }).catch(() => {});
+check("the plan is applied", (await text("#plan-text")).startsWith("Added 1 file"), await text("#plan-text"));
+const landed = await Deno.stat(`${OUT}/music/Upload Artist/2020 - Fresh/01 New Song.mp3`).then(() => true, () => false);
+check("the file is in the library folder", landed);
+await p.click("#plan-cancel");
+await sleep(800);
+check("added uploads leave the inbox", (await inboxRows()).length === 1 && (await text("#inbox-n")) === "1", await inboxRows());
+await p.click("#inbox-history");
+await sleep(500);
+check("the change is logged", (await text("#inbox-log-rows")).includes("Upload Artist/2020 - Fresh/01 New Song.mp3"), await text("#inbox-log-rows"));
+await shot("inbox");
+// It is in the library at once, no scan needed.
+await p.evaluate(() => [...document.querySelectorAll(".side li")].find((li) => li.textContent === "Music")!.click());
+await sleep(600);
+await p.keyboard.press("/");
+await p.keyboard.type("New Song");
+await p.waitForFunction(() => document.querySelectorAll(".tl-row:not(.loading)").length === 1, { timeout: 5000 }).catch(() => {});
+check("the added song is in the library", (await texts(".tl-row:not(.loading)")).some((t) => t.includes("New Song") && t.includes("Upload Artist")), await texts(".tl-row:not(.loading)"));
 await p.focus("#q");
 await p.keyboard.press("Escape");
 

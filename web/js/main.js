@@ -7,6 +7,7 @@ import { ready } from './signin.js';
 import * as pl from './playlists.js';
 import { menu } from './menu.js';
 import * as libraries from './libraries.js';
+import * as inbox from './inbox.js';
 import * as player from './player.js';
 import * as info from './info.js';
 import * as settings from './settings.js';
@@ -402,7 +403,7 @@ function focusMain() {
 
 function showSidebarMarks() {
   for (const li of document.querySelectorAll('#libs li, .side li[data-page]')) {
-    li.classList.toggle('sel', state.page === 'libraries' ? li.dataset.page === 'libraries'
+    li.classList.toggle('sel', state.page !== 'music' ? li.dataset.page === state.page
       : state.playlist == null && li.dataset.page == null && String(li.entry ?? '') === String(state.library ?? ''));
   }
 }
@@ -412,11 +413,11 @@ function showPage(page) {
   save();
   $('page-music').hidden = page !== 'music';
   $('page-libraries').hidden = page !== 'libraries';
+  $('page-inbox').hidden = page !== 'inbox';
   showSidebarMarks();
-  if (page === 'libraries') {
-    pl.select(null);
-    libraries.show();
-  }
+  if (page !== 'music') pl.select(null);
+  if (page === 'libraries') libraries.show();
+  if (page === 'inbox') inbox.show();
 }
 
 async function showSidebar() {
@@ -432,6 +433,12 @@ async function showSidebar() {
 }
 
 document.querySelector('[data-page="libraries"]').addEventListener('click', () => showPage('libraries'));
+document.querySelector('[data-page="inbox"]').addEventListener('click', () => showPage('inbox'));
+inbox.setup({
+  open: () => { if (state.page !== 'inbox') showPage('inbox'); },
+  // Files were added to a library: its lists and counts change.
+  changed: () => { showSidebar(); pl.load(); },
+});
 
 for (const b of document.querySelectorAll('.views button')) {
   b.addEventListener('click', () => {

@@ -8,6 +8,18 @@ All notable changes to Aoede. The format follows
 
 ### Added
 
+- Adding music (schema 8): drop files or folders anywhere on the page (or
+  use the Inbox's buttons). Uploads wait in an inbox on Aoede's own disk,
+  with their tags read and copies of songs already in the library marked.
+  Choose a library; a naming template per library proposes where each file
+  goes (or type a path). "Add to the library" shows the plan first; each
+  file is then copied, read back and checked, and never put over an
+  existing file. Added songs are in the library at once, no scan needed.
+  Cue sheets and pictures uploaded with music go along with it. Every
+  change is logged ("Changes made to files").
+- The Inbox says plainly when a library cannot be written to (read-only
+  share, no permission) or new files would get another owner.
+
 - Mixes (schema 7): a long file with a `.cue` sheet beside it, or chapters
   inside it (MP4/M4B, MP3, FLAC's cue sheet tag), shows the chapter playing
   in the play bar; click it for the list. `[` and `]` (and the buttons and

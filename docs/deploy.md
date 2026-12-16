@@ -159,6 +159,38 @@ Songs are found by the end of their path, so a playlist written on
 another computer, or before the music moved, still finds them. Entries it
 cannot find are listed.
 
+### Letting Aoede add music
+
+Uploads wait in the inbox on Aoede's own disk, so they work with the
+music read-only. Adding them to a library needs three things; the Inbox
+page says which one is missing.
+
+1. The share passed in writable: drop `ro=1` from the `pct set` line above
+   (with the container stopped).
+2. New files owned like the rest of the music: the `lxc.idmap` lines and
+   service user under *File owners on the NAS*.
+3. The service allowed to write there. It may only write to its data
+   folder until told otherwise:
+
+   ```sh
+   systemctl edit aoede
+   ```
+
+   and add, for each library folder:
+
+   ```ini
+   [Service]
+   ReadWritePaths=/mnt/music
+   ```
+
+   then `systemctl restart aoede`. This is a drop-in file
+   (`/etc/systemd/system/aoede.service.d/override.conf`), so upgrades,
+   which replace `aoede.service`, keep it.
+
+Aoede only writes into a library through a plan you approve on the Inbox
+page; each file is checked after copying, nothing is ever overwritten, and
+every change is listed under "Changes made to files".
+
 ## 5. HTTPS through a reverse proxy
 
 Put Aoede behind a proxy such as Caddy, and tell it who the proxy is:

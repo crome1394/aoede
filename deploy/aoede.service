@@ -11,9 +11,10 @@ ExecStart=/usr/local/bin/aoede
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15
-# New files are readable by the service only (no "other" access).
-# The music library is only read for now; uploads will add it to
-# ReadWritePaths.
+# New files are readable by the service only (no "other" access); files
+# added to a library take their folder's permissions instead. To let Aoede
+# add music, allow the library folders in a drop-in (`systemctl edit
+# aoede`: ReadWritePaths=/mnt/music), so upgrades keep it; see deploy.md.
 UMask=0077
 
 # Hardening: the service can only write to its data directory, and gets no

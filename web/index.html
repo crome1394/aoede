@@ -51,7 +51,7 @@
       <button id="pl-new" type="button" class="quiet tiny" title="New playlist, smart playlist or folder" aria-label="New playlist">+</button></div>
     <ul id="playlists" class="pick tree" aria-label="Playlists"></ul>
     <h3>Manage</h3>
-    <ul class="pick"><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li></ul>
+    <ul class="pick"><li data-page="inbox" tabindex="-1">Inbox <span id="inbox-n" class="n"></span></li><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li></ul>
   </nav>
   <main class="content">
     <section id="page-music" class="music">
@@ -64,6 +64,33 @@
       <div id="songs" class="tracklist"></div>
       <div id="albums" class="albums" hidden tabindex="0"></div>
       <footer id="count" class="status muted"></footer>
+    </section>
+    <section id="page-inbox" class="libraries inbox" hidden>
+      <div class="row">
+        <h2>Inbox</h2>
+        <span class="grow"></span>
+        <label class="button quiet" title="Choose music files to upload">Upload files…<input id="inbox-files" type="file" multiple hidden></label>
+        <label class="button quiet" title="Choose a folder to upload, with its folders">Upload a folder…<input id="inbox-folder" type="file" webkitdirectory multiple hidden></label>
+        <button id="inbox-remove" type="button" class="quiet" disabled>Delete</button>
+        <button id="inbox-add" type="button" disabled>Add to the library…</button>
+      </div>
+      <p class="muted small">Uploads wait here, on Aoede’s own disk, until you choose a library for them and approve. Drop files or folders anywhere on the page to upload them.</p>
+      <div id="inbox-note"></div>
+      <p id="inbox-status" class="muted" aria-live="polite"></p>
+      <ul id="inbox-uploads" class="uploads"></ul>
+      <table id="inbox-table" hidden>
+        <thead><tr><th><input id="inbox-all" type="checkbox" aria-label="Choose all"></th><th>Uploaded as</th><th>Song</th><th class="num">Size</th><th>Library</th><th>Goes to</th></tr></thead>
+        <tbody id="inbox-list"></tbody>
+      </table>
+      <p id="inbox-empty" class="muted">The inbox is empty.</p>
+      <h3 class="section">Naming</h3>
+      <p class="muted small">Where new files go in each library. Fields: <code>{artist}</code> <code>{albumartist}</code> <code>{album}</code> <code>{title}</code> <code>{year}</code> <code>{date}</code> <code>{genre}</code> <code>{track:02}</code> <code>{disc}</code> <code>{ext}</code>; a part in <code>[ ]</code> is left out when a field in it is empty.</p>
+      <table><tbody id="inbox-templates"></tbody></table>
+      <p><button id="inbox-history" type="button" class="quiet">Changes made to files…</button></p>
+      <div id="inbox-log" hidden>
+        <table><thead><tr><th>When</th><th>What</th><th>Library</th><th>Path</th><th>Details</th></tr></thead><tbody id="inbox-log-rows"></tbody></table>
+        <p id="inbox-log-empty" class="muted">Aoede has not changed any file yet.</p>
+      </div>
     </section>
     <section id="page-libraries" class="libraries" hidden>
       <div class="row">
@@ -223,6 +250,15 @@
     <span class="muted small grow">Editing comes in a later step.</span>
     <form method="dialog"><button>Close</button></form>
   </div>
+</dialog>
+<div id="drop" class="drop" hidden><div>Drop to upload to the inbox</div></div>
+<dialog id="plan" class="plan">
+  <form method="dialog">
+    <h2 id="plan-title"></h2>
+    <p id="plan-text" class="muted"></p>
+    <ul id="plan-steps" class="steps"></ul>
+    <div class="row end"><button id="plan-cancel" value="cancel" class="quiet" formnovalidate>Cancel</button><button id="plan-ok" value="ok">Add them</button></div>
+  </form>
 </dialog>
 <dialog id="ask" class="ask">
   <form method="dialog">

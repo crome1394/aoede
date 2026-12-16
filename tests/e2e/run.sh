@@ -32,12 +32,16 @@ trap stop EXIT
 
 python3 tests/e2e/library.py "$DIR/music"
 python3 tests/e2e/library.py --sets "$DIR/sets"
+python3 tests/e2e/library.py --uploads "$DIR/uploads"
+cp "$DIR/music/Tron/CD1/01.mp3" "$DIR/uploads/copy of Overture.mp3"
 mkdir -p "$DIR/big"
 "$BIN" library add Music "$DIR/music" >/dev/null
 "$BIN" library add Big "$DIR/big" >/dev/null
 "$BIN" library add Sets "$DIR/sets" --kind mixes >/dev/null
 "$BIN" scan >/dev/null
 python3 tests/e2e/library.py --synthetic "$AOEDE_DATA/aoede.db" Big 150000
+# A library Aoede may not write to, for the inbox's warning.
+chmod 555 "$DIR/sets"
 # No password yet: the page sets one with this, as a person would.
 AOEDE_SETUP_CODE="$("$BIN" setup-code | sed -n 's/^Setup code: //p')"
 export AOEDE_SETUP_CODE
@@ -48,5 +52,8 @@ for _ in $(seq 40); do
   sleep 0.25
 done
 
-AOEDE_URL="$URL" deno run -A tests/e2e/flows.ts "$DIR"
+status=0
+AOEDE_URL="$URL" deno run -A tests/e2e/flows.ts "$DIR" || status=$?
+chmod 755 "$DIR/sets"
 echo "Screenshots and server log: $DIR"
+exit $status

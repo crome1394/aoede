@@ -201,6 +201,17 @@ fn temp_for(dest: &Path, plan: i64, n: i64) -> PathBuf {
     parent.join(format!(".aoede-part-{plan}-{n}"))
 }
 
+/// Permissions like the library's own: a new folder copies its parent's;
+/// a new file gets its folder's, less the execute bits. (Aoede's own files
+/// are private to it; the music is not.)
+fn like_parent(path: &Path, file: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let parent = path.parent().unwrap_or(path);
+    let mode = std::fs::metadata(parent)?.permissions().mode() & 0o7777;
+    let mode = if file { mode & 0o666 } else { mode };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
+
 /// Copies `from` to `dest`, never over anything, checked against `sha256`.
 /// Returns the folders it had to make.
 pub fn place_file(from: &Path, dest: &Path, temp: &Path, size: u64, sha256: &str) -> Result<Vec<PathBuf>> {
@@ -216,6 +227,9 @@ pub fn place_file(from: &Path, dest: &Path, temp: &Path, size: u64, sha256: &str
     }
     made.reverse();
     std::fs::create_dir_all(parent).with_context(|| format!("making the folder {}", parent.display()))?;
+    for dir in &made {
+        like_parent(dir, false)?;
+    }
     if dest.symlink_metadata().is_ok() {
         bail!("a file appeared at {} since the plan was made; it was left alone", dest.display());
     }
@@ -234,6 +248,7 @@ pub fn place_file(from: &Path, dest: &Path, temp: &Path, size: u64, sha256: &str
         }
         out.sync_all()?;
         drop(out);
+        like_parent(temp, true)?;
         let (len, hash) = sha256_of(temp)?;
         if len != size || hash != sha256 {
             bail!("the copy did not match the upload when read back ({len} of {size} bytes); nothing was added");
@@ -405,6 +420,12 @@ mod tests {
         let made = place_file(&from, &dest, &temp_for(&dest, 1, 0), size, &sha).unwrap();
         assert_eq!(made, vec![dir.join("lib"), dir.join("lib/Artist"), dir.join("lib/Artist/Album")]);
         assert_eq!(std::fs::read(&dest).unwrap(), b"new music");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perms = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(perms(&dest), perms(&dir.join("lib/Artist/Album")) & 0o666, "a file like its folder");
+            assert_eq!(perms(&dir.join("lib/Artist")), perms(&dir.join("lib")), "a folder like its parent");
+        }
         // Again to the same place: refused, and the first copy is untouched.
         std::fs::write(&from, b"other").unwrap();
         let (size2, sha2) = sha256_of(&from).unwrap();

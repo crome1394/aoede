@@ -118,6 +118,32 @@ h2 { font-size: 1.05rem; margin: 0; }
 .libraries th { font-weight: 600; font-size: .85rem; color: var(--muted); }
 .libraries td.path { white-space: normal; word-break: break-all; color: var(--muted); }
 .libraries .num { text-align: right; }
+.inbox td.goes { width: 40%; }
+.inbox td.goes input { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; }
+.inbox td input.bad { border-color: #dc2626; }
+.inbox tr.sel td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.inbox .warn, .plan .warn { color: #b45309; }
+.inbox .badge.dup { background: #b45309; color: #fff; }
+.inbox h3.section { margin: 1.6rem 0 .3rem; font-size: .95rem; }
+.small { font-size: .8rem; }
+label.button { display: inline-flex; align-items: center; cursor: pointer; border: 1px solid var(--accent); color: var(--accent); border-radius: .35rem; padding: .35rem .7rem; }
+label.button:hover { background: var(--accent); color: var(--on-accent); }
+.uploads { list-style: none; padding: 0; margin: .3rem 0; }
+.uploads li { display: flex; gap: .6rem; align-items: center; padding: .15rem 0; font-size: .85rem; }
+.uploads li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uploads progress { width: 12rem; accent-color: var(--accent); }
+.drop { position: fixed; inset: 0; z-index: 80; background: color-mix(in srgb, var(--accent) 25%, transparent); display: grid; place-items: center; pointer-events: none; }
+.drop div { background: var(--panel); color: var(--fg); padding: 1.2rem 2rem; border-radius: .6rem; border: 2px dashed var(--accent); font-size: 1.2rem; }
+dialog.plan { width: min(46rem, 94vw); text-align: left; }
+dialog.plan h2, dialog.plan p { text-align: left; }
+.inbox #inbox-note p, .inbox #inbox-status { margin: .3rem 0; }
+.inbox .badges { margin-top: .2rem; display: flex; gap: .3rem; flex-wrap: wrap; }
+.inbox .badge { white-space: nowrap; }
+.steps { text-align: left; list-style: none; padding: 0; max-height: 50vh; overflow: auto; margin: .6rem 0; }
+.steps li { display: flex; gap: .5rem; padding: .3rem 0; border-bottom: 1px solid var(--line); word-break: break-all; }
+.steps .mark { width: 1.2rem; flex: none; text-align: center; font-weight: 700; }
+.steps li.done .mark { color: #15803d; }
+.steps li.failed .mark { color: #dc2626; }
 #progress { min-height: 1.3em; margin: .6rem 0 0; }
 
 /* Queue panel */

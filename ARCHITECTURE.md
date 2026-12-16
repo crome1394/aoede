@@ -30,6 +30,10 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `auth.rs` | The password (Argon2id, in `settings`), session tokens (only their SHA-256 is stored), setup codes, the wrong-guess limiter |
 | `playlists.rs` | Plain, folder and smart playlists; rules compiled to SQL (fields are a fixed list, values only ever parameters); `members` gives any playlist as a subquery of track ids for `browse::Filter`; `.m3u` import and export |
 | `chapters.rs` | Chapters of long files: cue sheets (any FILE line naming the file, or a sheet of the same name; UTF-8 or Windows-1252) and chapters inside files via ffprobe; the scan's chapter pass |
+| `inbox.rs` | Uploads on Aoede's own disk: written to a `.part` file and renamed when whole, tags read, duplicates found; extras (cue sheets, pictures) follow their music |
+| `names.rs` | Naming templates (`{albumartist}/[{year} - ]{album}/…`) and the rules for any path Aoede writes |
+| `changes.rs` | Change plans, the only code that writes into a library: copy beside, read back and compare SHA-256, hard-link into place (never over a file), log; recovery after a restart |
+| `adding.rs` | The API for the inbox, plans and the change log |
 | `stats.rs` | Plays, skips, ratings and loved songs; the play rule |
 | `browse.rs` | Queries of the library view: song list (filter, sort, page), column browser, albums, search |
 | `group.rs` | Album and album-artist grouping, sort keys; run after every scanned folder |
@@ -129,6 +133,19 @@ page gets a song's chapters with the stream (`/api/play/{id}`), with
 `resumes` and `resume_ms`. While such a song plays, the page reports its
 place with the queue's (every 15 s, on pause and on leaving), and
 `stats::remember` keeps it unless it is in the first 15 s or the last 30.
+
+## Adding music
+
+Uploads stream straight to disk (`DefaultBodyLimit` is lifted for that
+one route; a `Content-Length` is required and checked, and 1 GB of free
+space is always kept). Planning writes nothing: it checks each library
+(`library::writable` looks at the mount flags, permission and owner
+without writing), each path (`names::check`), and that nothing is at the
+destination. Applying takes the scan lock and works one file at a time
+(see `changes.rs`); the folders that received files are indexed with the
+scanner's own folder code, then chapters are looked for, and only then do
+the uploads leave the inbox. Step rows record each copy's temporary name,
+so one cut off by a restart is removed at the next start.
 
 ## Plays and ratings
 
