@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::browse::{self, Filter};
-use crate::{State, art, db, library, stream};
+use crate::{State, art, db, info, library, stream, wave};
 
 pub fn routes() -> Router<State> {
     Router::new()
@@ -29,6 +29,8 @@ pub fn routes() -> Router<State> {
         .route("/art/{track}", get(art))
         .route("/tracks/ids", get(track_ids))
         .route("/tracks/by-id", get(tracks_by_id))
+        .route("/tracks/{track}/info", get(track_info))
+        .route("/wave/{track}", get(waveform))
         .route("/play/{track}", get(play))
         .route("/stream/{track}", get(stream_track))
         .route("/queue", get(queue_get).put(queue_put))
@@ -298,5 +300,40 @@ async fn queue_position(AxState(state): AxState<State>, Json(p): Json<Place>) ->
     match saved {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => failed(&e),
+    }
+}
+
+async fn track_info(AxState(state): AxState<State>, Path(track): Path<i64>) -> Response {
+    let found = info::stored(&state.db.lock(), track);
+    match found {
+        Ok(Some((stored, path))) => Json(json!({ "track": stored, "file": info::file(&path).await })).into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+/// The seek bar's waveform: `wave::BARS` bytes, 0–255.
+async fn waveform(AxState(state): AxState<State>, Path(track): Path<i64>, headers: HeaderMap) -> Response {
+    let (file, mtime) = match wave::locate(&state.db.lock(), track) {
+        Ok(Some(f)) => f,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(e) => return failed(&e),
+    };
+    let etag = format!("\"{track}-{mtime}\"");
+    let cache_headers = [(header::ETAG, etag.clone()), (header::CACHE_CONTROL, "private, no-cache".to_string())];
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
+        return (StatusCode::NOT_MODIFIED, cache_headers).into_response();
+    }
+    // One song is measured at a time; others wait their turn.
+    let Ok(_slot) = state.waves.acquire().await else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    match wave::get(&file, mtime, &state.cfg.wave_cache(), track).await {
+        Ok(path) => match tokio::fs::read(&path).await {
+            Ok(bytes) => (cache_headers, [(header::CONTENT_TYPE, "application/octet-stream".to_string())], bytes).into_response(),
+            Err(e) => failed(&e.into()),
+        },
+        Err(e) => {
+            tracing::warn!("waveform for track {track}: {e:#}");
+            StatusCode::NOT_FOUND.into_response()
+        }
     }
 }

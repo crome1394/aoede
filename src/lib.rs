@@ -10,7 +10,9 @@ pub mod guard;
 pub mod library;
 pub mod scan;
 pub mod serve;
+pub mod info;
 pub mod stream;
+pub mod wave;
 pub mod tags;
 pub mod web;
 
@@ -30,13 +32,15 @@ pub struct App {
     pub scanner: Arc<scan::Scanner>,
     /// Songs being converted by ffmpeg right now (see `stream`).
     pub conversions: Arc<tokio::sync::Semaphore>,
+    /// Waveforms being measured right now; one at a time, as each decodes a whole song.
+    pub waves: Arc<tokio::sync::Semaphore>,
 }
 
 pub type State = Arc<App>;
 
 impl App {
     pub fn new(cfg: config::Config, conn: Connection) -> State {
-        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots() })
+        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)) })
     }
 }
 

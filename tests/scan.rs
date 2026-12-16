@@ -342,3 +342,50 @@ async fn playing_direct_and_converted() {
     let rows: serde_json::Value = serde_json::from_slice(&rows).unwrap();
     assert_eq!(rows.as_array().unwrap().iter().map(|r| r["title"].as_str().unwrap()).collect::<Vec<_>>(), ["Lossless", "Direct"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn info_and_waveform() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let Some(lab) = Lab::new("info") else { return };
+    lab.make("Album/a.flac", 440, &[("title", "Tone"), ("artist", "Lab"), ("composer", "Someone")]);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Test", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let app = aoede::router(aoede::App::new(aoede::config::Config::for_tests(lab.dir.clone()), conn));
+    let get = |uri: String| {
+        let app = app.clone();
+        async move {
+            let res = app.oneshot(Request::get(uri).header("host", "localhost").body(Body::empty()).unwrap()).await.unwrap();
+            let status = res.status();
+            let headers = res.headers().clone();
+            (status, headers, res.into_body().collect().await.unwrap().to_bytes())
+        }
+    };
+    let id = lab.id_of("Album/a.flac").unwrap();
+    let (status, _, body) = get(format!("/api/tracks/{id}/info")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((v["track"]["title"].as_str(), v["track"]["composer"].as_str()), (Some("Tone"), Some("Someone")));
+    assert_eq!(v["file"]["file_name"], "a.flac");
+    assert!(v["file"]["full_path"].as_str().unwrap().ends_with("/Album/a.flac"));
+    assert_eq!(v["file"]["exists"], true);
+    assert_eq!(v["file"]["probe"]["streams"][0]["codec_name"], "flac");
+    assert_eq!(get("/api/tracks/999999/info".into()).await.0, StatusCode::NOT_FOUND);
+
+    let (status, h, wave) = get(format!("/api/wave/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(wave.len(), aoede::wave::BARS);
+    assert_eq!(wave.iter().max(), Some(&255));
+    // Cached: the same answer, and "not modified" for a browser that has it.
+    assert_eq!(get(format!("/api/wave/{id}")).await.2, wave);
+    let res = app
+        .clone()
+        .oneshot(Request::get(format!("/api/wave/{id}")).header("host", "localhost").header("if-none-match", h["etag"].clone()).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
+}

@@ -100,6 +100,10 @@ impl Config {
         self.data.join("art")
     }
 
+    pub fn wave_cache(&self) -> PathBuf {
+        self.data.join("waves")
+    }
+
     pub fn db_path(&self) -> PathBuf {
         self.data.join("aoede.db")
     }
