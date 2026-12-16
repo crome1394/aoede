@@ -29,6 +29,7 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `account.rs` | Signing in and out, setting the password with a setup code, devices, the activity log; the `require` (session) and `same_site` (cross-site) middleware |
 | `auth.rs` | The password (Argon2id, in `settings`), session tokens (only their SHA-256 is stored), setup codes, the wrong-guess limiter |
 | `playlists.rs` | Plain, folder and smart playlists; rules compiled to SQL (fields are a fixed list, values only ever parameters); `members` gives any playlist as a subquery of track ids for `browse::Filter`; `.m3u` import and export |
+| `chapters.rs` | Chapters of long files: cue sheets (any FILE line naming the file, or a sheet of the same name; UTF-8 or Windows-1252) and chapters inside files via ffprobe; the scan's chapter pass |
 | `stats.rs` | Plays, skips, ratings and loved songs; the play rule |
 | `browse.rs` | Queries of the library view: song list (filter, sort, page), column browser, albums, search |
 | `group.rs` | Album and album-artist grouping, sort keys; run after every scanned folder |
@@ -116,6 +117,18 @@ pick holds still until "Pick again". A playlist rule may name another
 playlist; one that would include itself is refused. Songs in a plain
 playlist are `playlist_items` rows (`position` orders them; a song is in
 it once), keyed by track id so they survive rescans.
+
+## Mixes
+
+After the tags of a library, the scan finds chapters for songs that are
+new or changed: `chapter_checks` keeps each song's file and folder times,
+so a new or edited cue sheet (which changes the folder) is noticed, and an
+unchanged library costs one query. Cue sheets are read once per folder;
+only files of 10 minutes or more (and `.m4b`) are opened with ffprobe. The
+page gets a song's chapters with the stream (`/api/play/{id}`), with
+`resumes` and `resume_ms`. While such a song plays, the page reports its
+place with the queue's (every 15 s, on pause and on leaving), and
+`stats::remember` keeps it unless it is in the first 15 s or the last 30.
 
 ## Plays and ratings
 

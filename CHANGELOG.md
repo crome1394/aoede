@@ -8,6 +8,17 @@ All notable changes to Aoede. The format follows
 
 ### Added
 
+- Mixes (schema 7): a long file with a `.cue` sheet beside it, or chapters
+  inside it (MP4/M4B, MP3, FLAC's cue sheet tag), shows the chapter playing
+  in the play bar; click it for the list. `[` and `]` (and the buttons and
+  media keys) move between chapters; the seek bar marks where each starts.
+  Scans look for chapters only in files that are new or changed, or whose
+  folder changed; only files of 10 minutes or more are opened for them.
+- Resume: songs in a mixes or audiobooks library, and any song of 20
+  minutes or more, carry on where you stopped, on any device ("Start over"
+  in the note that says so). New starter: *Mixes I didn't finish*; smart
+  playlist rules "Stopped part way" and "Chapters".
+
 - Playlists (schema 6): plain playlists in their own order, folders, and
   smart playlists picked by rules on any field (text, numbers, dates,
   rating, loved, plays, library, other playlists), nested "all"/"any"
