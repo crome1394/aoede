@@ -104,6 +104,32 @@ AOEDE_ALLOW_FROM=192.0.2.0/24       # your home network
 then `systemctl restart aoede` and open `http://<server>:3050`.
 In Proxmox, also allow TCP 3050 in the container's firewall.
 
+### Your password
+
+Aoede asks for a password before showing anything. The first time, it
+asks you to choose one, with a setup code that only someone on the server
+can make:
+
+```sh
+runuser -u aoede -- aoede setup-code     # works once, for a day
+```
+
+Or set it straight from the server's terminal (this signs every device
+out):
+
+```sh
+runuser -u aoede -- aoede password
+```
+
+A forgotten password is replaced the same way: a new setup code, then
+**Forgot the password?** on the sign-in screen. Settings → Account lists
+the signed-in devices (any can be signed out) and every sign-in and wrong
+password. After five wrong passwords from one address, it must wait,
+longer after each further miss (up to an hour).
+
+Set up HTTPS (below) before signing in from other machines: over plain
+HTTP the password crosses the network readable.
+
 ## 4. Add your music
 
 On the server, as the service user:

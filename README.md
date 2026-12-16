@@ -50,8 +50,9 @@ For a real installation (Proxmox LXC, music on a NAS, systemd) see
 
 ## Status
 
-Step 3 of the [plan](docs/plan.md): libraries are scanned, browsed,
-searched and played; sign-in, play counts and stars come next.
+Step 4 of the [plan](docs/plan.md): libraries are scanned, browsed,
+searched and played, behind a password; plays, ratings and loved songs
+are kept. Playlists come next.
 
 ## License
 

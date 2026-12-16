@@ -8,6 +8,16 @@ All notable changes to Aoede. The format follows
 
 ### Added
 
+- Sign-in. One password; the first is chosen in the browser with a setup
+  code from the server (`aoede setup-code`), or set with `aoede password`.
+  "Keep me signed in" lasts six months of not using it. Settings → Account:
+  change the password, see and sign out devices, and the activity log.
+  Wrong passwords are slowed down per address.
+- Plays, skips, ratings and loved songs (schema 5). A play counts after
+  half the song or 4 minutes (mixes: 30 minutes or the end). New columns:
+  ♥, Rating, Plays, Last played, each sortable; `1`–`5` rate, `0` clears,
+  `L` loves; a ♥ in the player; the info window shows recent listens.
+
 - Project plan ([docs/plan.md](docs/plan.md)), README and icon.
 - The server: settings from `/etc/aoede.env`, allowed addresses and host
   names, connection limits, security headers, a SQLite database with

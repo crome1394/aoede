@@ -135,12 +135,12 @@ The main tables, so the later Subsonic API fits without changes:
 | `albums`, `artists` | Grouped from tags; album artist decides grouping so compilations stay together |
 | `chapters` | From `.cue` files and embedded chapters: start, end, title, performer |
 | `artwork` | Embedded or folder images, with cached thumbnails on local disk |
-| `user_tracks` | Rating, star, play count, skip count, last played, resume position (keyed by user, so more people could be added later) |
+| `user_tracks` | Rating, star, play count, skip count, last played, resume position (keyed by track; a user column can be added if more people ever use it) |
 | `plays` | Every listen (track, time, how much was heard), for history and later scrobbling |
 | `playlists`, `playlist_items` | Ordered tracks; folders of playlists |
 | `smart_playlists` | Rules as JSON, limit, sort, live or snapshot |
 | `inbox`, `change_plans`, `change_log` | Uploads waiting for review, planned file changes, everything Aoede ever did to a file |
-| `users`, `sessions` | Your account and sign-ins |
+| `sessions`, `activity` | Sign-ins and the activity log (one person, so the password is a setting, not a users table) |
 | `tracks_fts` | Full-text search over titles, artists, albums, composers |
 
 A play counts after half the track or 4 minutes, whichever is first.

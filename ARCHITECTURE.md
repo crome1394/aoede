@@ -25,7 +25,10 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `serve.rs` | Accepts connections with a cap and a header deadline |
 | `guard.rs` | Per request: allowed addresses, host names, real client address behind a proxy, security headers (CSP) |
 | `db.rs` | Opening the database, schema upgrades, the data-folder lock |
-| `api.rs` | JSON endpoints: health, libraries, scan (start, progress, stop) |
+| `api.rs` | JSON endpoints: libraries, scans, songs, playing, queue, network, plays and ratings; the session and same-site checks wrap them all |
+| `account.rs` | Signing in and out, setting the password with a setup code, devices, the activity log; the `require` (session) and `same_site` (cross-site) middleware |
+| `auth.rs` | The password (Argon2id, in `settings`), session tokens (only their SHA-256 is stored), setup codes, the wrong-guess limiter |
+| `stats.rs` | Plays, skips, ratings and loved songs; the play rule |
 | `browse.rs` | Queries of the library view: song list (filter, sort, page), column browser, albums, search |
 | `group.rs` | Album and album-artist grouping, sort keys; run after every scanned folder |
 | `art.rs` | Album art thumbnails (embedded cover, else folder picture), cached in `AOEDE_DATA/art` |
@@ -45,6 +48,10 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 - The schema version is `PRAGMA user_version`; `db::migrate` applies each
   missing step in its own transaction. A newer database is refused.
 - A second server on the same data folder is refused (`aoede.lock`).
+- Schema 5 added `sessions`, `user_tracks` (rating, loved, plays, skips,
+  last played), `plays` (every listen) and `activity` (sign-ins and other
+  account events, kept a year). There is no users table: one person uses
+  Aoede, and the password is the `auth.password` setting.
 - Tables: `libraries`; `folders` (each folder's modified time, so a quick
   scan knows which changed, and its cover picture); `tracks` (one row per
   music file, see below).
@@ -97,6 +104,16 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
   the queue changes) and `queue.place` (current index and position,
   written every 15 s, on pause and when the page closes).
 
+## Plays and ratings
+
+The player counts the seconds it really plays (time updates while
+playing; jumps are seeks and are not counted) and reports them every 30
+seconds and when it moves on. `stats::report` decides: a play counts after
+half the song or 4 minutes (in a `mixes` library, 30 minutes or the end);
+moving on by hand after 2 to 20 seconds is a skip; every listen of 2
+seconds or more is kept in `plays`. Totals live in `user_tracks`, keyed by
+the track id, so they survive renames, moves and rescans.
+
 ## Listening
 
 `serve::Listeners` holds every open port. Normally one: `AOEDE_ADDR`, with
@@ -119,6 +136,18 @@ view (filters, sort, columns) is kept in `localStorage`.
 
 ## Security
 
+- Everything under `/api` but `/health`, `/session`, `/login` and
+  `/setup` needs a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure`
+  over HTTPS). The page itself is public; it holds nothing.
+- Anything that changes something must carry `x-aoede` (another site's
+  page cannot add a custom header without permission Aoede never gives)
+  and, when the browser sends one, an `Origin` of this very host and port.
+- One password, Argon2id. The first one, or a replacement, needs a setup
+  code from `aoede setup-code` on the server, so nobody who merely reaches
+  a fresh install can claim it. Changing the password ends every session.
+- Wrong passwords and setup codes are counted per address: five are free,
+  then waits double from 30 s to an hour. Per address, not per account, so
+  a stranger cannot lock you out.
 - `AOEDE_ALLOW_FROM` limits who may connect; this machine always may.
 - `AOEDE_HOSTS` blocks DNS rebinding.
 - `X-Forwarded-For` is believed only from `AOEDE_TRUSTED_PROXIES`.
