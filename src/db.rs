@@ -67,8 +67,12 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     }
     if version < 3 {
         atomic(conn, || -> Result<()> {
+            // Grouping first, the search index after: its triggers expect
+            // every row they change to be in the index already, so no
+            // existing track may change between creating and filling it.
             conn.execute_batch(SCHEMA_3)?;
             crate::group::regroup_all(conn)?;
+            conn.execute_batch(SCHEMA_3_SEARCH)?;
             conn.execute_batch("INSERT INTO tracks_fts (tracks_fts) VALUES ('rebuild'); PRAGMA user_version = 3;")?;
             Ok(())
         })?;
@@ -153,7 +157,10 @@ CREATE INDEX tracks_title ON tracks (title_key, artist_key);
 CREATE INDEX tracks_added ON tracks (added, id);
 CREATE INDEX tracks_genre ON tracks (genre COLLATE NOCASE);
 CREATE INDEX tracks_group ON tracks (group_artist COLLATE NOCASE, group_album COLLATE NOCASE);
+";
 
+/// The search index of schema 3, created after the grouping is filled in.
+const SCHEMA_3_SEARCH: &str = "
 CREATE VIRTUAL TABLE tracks_fts USING fts5 (
     title, artist, album, group_artist, composer, genre, path,
     content = 'tracks', content_rowid = 'id',
@@ -215,6 +222,41 @@ mod tests {
         assert_eq!(schema_version(&open(&path).unwrap()).unwrap(), SCHEMA_VERSION);
         assert_eq!(schema_version(&open(&path).unwrap()).unwrap(), SCHEMA_VERSION);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Upgrading a database that already holds tracks, one schema at a
+    /// time, as a real installation does.
+    #[test]
+    fn upgrades_keep_existing_tracks() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&format!("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT; {SCHEMA_2} PRAGMA user_version = 2;"))
+            .unwrap();
+        conn.execute("INSERT INTO libraries (id, name, path, kind, added) VALUES (1, 'L', '/x', 'music', 0)", []).unwrap();
+        for (id, artist) in [(1, "Madonna"), (2, "Lionel Richie")] {
+            conn.execute(
+                "INSERT INTO tracks (id, library_id, path, folder, size, mtime, fingerprint, title, artist, album, added, updated)
+                 VALUES (?1, 1, 'Hits/' || ?1 || '.mp3', 'Hits', 1, 1, 'f', 'Song ' || ?1, ?2, 'Hits (Disc 1)', 0, 0)",
+                rusqlite::params![id, artist],
+            )
+            .unwrap();
+        }
+        migrate(&conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        let (artist, album): (String, String) =
+            conn.query_row("SELECT group_artist, group_album FROM tracks WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((artist.as_str(), album.as_str()), ("Various Artists", "Hits"));
+        // The search index holds the old rows and follows changes to them.
+        let found = |q: &str| -> i64 {
+            conn.query_row("SELECT count(*) FROM tracks_fts WHERE tracks_fts MATCH ?1", [q], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(found("madonna"), 1);
+        conn.execute("UPDATE tracks SET artist = 'Cher' WHERE id = 1", []).unwrap();
+        assert_eq!((found("madonna"), found("cher")), (0, 1));
+        conn.execute("DELETE FROM tracks WHERE id = 2", []).unwrap();
+        assert_eq!(found("lionel"), 0);
+        let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(check, "ok");
+        conn.execute("INSERT INTO tracks_fts (tracks_fts) VALUES ('integrity-check')", []).unwrap();
     }
 
     #[test]
