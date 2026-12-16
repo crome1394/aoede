@@ -219,7 +219,7 @@ await p.waitForFunction(() => !document.getElementById("info")!.classList.contai
 const first = await text("#info-title");
 check("I opens the selected song's info", first.startsWith("A song with a title long"), first);
 await p.evaluate(() => (document.querySelector('#info [data-tab="file"]') as HTMLElement).click());
-const fileFields = await p.$$eval("#info-file .field", (fs) => Object.fromEntries(fs.map((f) => [f.querySelector("span")!.textContent, (f.querySelector("input") as HTMLInputElement).value])));
+const fileFields = await p.$$eval("#info-file .field", (fs) => Object.fromEntries(fs.map((f) => [f.querySelector("span")!.textContent, (f.querySelector("input, textarea") as HTMLInputElement).value])));
 check("the file tab shows location, name and codec", fileFields["Location"]?.endsWith("/Long/01.mp3") && fileFields["File name"] === "01.mp3" && fileFields["Codec"]?.startsWith("mp3"), fileFields);
 await shot("info-file");
 await p.keyboard.press("PageDown");

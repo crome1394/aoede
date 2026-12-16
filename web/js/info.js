@@ -10,7 +10,7 @@ let nav = null;  // { step(+1|-1) → id or null }
 let showing = null;
 let generation = 0;
 
-const date = (secs) => (secs ? new Date(secs * 1000).toLocaleString() : '');
+const date = (secs) => (secs ? new Date(secs * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const kb = (bytes) => {
   if (bytes == null) return '';
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
@@ -20,7 +20,11 @@ const kb = (bytes) => {
 const of = (n, total) => (n == null ? '' : total ? `${n} of ${total}` : String(n));
 
 function field(label, value, { wide = false, copy = false } = {}) {
-  const input = el('input', { type: 'text', readOnly: true, value: value ?? '', spellcheck: false });
+  // Long values (paths) wrap onto more lines, so all of them can be read.
+  const long = wide && String(value ?? '').length > 60;
+  const input = long
+    ? el('textarea', { readOnly: true, value: value ?? '', spellcheck: false, rows: Math.min(4, Math.ceil(String(value).length / 64)) })
+    : el('input', { type: 'text', readOnly: true, value: value ?? '', spellcheck: false });
   const wrap = el('label', { class: `field${wide ? ' wide' : ''}` }, el('span', { text: label }), input);
   if (copy && value) {
     const b = el('button', { type: 'button', class: 'quiet copy', text: 'Copy', title: `Copy the ${label.toLowerCase()}` });
