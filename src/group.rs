@@ -5,10 +5,13 @@
 //! - **Album artist** comes from the album-artist tag. Tracks of the same
 //!   album in a folder that lack it borrow it from the others, so one
 //!   untagged track does not split an album.
-//! - **Compilations.** An album flagged as a compilation, or whose tracks in
-//!   one folder have different main artists, goes under "Various Artists"
-//!   instead of splitting into one album per artist. "Band feat. Guest"
-//!   counts as Band.
+//! - **Compilations.** An album whose tracks in one folder have different
+//!   main artists goes under "Various Artists" instead of splitting into one
+//!   album per artist. "Band feat. Guest" counts as Band. The compilation
+//!   flag alone is not enough: iTunes set it on many single-artist
+//!   soundtracks, which belong under their artist.
+//! - Tracks without an album tag are singles: nothing is shared between
+//!   them, even when they sit in the same folder.
 //! - **Multi-disc sets.** "(Disc 1)", "[CD2]", "- Disc 3" and the like are
 //!   taken off album names, so a box set split into CD1/CD2 folders shows
 //!   as one album.
@@ -117,7 +120,6 @@ struct Row {
     artist: Option<String>,
     album_artist: Option<String>,
     album: Option<String>,
-    compilation: bool,
     sort_artist: Option<String>,
     sort_album_artist: Option<String>,
     sort_album: Option<String>,
@@ -130,7 +132,7 @@ struct Row {
 pub fn regroup(conn: &Connection, library_id: i64, folder: &str) -> Result<()> {
     let rows: Vec<Row> = {
         let mut stmt = conn.prepare(
-            "SELECT id, artist, album_artist, album, compilation, sort_artist, sort_album_artist, sort_album, sort_title, title, path
+            "SELECT id, artist, album_artist, album, sort_artist, sort_album_artist, sort_album, sort_title, title, path
              FROM tracks WHERE library_id = ?1 AND folder = ?2",
         )?;
         stmt.query_map(params![library_id, folder], |r| {
@@ -139,13 +141,12 @@ pub fn regroup(conn: &Connection, library_id: i64, folder: &str) -> Result<()> {
                 artist: r.get(1)?,
                 album_artist: r.get(2)?,
                 album: r.get(3)?,
-                compilation: r.get(4)?,
-                sort_artist: r.get(5)?,
-                sort_album_artist: r.get(6)?,
-                sort_album: r.get(7)?,
-                sort_title: r.get(8)?,
-                title: r.get(9)?,
-                path: r.get(10)?,
+                sort_artist: r.get(4)?,
+                sort_album_artist: r.get(5)?,
+                sort_album: r.get(6)?,
+                sort_title: r.get(7)?,
+                title: r.get(8)?,
+                path: r.get(9)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?
@@ -160,12 +161,12 @@ pub fn regroup(conn: &Connection, library_id: i64, folder: &str) -> Result<()> {
         "UPDATE tracks SET group_artist = ?2, group_album = ?3, artist_key = ?4, album_key = ?5, title_key = ?6 WHERE id = ?1",
     )?;
     for (key, members) in &albums {
-        let shared_album_artist = most_common(members.iter().filter_map(|r| r.album_artist.as_deref()));
+        let single = key.is_empty();
+        let shared_album_artist =
+            if single { None } else { most_common(members.iter().filter_map(|r| r.album_artist.as_deref())) };
         let mains: std::collections::HashSet<String> =
             members.iter().filter_map(|r| r.artist.as_deref()).map(|a| main_artist(a).to_lowercase()).collect();
-        let various = !key.is_empty()
-            && shared_album_artist.is_none()
-            && (members.iter().any(|r| r.compilation) || (members.len() >= 2 && mains.len() >= 2));
+        let various = !single && shared_album_artist.is_none() && members.len() >= 2 && mains.len() >= 2;
         for r in members {
             let (group_artist, artist_sort) = if let Some(aa) = r.album_artist.as_deref().or(shared_album_artist) {
                 (aa.to_string(), r.sort_album_artist.clone())
@@ -284,7 +285,20 @@ mod tests {
         // Same artist, guest on one track: not a compilation.
         add(&c, "Solo", 6, "Band", None, "Record");
         add(&c, "Solo", 7, "Band feat. Guest", None, "Record");
+        // A single-artist soundtrack flagged as a compilation stays with its artist.
+        add(&c, "Gattaca", 8, "Michael Nyman", None, "Gattaca");
+        add(&c, "Gattaca", 9, "Michael Nyman", None, "Gattaca");
+        c.execute("UPDATE tracks SET compilation = 1 WHERE folder = 'Gattaca'", []).unwrap();
+        // Loose singles in one folder share nothing.
+        add(&c, "", 10, "Wham!", None, "");
+        add(&c, "", 11, "Phil Collins", None, "");
+        add(&c, "", 12, "Honeymoon Suite", Some("Honeymoon Suite"), "");
+        c.execute("UPDATE tracks SET album = NULL WHERE folder = ''", []).unwrap();
         regroup_all(&c).unwrap();
+        assert_eq!(group(&c, 8), ("Michael Nyman".into(), "Gattaca".into()));
+        assert_eq!(group(&c, 10), ("Wham!".into(), String::new()));
+        assert_eq!(group(&c, 11), ("Phil Collins".into(), String::new()));
+        assert_eq!(group(&c, 12), ("Honeymoon Suite".into(), String::new()));
         assert_eq!(group(&c, 1), (VARIOUS.into(), "Hits of 1985".into()));
         assert_eq!(group(&c, 2), (VARIOUS.into(), "Hits of 1985".into()));
         assert_eq!(group(&c, 4), ("Daft Punk".into(), "TRON: Legacy".into()));
