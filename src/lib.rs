@@ -5,6 +5,7 @@ pub mod api;
 pub mod auth;
 pub mod art;
 pub mod browse;
+pub mod chapters;
 pub mod config;
 pub mod db;
 pub mod group;

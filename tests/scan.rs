@@ -43,6 +43,7 @@ impl Lab {
     /// A quiet, low-bitrate file of `seconds`, quick to make.
     fn make_long(&self, rel: &str, seconds: u32) {
         let out = self.music.join(rel);
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
         let ok = Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("anullsrc=r=8000:cl=mono:d={seconds}"), "-b:a", "8k"])
             .arg(&out)
@@ -633,4 +634,70 @@ fn playlists_folders_smart_rules_and_m3u() {
     assert_eq!(shown(&conn, gym, "position"), [b, a]);
     assert!(playlists::delete(&conn, folder).unwrap());
     assert_eq!(playlists::get(&conn, run).unwrap().unwrap().2, None, "what was in a deleted folder moves up");
+}
+
+#[test]
+fn chapters_from_cue_sheets_and_files_and_resume() {
+    use aoede::{chapters, stats};
+    let Some(lab) = Lab::new("chapters") else { return };
+    // A mix with a cue sheet in Windows-1252, naming the file in its FILE line.
+    lab.make_long("Sets/Live set.mp3", 120);
+    let cue = b"PERFORMER \"DJ Test\"\r\nTITLE \"Live set\"\r\nFILE \"Live set.mp3\" MP3\r\n  TRACK 01 AUDIO\r\n    TITLE \"Caf\xe9 opener\"\r\n    INDEX 01 00:00:00\r\n  TRACK 02 AUDIO\r\n    TITLE \"Peak\"\r\n    PERFORMER \"Guest\"\r\n    INDEX 01 01:00:00\r\n";
+    std::fs::write(lab.music.join("Sets/Live set.cue"), cue).unwrap();
+    // A 10-minute file with chapters inside it (MP4).
+    let meta = lab.dir.join("chapters.txt");
+    std::fs::write(&meta, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=300000\ntitle=First half\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=300000\nEND=600000\ntitle=Second half\n").unwrap();
+    let ok = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono:d=600", "-i"])
+        .arg(&meta)
+        .args(["-map_metadata", "1", "-map_chapters", "1", "-c:a", "aac", "-b:a", "16k"])
+        .arg(lab.music.join("Sets/Inside.m4a"))
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    lab.make("Sets/short.mp3", 440, &[("title", "Short")]);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Mixes", &lab.music, "music").unwrap();
+    let p = lab.scan(false);
+    assert_eq!((p.chapters_checked, p.with_chapters), (3, 2));
+
+    let set = lab.id_of("Sets/Live set.mp3").unwrap();
+    let c = chapters::of(&conn, set).unwrap();
+    assert_eq!(c.len(), 2);
+    assert_eq!(c[0].title.as_deref(), Some("Café opener"));
+    assert_eq!(c[0].performer.as_deref(), Some("DJ Test"));
+    assert_eq!((c[1].start_ms, c[1].performer.as_deref()), (60_000, Some("Guest")));
+    assert!(c[1].end_ms.unwrap() >= 119_000, "the last chapter ends with the song");
+    let inside = lab.id_of("Sets/Inside.m4a").unwrap();
+    let c = chapters::of(&conn, inside).unwrap();
+    assert_eq!(c.iter().map(|c| (c.start_ms, c.title.clone().unwrap())).collect::<Vec<_>>(), vec![(0, "First half".into()), (300_000, "Second half".into())]);
+    assert!(chapters::of(&conn, lab.id_of("Sets/short.mp3").unwrap()).unwrap().is_empty());
+
+    // Nothing changed: nothing is looked at again.
+    drop(conn);
+    assert_eq!(lab.scan(false).chapters_checked, 0);
+    // An edited cue sheet changes the folder: its songs are looked at again.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::remove_file(lab.music.join("Sets/Live set.cue")).unwrap();
+    let p = lab.scan(false);
+    assert!(p.chapters_checked >= 1);
+    let conn = db::open(&lab.db()).unwrap();
+    assert!(chapters::of(&conn, set).unwrap().is_empty(), "the cue sheet's chapters went with it");
+
+    // Resume: a 10-minute song in a music library does not; in a mixes
+    // library it does.
+    assert!(!stats::resumes(&conn, inside).unwrap());
+    assert_eq!(stats::remember(&conn, inside, 100_000).unwrap(), None);
+    conn.execute("UPDATE libraries SET kind = 'mixes'", []).unwrap();
+    assert!(stats::resumes(&conn, inside).unwrap());
+    assert_eq!(stats::remember(&conn, inside, 100_000).unwrap(), Some(100_000));
+    assert_eq!(stats::resume_point(&conn, inside).unwrap(), Some(100_000));
+    let unfinished = aoede::playlists::list(&conn).unwrap().into_iter().find(|p| p.name == "Mixes I didn't finish").unwrap();
+    let f = aoede::browse::Filter { members: Some(aoede::playlists::members(&conn, unfinished.id).unwrap()), ..Default::default() };
+    assert_eq!(aoede::browse::ids(&conn, &f, "title", false).unwrap(), vec![inside]);
+    // Near the start or the end forgets it.
+    assert_eq!(stats::remember(&conn, inside, 590_000).unwrap(), None);
+    assert_eq!(stats::resume_point(&conn, inside).unwrap(), None);
+    assert_eq!(stats::remember(&conn, inside, 5_000).unwrap(), None);
 }

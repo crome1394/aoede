@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -102,8 +102,42 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             Ok(())
         })?;
     }
+    if version < 7 {
+        atomic(conn, || -> Result<()> {
+            conn.execute_batch(SCHEMA_7)?;
+            conn.execute(
+                "INSERT INTO playlists (name, kind, rules, created, changed) VALUES (?1, 'smart', ?2, ?3, ?3)",
+                rusqlite::params!["Mixes I didn't finish", crate::playlists::UNFINISHED, now()],
+            )?;
+            conn.execute_batch("PRAGMA user_version = 7;")?;
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+/// Mixes (step 6): chapters inside long files, and where you stopped.
+/// `chapter_checks` records what the scan looked at, so it looks again only
+/// when the file or its folder (a new or edited cue sheet) changes.
+const SCHEMA_7: &str = "
+CREATE TABLE chapters (
+    track_id  INTEGER NOT NULL REFERENCES tracks ON DELETE CASCADE,
+    n         INTEGER NOT NULL,
+    start_ms  INTEGER NOT NULL,
+    title     TEXT,
+    performer TEXT,
+    PRIMARY KEY (track_id, n)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE chapter_checks (
+    track_id     INTEGER PRIMARY KEY REFERENCES tracks ON DELETE CASCADE,
+    mtime        INTEGER NOT NULL,
+    folder_mtime INTEGER NOT NULL,
+    cue          TEXT,                            -- the cue sheet used, if any
+    source       TEXT NOT NULL                    -- 'cue', 'file' or ''
+) STRICT;
+ALTER TABLE user_tracks ADD COLUMN resume_ms INTEGER;   -- where you stopped, or NULL
+ALTER TABLE user_tracks ADD COLUMN resume_at INTEGER;   -- when
+";
 
 /// Playlists, folders of them, and smart playlists (step 5). A song is in
 /// a playlist once; `position` orders it.

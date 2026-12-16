@@ -146,6 +146,8 @@ fn field(name: &str) -> Option<(FieldKind, &'static str)> {
         "last_played" => (Date, "u.last_played"),
         "loved_on" => (Date, "u.starred"),
         "loved" => (Bool, "(u.starred IS NOT NULL)"),
+        "unfinished" => (Bool, "(u.resume_ms IS NOT NULL)"),
+        "chapters" => (Number, "(SELECT count(*) FROM chapters c WHERE c.track_id = t.id)"),
         "compilation" => (Bool, "(t.compilation != 0)"),
         "library" => (Library, "t.library_id"),
         "playlist" => (Playlist, "t.id"),
@@ -701,6 +703,9 @@ pub fn export_m3u(conn: &Connection, id: i64) -> Result<String> {
 }
 
 /// The smart playlists a new library starts with.
+/// The starter added with schema 7.
+pub const UNFINISHED: &str = r#"{"rules": [{"field": "unfinished", "op": "is", "value": true}]}"#;
+
 pub const STARTERS: &str = r#"[
   ["Recently added", {"rules": [{"field": "added", "op": "in_last", "value": 30, "value2": "days"}], "limit": {"count": 250, "unit": "songs", "by": "most_recently_added"}}],
   ["Recently played", {"rules": [{"field": "last_played", "op": "in_last", "value": 14, "value2": "days"}], "limit": {"count": 100, "unit": "songs", "by": "most_recently_played"}}],

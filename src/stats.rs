@@ -95,6 +95,51 @@ pub fn report(conn: &Connection, track: i64, play: Option<i64>, heard: i64, done
     })
 }
 
+/// Songs at least this long start where you stopped, whatever library
+/// they are in: a long file is a mix, a live set or a whole album.
+const RESUME_FROM_MS: i64 = 20 * 60 * 1000;
+/// Stopping in the first seconds, or the last, is not "part way through".
+const RESUME_AFTER_MS: i64 = 15_000;
+const RESUME_UNTIL_LEFT_MS: i64 = 30_000;
+
+/// Whether a song picks up where you stopped: anything in a mixes or
+/// audiobooks library, and any song of 20 minutes or more.
+pub fn resumes(conn: &Connection, track: i64) -> Result<bool> {
+    let row: Option<(Option<i64>, String)> = conn
+        .query_row(
+            "SELECT t.duration_ms, l.kind FROM tracks t JOIN libraries l ON l.id = t.library_id WHERE t.id = ?1",
+            [track],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.is_some_and(|(d, kind)| kind == "mixes" || kind == "audiobooks" || d.is_some_and(|d| d >= RESUME_FROM_MS)))
+}
+
+/// Remembers where a song was stopped, if it resumes; a place near either
+/// end forgets it (finished, or barely started). Returns the place kept.
+pub fn remember(conn: &Connection, track: i64, position_ms: i64) -> Result<Option<i64>> {
+    if !resumes(conn, track)? {
+        return Ok(None);
+    }
+    let duration: Option<i64> = conn.query_row("SELECT duration_ms FROM tracks WHERE id = ?1", [track], |r| r.get(0))?;
+    let near_end = duration.is_some_and(|d| position_ms >= d - RESUME_UNTIL_LEFT_MS);
+    let keep = (position_ms >= RESUME_AFTER_MS && !near_end).then_some(position_ms);
+    ensure_row(conn, track)?;
+    conn.execute(
+        "UPDATE user_tracks SET resume_ms = ?2, resume_at = CASE WHEN ?2 IS NULL THEN NULL ELSE ?3 END WHERE track_id = ?1",
+        params![track, keep, db::now()],
+    )?;
+    Ok(keep)
+}
+
+/// Where to start a song: the place it was stopped, if it resumes.
+pub fn resume_point(conn: &Connection, track: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT resume_ms FROM user_tracks WHERE track_id = ?1", [track], |r| r.get::<_, Option<i64>>(0))
+        .optional()?
+        .flatten())
+}
+
 fn ensure_row(conn: &Connection, track: i64) -> rusqlite::Result<()> {
     conn.execute("INSERT INTO user_tracks (track_id) VALUES (?1) ON CONFLICT DO NOTHING", [track])?;
     Ok(())

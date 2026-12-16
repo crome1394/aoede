@@ -54,6 +54,9 @@ pub struct Progress {
     pub waves_total: u64,
     pub waves_done: u64,
     pub waves_failed: u64,
+    /// Songs whose chapters were looked for, and those that have some.
+    pub chapters_checked: u64,
+    pub with_chapters: u64,
 }
 
 /// One scanner at a time, across the server and the command line.
@@ -104,6 +107,9 @@ impl Scanner {
                 }
                 self.update(|p| p.library.clone_from(&lib.name));
                 self.library(&conn, lib, full)?;
+                if !self.stopping() {
+                    self.chapters(&conn, lib, full)?;
+                }
             }
             // Tags first for every library, so the whole collection can be
             // browsed sooner; the slow waveforms after.
@@ -125,6 +131,39 @@ impl Scanner {
             p.error = result.as_ref().err().map(|e| format!("{e:#}"));
         });
         result
+    }
+
+    /// Finds chapters for songs new or changed since the last look: a cue
+    /// sheet beside them, or chapters inside long files. Written in batches,
+    /// so a scan of many short songs costs little.
+    fn chapters(&self, conn: &Connection, lib: &Library, full: bool) -> Result<()> {
+        let todo = crate::chapters::todo(conn, lib.id, full)?;
+        let mut cues = crate::chapters::Cues::default();
+        for batch in todo.chunks(500) {
+            if self.stopping() {
+                break;
+            }
+            let mut found = Vec::with_capacity(batch.len());
+            for t in batch {
+                let worked = crate::chapters::work_out(t, &mut cues);
+                if worked.2 == "file" {
+                    self.update(|p| p.current = t.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                }
+                found.push(worked);
+            }
+            db::atomic(conn, || -> Result<()> {
+                for (t, (chapters, cue, source)) in batch.iter().zip(&found) {
+                    crate::chapters::save(conn, t, chapters, cue.as_deref(), source)?;
+                }
+                Ok(())
+            })?;
+            let with = found.iter().filter(|f| !f.0.is_empty()).count() as u64;
+            self.update(|p| {
+                p.chapters_checked += batch.len() as u64;
+                p.with_chapters += with;
+            });
+        }
+        Ok(())
     }
 
     /// Measures each song still without a waveform, one at a time at the

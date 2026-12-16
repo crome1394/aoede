@@ -8,7 +8,7 @@ use axum::Router;
 use axum::extract::{Path, Query, State as AxState};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -39,6 +39,8 @@ pub fn routes(state: State) -> Router<State> {
         .route("/speed", get(speed))
         .route("/queue/position", axum::routing::put(queue_position))
         .route("/plays", post(plays))
+        .route("/resume", put(resume))
+        .route("/tracks/{id}/chapters", get(track_chapters))
         .route("/tracks/rating", axum::routing::put(rate))
         .route("/tracks/star", axum::routing::put(star))
         .route("/tracks/{track}/stats", get(track_stats))
@@ -105,6 +107,27 @@ struct Star {
 async fn star(AxState(state): AxState<State>, Json(s): Json<Star>) -> Response {
     match stats::star(&state.db.lock(), &s.ids, s.on) {
         Ok(n) => Json(json!({ "changed": n })).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct Resume {
+    track: i64,
+    position_ms: i64,
+}
+
+/// Where a long song was stopped, so it starts there next time.
+async fn resume(AxState(state): AxState<State>, Json(r): Json<Resume>) -> Response {
+    match stats::remember(&state.db.lock(), r.track, r.position_ms) {
+        Ok(kept) => Json(json!({ "resume_ms": kept })).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+async fn track_chapters(AxState(state): AxState<State>, Path(track): Path<i64>) -> Response {
+    match crate::chapters::of(&state.db.lock(), track) {
+        Ok(c) => Json(c).into_response(),
         Err(e) => failed(&e),
     }
 }
@@ -294,17 +317,30 @@ async fn tracks_by_id(AxState(state): AxState<State>, Query(q): Query<IdsQuery>)
 /// it from, and whether that stream is converted (then seeking asks for a
 /// new stream with `?start=` instead of jumping within it).
 async fn play(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): Query<StreamQuery>) -> Response {
-    let (row, source) = {
+    let (row, source, chapters, resumes, resume_ms) = {
         let conn = state.db.lock();
-        match (browse::by_ids(&conn, &[track]), stream::locate(&conn, track)) {
+        let (row, source) = match (browse::by_ids(&conn, &[track]), stream::locate(&conn, track)) {
             (Ok(mut rows), Ok(Some(src))) if !rows.is_empty() => (rows.remove(0), src),
             (Err(e), _) | (_, Err(e)) => return failed(&e),
             _ => return StatusCode::NOT_FOUND.into_response(),
+        };
+        let extra = (|| -> anyhow::Result<_> {
+            let resumes = stats::resumes(&conn, track)?;
+            let point = if resumes { stats::resume_point(&conn, track)? } else { None };
+            Ok((crate::chapters::of(&conn, track)?, resumes, point))
+        })();
+        match extra {
+            Ok((c, r, p)) => (row, source, c, r, p),
+            Err(e) => return failed(&e),
         }
     };
     let delivery = stream::delivery(&source, q.saver()).await;
     let url = if q.saver() { format!("api/stream/{track}?quality=saver") } else { format!("api/stream/{track}") };
-    Json(json!({ "track": row, "delivery": delivery, "converted": delivery.converted(), "url": url })).into_response()
+    Json(json!({
+        "track": row, "delivery": delivery, "converted": delivery.converted(), "url": url,
+        "chapters": chapters, "resumes": resumes, "resume_ms": resume_ms,
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
