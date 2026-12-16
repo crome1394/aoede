@@ -194,7 +194,10 @@ fn setup_code() -> Result<()> {
     let code = auth::new_setup_code(&conn)?;
     db::log(&conn, "setup-code-made", "", "", "aoede setup-code");
     println!("Setup code: {code}");
-    println!("Open Aoede and choose \"Set a password\". The code works once, for {} hours.", auth::SETUP_CODE_LIFE / 3600);
+    println!(
+        "Open Aoede: with no password yet it asks for this code; otherwise choose \"Forgot the password?\". It works once, for {} hours.",
+        auth::SETUP_CODE_LIFE / 3600
+    );
     Ok(())
 }
 
