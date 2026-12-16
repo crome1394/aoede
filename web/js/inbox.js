@@ -16,7 +16,7 @@ let data = { items: [], libraries: [] };
 const chosen = new Set();
 let uploading = 0;
 
-function size(bytes) {
+export function size(bytes) {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`;
 }
 
@@ -290,19 +290,34 @@ const dialog = () => $('plan');
 
 function stepRow(s) {
   const mark = { planned: '', done: '✓', failed: '✗' }[s.status] ?? '';
+  const note = s.error ?? (s.op === 'trash' ? `to the library’s .aoede-trash folder, ${size(s.size)}` : `from “${s.name}”, ${size(s.size)}`);
   return el('li', { class: s.status },
     el('span', { class: 'mark', text: mark }),
-    el('span', {}, el('b', { text: s.library }), ' › ', s.path, el('div', { class: 'muted small', text: s.error ?? `from “${s.name}”, ${size(s.size)}` })));
+    el('span', {}, el('b', { text: s.library }), ' › ', s.path, el('div', { class: 'muted small', text: note })));
 }
 
-async function makePlan(ids) {
+function makePlan(ids) {
   if (!ids.length) return;
+  runPlan(() => api('plans', { method: 'POST', body: JSON.stringify({ ids }) }), {
+    refused: 'These files cannot be added yet',
+    title: (k) => `Add ${count(k, 'file')} to the library?`,
+    text: 'Each file is copied into place, read back and checked against the upload, and never put over an existing file. The uploads leave the inbox once their copies are checked and indexed.',
+    ok: 'Add them',
+    doing: 'Adding…',
+    done: (k) => `Added ${count(k, 'file')}. They are in the library now.`,
+    after: () => { chosen.clear(); hooks.changed(); show(); },
+  });
+}
+
+/// Shows a change plan made by `create` for approval, applies it, and
+/// follows it to the end. `words` holds the wording and what to do after.
+export async function runPlan(create, words) {
   const d = dialog();
   let plan;
   try {
-    plan = await api('plans', { method: 'POST', body: JSON.stringify({ ids }) });
+    plan = await create();
   } catch (e) {
-    $('plan-title').textContent = 'These files cannot be added yet';
+    $('plan-title').textContent = words.refused;
     $('plan-text').textContent = 'Nothing was changed. Fix these and try again:';
     $('plan-steps').replaceChildren(...(e.body?.problems ?? [{ name: '', problem: e.message }]).map((p) =>
       el('li', { class: 'failed' }, el('span', { class: 'mark', text: '!' }), el('span', {}, el('b', { text: p.name }), el('div', { class: 'small', text: p.problem })))));
@@ -312,12 +327,12 @@ async function makePlan(ids) {
     d.showModal();
     return;
   }
-  $('plan-title').textContent = `Add ${count(plan.steps.length, 'file')} to the library?`;
-  $('plan-text').textContent = 'Each file is copied into place, read back and checked against the upload, and never put over an existing file. The uploads leave the inbox once their copies are checked and indexed.';
+  $('plan-title').textContent = words.title(plan.steps.length);
+  $('plan-text').textContent = words.text;
   $('plan-steps').replaceChildren(...plan.warnings.map((w) => el('li', { class: 'failed' }, el('span', { class: 'mark', text: '!' }), el('span', { text: w }))), ...plan.steps.map(stepRow));
   $('plan-ok').hidden = false;
   $('plan-ok').disabled = false;
-  $('plan-ok').textContent = 'Add them';
+  $('plan-ok').textContent = words.ok;
   $('plan-cancel').textContent = 'Cancel';
   let applying = false;
   $('plan-ok').onclick = async (e) => {
@@ -338,17 +353,15 @@ async function makePlan(ids) {
       if (!p) continue;
       $('plan-steps').replaceChildren(...p.steps.map(stepRow));
       const done = p.steps.filter((s) => s.status === 'done').length;
-      $('plan-text').textContent = p.status === 'applying' ? `Adding… ${n(done)} of ${n(p.steps.length)}`
-        : p.status === 'done' ? `Added ${count(done, 'file')}. They are in the library now.`
-        : `Stopped: ${p.error}. ${done ? `${count(done, 'file')} were added and kept; the rest are still in the inbox.` : 'Nothing was added.'}`;
+      $('plan-text').textContent = p.status === 'applying' ? `${words.doing} ${n(done)} of ${n(p.steps.length)}`
+        : p.status === 'done' ? words.done(done)
+        : `Stopped: ${p.error}. ${done ? `${count(done, 'step')} done and kept; the rest were left as they were.` : 'Nothing was changed.'}`;
       if (p.status !== 'applying') break;
     }
     $('plan-ok').hidden = true;
     $('plan-cancel').disabled = false;
     $('plan-cancel').textContent = 'Close';
-    chosen.clear();
-    hooks.changed();
-    show();
+    words.after();
   };
   d.onclose = () => {
     if (!applying) api(`plans/${plan.id}`, { method: 'DELETE' }).catch(() => {});

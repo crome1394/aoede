@@ -63,6 +63,11 @@ def uploads(root):
     already in the Music library."""
     root = Path(root)
     tone(root, "Upload Artist - New Song.mp3", 610, 6, title="New Song", artist="Upload Artist", album="Fresh", date="2020", track="1")
+    # Damaged in the middle, for the health page's damage check.
+    tone(root, "broken.mp3", 640, 30, title="Broken", artist="Upload Artist", album="Fresh", date="2020", track="2")
+    data = bytearray((root / "broken.mp3").read_bytes())
+    data[200000:212000] = b"\xff" * 4000 + bytes(range(256)) * 31 + bytes(64)
+    (root / "broken.mp3").write_bytes(bytes(data))
 
 
 def synthetic(db_path, library, count):

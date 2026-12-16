@@ -254,6 +254,11 @@ export class TrackList {
         }
         const cell = el('div', { text: r ? String(c.show(r, i, this)) : '·', class: `${c.num ? 'num' : ''}${guessed ? ' guessed' : ''}` });
         if (guessed) cell.title = GUESSED;
+        // Damaged files are flagged, never hidden (see Library health).
+        if (r?.damaged && c.key === 'title') {
+          cell.prepend(el('span', { class: 'damaged', text: '⚠ ' }));
+          cell.title = `Damaged: ${r.damaged}`;
+        }
         div.append(cell);
       }
       rows.push(div);

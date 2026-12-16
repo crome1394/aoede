@@ -8,6 +8,7 @@ import * as pl from './playlists.js';
 import { menu } from './menu.js';
 import * as libraries from './libraries.js';
 import * as inbox from './inbox.js';
+import * as health from './health.js';
 import * as player from './player.js';
 import * as info from './info.js';
 import * as settings from './settings.js';
@@ -414,10 +415,12 @@ function showPage(page) {
   $('page-music').hidden = page !== 'music';
   $('page-libraries').hidden = page !== 'libraries';
   $('page-inbox').hidden = page !== 'inbox';
+  $('page-health').hidden = page !== 'health';
   showSidebarMarks();
   if (page !== 'music') pl.select(null);
   if (page === 'libraries') libraries.show();
   if (page === 'inbox') inbox.show();
+  if (page === 'health') health.show();
 }
 
 async function showSidebar() {
@@ -434,6 +437,8 @@ async function showSidebar() {
 
 document.querySelector('[data-page="libraries"]').addEventListener('click', () => showPage('libraries'));
 document.querySelector('[data-page="inbox"]').addEventListener('click', () => showPage('inbox'));
+document.querySelector('[data-page="health"]').addEventListener('click', () => showPage('health'));
+health.setup({ changed: () => { showSidebar(); pl.load(); refresh(); } });
 inbox.setup({
   open: () => { if (state.page !== 'inbox') showPage('inbox'); },
   // Files were added to a library: its lists and counts change.
@@ -464,6 +469,8 @@ $('q').addEventListener('input', () => {
   searchTimer = setTimeout(() => {
     state.q = $('q').value.trim();
     save();
+    // Searching shows the music; clearing the box leaves you where you are.
+    if (state.page !== 'music' && !state.q) return;
     if (state.page !== 'music') showPage('music');
     refresh();
   }, 200);

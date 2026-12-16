@@ -126,6 +126,22 @@ h2 { font-size: 1.05rem; margin: 0; }
 .inbox .badge.dup { background: #b45309; color: #fff; }
 .inbox h3.section { margin: 1.6rem 0 .3rem; font-size: .95rem; }
 .small { font-size: .8rem; }
+.health details { background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; margin: .5rem 0; padding: .2rem .8rem; }
+.health summary { cursor: pointer; padding: .45rem 0; font-weight: 600; display: flex; gap: .6rem; align-items: center; }
+.health summary .n { font-weight: 400; color: var(--muted); }
+.health summary .n.bad { color: #b45309; font-weight: 600; }
+.health .item { display: flex; gap: .6rem; align-items: baseline; padding: .25rem 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.health .item .path { word-break: break-all; }
+.health .group { padding: .4rem 0; border-top: 1px solid var(--line); }
+.health .group .item { border: none; padding: .1rem 0 .1rem .6rem; }
+.health label.keep { display: inline-flex; gap: .2rem; align-items: center; font-size: .8rem; color: var(--muted); }
+.health .spacer { display: inline-block; width: 13px; }
+.health .row { margin: .5rem 0; flex-wrap: wrap; }
+.health .badge.dup { background: #b45309; color: #fff; }
+.health .warn { color: #b45309; }
+#health-sections.loading { opacity: .5; }
+.tl-row .damaged { color: #b45309; }
+.tl-row.sel .damaged { color: inherit; }
 label.button { display: inline-flex; align-items: center; cursor: pointer; border: 1px solid var(--accent); color: var(--accent); border-radius: .35rem; padding: .35rem .7rem; }
 label.button:hover { background: var(--accent); color: var(--on-accent); }
 .uploads { list-style: none; padding: 0; margin: .3rem 0; }

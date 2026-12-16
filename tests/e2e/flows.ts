@@ -688,18 +688,20 @@ await sleep(600);
 check("the inbox starts empty", !(await p.$eval("#inbox-empty", (e) => (e as HTMLElement).hidden)));
 check("a read-only library is said plainly", /Sets: Aoede may not write/.test(await text("#inbox-note")), await text("#inbox-note"));
 const picker = await p.$("#inbox-files");
-await (picker as any).uploadFile(`${OUT}/uploads/Upload Artist - New Song.mp3`, `${OUT}/uploads/copy of Overture.mp3`);
-await p.waitForFunction(() => document.querySelectorAll("#inbox-list tr").length === 2, { timeout: 10000 }).catch(() => {});
+await (picker as any).uploadFile(`${OUT}/uploads/Upload Artist - New Song.mp3`, `${OUT}/uploads/copy of Overture.mp3`, `${OUT}/uploads/broken.mp3`);
+await p.waitForFunction(() => document.querySelectorAll("#inbox-list tr").length === 3, { timeout: 10000 }).catch(() => {});
 const inboxRows = () => p.$$eval("#inbox-list tr", (rs) => rs.map((r) => r.textContent ?? ""));
-check("uploads land in the inbox", (await inboxRows()).length === 2 && (await text("#inbox-n")) === "2", await inboxRows());
+check("uploads land in the inbox", (await inboxRows()).length === 3 && (await text("#inbox-n")) === "3", await inboxRows());
 check("a copy of a song in the library is marked", (await inboxRows()).some((r) => r.includes("copy of Overture") && r.includes("already in the library")), await inboxRows());
-await p.evaluate(() => {
-  const row = [...document.querySelectorAll("#inbox-list tr")].find((r) => r.textContent!.includes("New Song"))!;
-  const s = row.querySelector("select") as HTMLSelectElement;
-  s.value = [...s.options].find((o) => o.text === "Music")!.value;
-  s.dispatchEvent(new Event("change"));
-});
-await sleep(800);
+for (const name of ["New Song", "broken.mp3"]) {
+  await p.evaluate((name) => {
+    const row = [...document.querySelectorAll("#inbox-list tr")].find((r) => r.textContent!.includes(name))!;
+    const s = row.querySelector("select") as HTMLSelectElement;
+    s.value = [...s.options].find((o) => o.text === "Music")!.value;
+    s.dispatchEvent(new Event("change"));
+  }, name);
+  await sleep(800);
+}
 const goes = await p.evaluate(() => ([...document.querySelectorAll("#inbox-list tr")].find((r) => r.textContent!.includes("New Song"))!.querySelector("td.goes input") as HTMLInputElement).placeholder);
 check("the naming template proposes a path", goes === "Upload Artist/2020 - Fresh/01 New Song.mp3", goes);
 // The copy, aimed at the file it copies: refused before anything happens.
@@ -723,11 +725,11 @@ await p.waitForSelector("#plan[open]");
 check("a file is never put over another", /never overwritten/.test(await text("#plan-steps")) && await p.$eval("#plan-ok", (b) => (b as HTMLElement).hidden), await text("#plan-steps"));
 await p.click("#plan-cancel");
 await sleep(300);
-// Only the new song.
+// The new song and the damaged one.
 await p.evaluate(() => {
   for (const r of document.querySelectorAll("#inbox-list tr")) {
     const box = r.querySelector("input[type=checkbox]") as HTMLInputElement;
-    if (box.checked !== r.textContent!.includes("New Song")) box.click();
+    if (box.checked !== !r.textContent!.includes("copy of Overture")) box.click();
   }
 });
 await p.click("#inbox-add");
@@ -736,7 +738,7 @@ check("the plan lists where it goes", (await text("#plan-steps")).includes("Musi
 await shot("plan");
 await p.click("#plan-ok");
 await p.waitForFunction(() => /^Added/.test(document.getElementById("plan-text")!.textContent!), { timeout: 10000 }).catch(() => {});
-check("the plan is applied", (await text("#plan-text")).startsWith("Added 1 file"), await text("#plan-text"));
+check("the plan is applied", (await text("#plan-text")).startsWith("Added 2 files"), await text("#plan-text"));
 const landed = await Deno.stat(`${OUT}/music/Upload Artist/2020 - Fresh/01 New Song.mp3`).then(() => true, () => false);
 check("the file is in the library folder", landed);
 await p.click("#plan-cancel");
@@ -755,6 +757,71 @@ await p.waitForFunction(() => document.querySelectorAll(".tl-row:not(.loading)")
 check("the added song is in the library", (await texts(".tl-row:not(.loading)")).some((t) => t.includes("New Song") && t.includes("Upload Artist")), await texts(".tl-row:not(.loading)"));
 await p.focus("#q");
 await p.keyboard.press("Escape");
+
+// A copy of a song can still be added on purpose, at another path.
+await sleep(800); // the search box's late refresh after Escape
+await p.evaluate(() => (document.querySelector('[data-page="inbox"]') as HTMLElement).click());
+await sleep(800);
+await p.evaluate(() => {
+  const row = [...document.querySelectorAll("#inbox-list tr")].find((r) => r.textContent!.includes("copy of Overture"))!;
+  const i = row.querySelector("td.goes input") as HTMLInputElement;
+  i.value = "Copies/Overture.mp3";
+  i.dispatchEvent(new Event("change"));
+});
+await sleep(800);
+await p.evaluate(() => (document.querySelector("#inbox-list tr input[type=checkbox]") as HTMLInputElement).click());
+await p.click("#inbox-add");
+await p.waitForSelector("#plan[open]");
+await p.click("#plan-ok");
+await p.waitForFunction(() => /^Added/.test(document.getElementById("plan-text")!.textContent!), { timeout: 10000 }).catch(() => {});
+await p.click("#plan-cancel");
+
+// Library health: the damage check, duplicates, leftovers.
+await p.evaluate(() => (document.querySelector('[data-page="health"]') as HTMLElement).click());
+await sleep(1000);
+await p.evaluate(() => {
+  const s = document.getElementById("health-library") as HTMLSelectElement;
+  s.value = [...s.options].find((o) => o.text === "Music")!.value;
+  s.dispatchEvent(new Event("change"));
+});
+const t0 = Date.now();
+await p.waitForFunction(() => /checked for damage/.test(document.getElementById("health-summary")!.textContent!), { timeout: 30000 }).catch(() => {});
+await sleep(500);
+console.log(`     (the health report took about ${Date.now() - t0} ms)`);
+const summary = (id: string) => p.$eval(`#health-${id} summary`, (e) => e.textContent ?? "");
+check("nothing is checked before the check", /not yet/.test(await text("#health-summary")), await text("#health-summary"));
+await p.click("#health-check");
+await p.waitForFunction(() => /The last check finished/.test(document.getElementById("health-progress")!.textContent!), { timeout: 60000 }).catch(() => {});
+await sleep(2000);
+check("the damage check finds the damaged file", (await summary("damaged")).includes("1") && (await text("#health-damaged")).includes("02 Broken.mp3") && /Damaged from/.test(await text("#health-damaged")), [await text("#health-progress"), await text("#health-damaged")]);
+check("duplicates are listed", (await text("#health-duplicates")).includes("Copies/Overture.mp3") && (await text("#health-duplicates")).includes("Tron/CD1/01.mp3"), await text("#health-duplicates"));
+check("leftovers are listed", (await text("#health-leftovers")).includes("Hits/Thumbs.db"), await text("#health-leftovers"));
+await shot("health");
+await p.evaluate(() => [...document.querySelectorAll("#health-duplicates button")].find((b) => b.textContent!.startsWith("Choose every"))!.click());
+await sleep(300);
+await p.click("#health-trash-dups");
+await p.waitForSelector("#plan[open]");
+const keptPath = await p.$eval("#health-duplicates input[type=radio]:checked", (r) => r.closest(".item")!.querySelector(".path")!.textContent);
+const trashedPath = keptPath!.includes("Copies/") ? "Tron/CD1/01.mp3" : "Copies/Overture.mp3";
+check("the trash plan lists the copy", (await text("#plan-steps")).includes(trashedPath) && (await text("#plan-title")).startsWith("Move 1 file"), [await text("#plan-steps"), keptPath]);
+await p.click("#plan-ok");
+await p.waitForFunction(() => /^Moved/.test(document.getElementById("plan-text")!.textContent!), { timeout: 10000 }).catch(() => {});
+check("the copy is moved to the trash", (await text("#plan-text")).startsWith("Moved 1 file"), await text("#plan-text"));
+const inTrash = await Array.fromAsync(Deno.readDir(`${OUT}/music/.aoede-trash`)).then((d) => d.length > 0, () => false);
+check("the trash folder holds it", inTrash);
+await p.click("#plan-cancel");
+await sleep(1200);
+check("no duplicates are left", (await summary("duplicates")).includes("none"), await summary("duplicates"));
+// Damaged songs are flagged in the lists, not hidden.
+await p.evaluate(() => [...document.querySelectorAll(".side li")].find((li) => li.textContent === "Music")!.click());
+await sleep(600);
+await p.keyboard.press("/");
+await p.keyboard.type("Broken");
+await p.waitForFunction(() => document.querySelectorAll(".tl-row:not(.loading)").length === 1, { timeout: 5000 }).catch(() => {});
+check("a damaged song is flagged in the list", (await texts(".tl-row:not(.loading)")).some((t) => t.includes("⚠ Broken")), await texts(".tl-row:not(.loading)"));
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await sleep(600);
 
 // Libraries page.
 await p.evaluate(() => (document.querySelector('[data-page="libraries"]') as HTMLElement).click());

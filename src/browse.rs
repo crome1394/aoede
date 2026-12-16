@@ -136,6 +136,9 @@ pub struct TrackRow {
     pub starred: bool,
     pub plays: i64,
     pub last_played: Option<i64>,
+    /// What the damage check found wrong with the file (see `health`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damaged: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -168,7 +171,8 @@ const ROW: &str = "t.id, coalesce(t.title, t.guess_title), t.path, coalesce(t.ar
     coalesce(t.group_artist, ''), coalesce(t.genre, ''), t.year, t.track_no, t.disc_no, t.duration_ms, coalesce(t.format, ''), t.bitrate,
     t.has_art, t.library_id, t.added,
     (t.title IS NULL) | ((t.artist IS NULL AND t.guess_artist IS NOT NULL) << 1) | ((t.album IS NULL AND t.guess_album IS NOT NULL) << 2),
-    u.rating, u.starred IS NOT NULL, coalesce(u.plays, 0), u.last_played";
+    u.rating, u.starred IS NOT NULL, coalesce(u.plays, 0), u.last_played,
+    (SELECT c.problem FROM track_checks c WHERE c.track_id = t.id AND c.ok = 0 AND c.mtime = t.mtime)";
 /// What `ROW` reads from: a track and what you have done with it.
 const FROM: &str = "tracks t LEFT JOIN user_tracks u ON u.track_id = t.id";
 
@@ -195,6 +199,7 @@ fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
         starred: r.get(18)?,
         plays: r.get(19)?,
         last_played: r.get(20)?,
+        damaged: r.get(21)?,
         path,
     })
 }

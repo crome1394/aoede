@@ -51,7 +51,7 @@
       <button id="pl-new" type="button" class="quiet tiny" title="New playlist, smart playlist or folder" aria-label="New playlist">+</button></div>
     <ul id="playlists" class="pick tree" aria-label="Playlists"></ul>
     <h3>Manage</h3>
-    <ul class="pick"><li data-page="inbox" tabindex="-1">Inbox <span id="inbox-n" class="n"></span></li><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li></ul>
+    <ul class="pick"><li data-page="inbox" tabindex="-1">Inbox <span id="inbox-n" class="n"></span></li><li data-page="health" tabindex="-1">Library health</li><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li></ul>
   </nav>
   <main class="content">
     <section id="page-music" class="music">
@@ -91,6 +91,19 @@
         <table><thead><tr><th>When</th><th>What</th><th>Library</th><th>Path</th><th>Details</th></tr></thead><tbody id="inbox-log-rows"></tbody></table>
         <p id="inbox-log-empty" class="muted">Aoede has not changed any file yet.</p>
       </div>
+    </section>
+    <section id="page-health" class="libraries health" hidden>
+      <div class="row">
+        <h2>Library health</h2>
+        <select id="health-library" aria-label="Library"></select>
+        <span class="grow"></span>
+        <button id="health-stop" type="button" class="quiet" hidden>Stop</button>
+        <button id="health-again" type="button" class="quiet" title="Decode every file again, even those checked before">Check all again</button>
+        <button id="health-check" type="button" title="Decode every file not yet checked, in the background at low priority, to find damage">Check for damage</button>
+      </div>
+      <p id="health-summary" class="muted"></p>
+      <p id="health-progress" class="muted" aria-live="polite"></p>
+      <div id="health-sections"></div>
     </section>
     <section id="page-libraries" class="libraries" hidden>
       <div class="row">

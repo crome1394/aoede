@@ -219,11 +219,15 @@ struct LibraryQuery {
     library: Option<i64>,
 }
 
+/// The report reads every song (most of a second on 150,000), so it runs
+/// on its own connection, off the shared one that playback uses.
 async fn health_report(AxState(state): AxState<State>, Query(q): Query<LibraryQuery>) -> Response {
-    let conn = state.db.lock();
-    match health::report(&conn, q.library) {
-        Ok(r) => Json(r).into_response(),
-        Err(e) => failed(&e),
+    let db_path = state.cfg.db_path();
+    let made = tokio::task::spawn_blocking(move || health::report(&crate::db::open(&db_path)?, q.library)).await;
+    match made {
+        Ok(Ok(r)) => Json(r).into_response(),
+        Ok(Err(e)) => failed(&e),
+        Err(e) => failed(&e.into()),
     }
 }
 
