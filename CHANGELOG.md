@@ -25,7 +25,19 @@ All notable changes to Aoede. The format follows
   that changed; a full scan checks every file. Removed files are kept as
   missing; a share that looks empty or unreachable is never taken as
   "everything was deleted". A stopped scan carries on where it left off.
-- The page lists libraries with their tracks, hours, size, missing and
+- The library view: a sidebar of libraries, search as you type (every
+  word matches the start of a word in title, artist, album, composer, genre
+  or file name), a Genre → Artist → Album column browser, a song list that
+  scrolls smoothly through 150,000 songs (sort by any column; right-click
+  the header to choose columns), and an album grid with cover pictures
+  (embedded, else the folder's). Driven from the keyboard: `/`, arrows,
+  `J`/`K`, `B`, `V`, `?`.
+- Albums stay together: compilations with several artists go under
+  "Various Artists", "(Disc 1)"-style markers are dropped so box sets split
+  in CD1/CD2 folders are one album, tracks borrow a missing album artist
+  from their album mates, and "Band feat. Guest" files under Band.
+  Unknown artists and albums sort last.
+- The libraries and scan page is under **Libraries & scans**., hours, size, missing and
   unreadable files, and shows a scan's progress live.
 - `tools/survey.py`: a read-only check of a music folder for damaged files,
   with tags and audio details.

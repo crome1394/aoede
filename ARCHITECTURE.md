@@ -26,6 +26,9 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `guard.rs` | Per request: allowed addresses, host names, real client address behind a proxy, security headers (CSP) |
 | `db.rs` | Opening the database, schema upgrades, the data-folder lock |
 | `api.rs` | JSON endpoints: health, libraries, scan (start, progress, stop) |
+| `browse.rs` | Queries of the library view: song list (filter, sort, page), column browser, albums, search |
+| `group.rs` | Album and album-artist grouping, sort keys; run after every scanned folder |
+| `art.rs` | Album art thumbnails (embedded cover, else folder picture), cached in `AOEDE_DATA/art` |
 | `library.rs` | Libraries: adding, folders to skip, summaries |
 | `scan.rs` | Scanning a library into the database; progress; the scan lock |
 | `tags.rs` | Reading one file: tags and audio details (lofty, else ffprobe), fingerprint |
@@ -59,8 +62,30 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
   match a track that is missing, or whose file no longer exists, is that
   track moved: its row gets the new path. A file that is gone is marked
   `missing`, never deleted.
+- After each folder, `group::regroup` works out every track's album group
+  (`group_artist`, `group_album`) and sort keys. A full scan regroups
+  everything, so a change to the grouping rules reaches old tracks.
 - **Empty share.** If the library folder cannot be opened, or is empty while
   tracks were known, the scan stops and changes nothing.
+
+## Browsing
+
+- Songs are fetched a page (200) at a time; the page draws only the rows
+  on screen (`web/js/tracklist.js`). Each sort order has a matching index,
+  so a deep page in a big library does not sort the table.
+- Search uses an FTS5 index (`tracks_fts`) kept in step with `tracks` by
+  triggers. Every typed word becomes a quoted prefix term, so search syntax
+  is never passed through.
+- Album art is resized to 64–600 px JPEGs on first request (with decoder
+  size limits, as pictures come from files anyone could have made) and
+  served with an `ETag`.
+
+## Web UI
+
+Plain ES modules in `web/js/`, no build step: `api.js` (fetch and small
+helpers), `tracklist.js` (the song list), `libraries.js` (libraries and
+scans page), `main.js` (state, sidebar, browser, albums, keys). The page's
+view (filters, sort, columns) is kept in `localStorage`.
 
 ## Security
 

@@ -17,7 +17,8 @@ whole music collection, often the only copy they have of some of it, so
 - `src/` Rust server; one module per concern (table in ARCHITECTURE.md).
 - `web/` UI: `index.html`, `app.css`, ES modules in `web/js/`. No build
   step, no bundler, no npm.
-- `tests/server.rs` whole-router tests.
+- `tests/server.rs` whole-router tests; `tests/scan.rs` scans files made
+  with ffmpeg; `tests/e2e/` browser tests (deno + puppeteer-core + Chrome).
 - `tools/` stand-alone helpers (`survey.py`: read-only damage and tag
   survey of a folder).
 - `deploy/` systemd unit, settings template, install and push scripts.
@@ -30,6 +31,7 @@ cargo build                          # debug build; reads web/ from disk
 AOEDE_DATA=/tmp/aoede-dev AOEDE_ENV_FILE=/nonexistent ./target/debug/aoede
 cargo test                           # unit tests and tests/server.rs
 cargo clippy --all-targets           # pedantic lints are on; finish with none
+tests/e2e/run.sh                     # browser tests on a throwaway server and made-up library
 cargo build --release                # embeds web/ in the binary
 ```
 
@@ -38,7 +40,10 @@ cargo build --release                # embeds web/ in the binary
 - Use a throwaway `AOEDE_DATA` and a copy of some music, never anyone's
   real library. Set `AOEDE_ENV_FILE=/nonexistent` so a local
   `/etc/aoede.env` is not read.
-- Before finishing: `cargo test` and `cargo clippy --all-targets` clean.
+- Before finishing: `cargo test`, `cargo clippy --all-targets` and
+  `tests/e2e/run.sh` clean.
+- A schema step must be tested on a database that already has data
+  (`db::tests::upgrades_keep_existing_tracks`), not only on an empty one.
 - Never run `cargo fmt`: the code is not rustfmt-formatted.
 - One logical change per commit, so any one can be undone.
 
