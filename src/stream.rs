@@ -179,9 +179,23 @@ pub fn conversion_slots() -> Arc<Semaphore> {
 /// ffmpeg's output while it runs. Dropping it (the browser stopped
 /// listening) ends ffmpeg and frees the slot.
 struct Converting {
-    _child: Child,
+    child: Option<Child>,
     out: ChildStdout,
     _slot: OwnedSemaphorePermit,
+}
+
+impl Drop for Converting {
+    fn drop(&mut self) {
+        // Ends ffmpeg and waits for it, so it does not linger as a zombie
+        // process (tokio's kill_on_drop kills but reaps only eventually).
+        if let Some(mut child) = self.child.take()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            rt.spawn(async move {
+                let _ = child.kill().await;
+            });
+        }
+    }
 }
 
 impl AsyncRead for Converting {
@@ -226,7 +240,7 @@ pub async fn send_converted(src: &Source, to: Delivery, start: f64, slots: Arc<S
         Delivery::Opus => "audio/webm",
         _ => "audio/mpeg",
     };
-    let body = Body::from_stream(ReaderStream::with_capacity(Converting { _child: child, out, _slot: slot }, 64 * 1024));
+    let body = Body::from_stream(ReaderStream::with_capacity(Converting { child: Some(child), out, _slot: slot }, 64 * 1024));
     Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-store")], body).into_response())
 }
 
