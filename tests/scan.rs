@@ -891,7 +891,7 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
     assert_eq!(r.missing.items.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["Gone/g.mp3"]);
     let left: Vec<(&str, &str)> = r.leftovers.items.iter().map(|l| (l.path.as_str(), l.kind.as_str())).collect();
     assert_eq!(left, [("A/Help.zip", "archive"), ("A/desktop.ini", "junk")]);
-    assert!(r.split_albums.items.iter().any(|g| g.what.contains("A") && g.items.iter().any(|i| i.starts_with("year"))), "{:?}", r.split_albums.items);
+    assert!(r.split_albums.items.iter().any(|g| g.what.contains("Help") && g.items.iter().any(|i| i.starts_with("year"))), "{:?}", r.split_albums.items);
     assert!(r.spellings.items.iter().any(|g| g.items.len() == 2 && g.items.iter().any(|i| i.starts_with("Beatles"))), "{:?}", r.spellings.items);
 
     // Trash one copy; its plays and playlist place go to the copy kept.
