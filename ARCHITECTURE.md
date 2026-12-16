@@ -28,6 +28,7 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `api.rs` | JSON endpoints: libraries, scans, songs, playing, queue, network, plays and ratings; the session and same-site checks wrap them all |
 | `account.rs` | Signing in and out, setting the password with a setup code, devices, the activity log; the `require` (session) and `same_site` (cross-site) middleware |
 | `auth.rs` | The password (Argon2id, in `settings`), session tokens (only their SHA-256 is stored), setup codes, the wrong-guess limiter |
+| `playlists.rs` | Plain, folder and smart playlists; rules compiled to SQL (fields are a fixed list, values only ever parameters); `members` gives any playlist as a subquery of track ids for `browse::Filter`; `.m3u` import and export |
 | `stats.rs` | Plays, skips, ratings and loved songs; the play rule |
 | `browse.rs` | Queries of the library view: song list (filter, sort, page), column browser, albums, search |
 | `group.rs` | Album and album-artist grouping, sort keys; run after every scanned folder |
@@ -103,6 +104,18 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 - The queue is two settings rows: `queue.tracks` (the ids, written when
   the queue changes) and `queue.place` (current index and position,
   written every 15 s, on pause and when the page closes).
+
+## Playlists
+
+Every playlist comes down to a subquery of track ids (`playlists::members`),
+which the views use as one more filter, so a playlist can be browsed,
+searched and sorted like the library. A folder is the union of what is in
+it. Smart playlists run their rules each time (they are a few tens of
+milliseconds on 150,000 songs); a random limit uses a stored seed, so the
+pick holds still until "Pick again". A playlist rule may name another
+playlist; one that would include itself is refused. Songs in a plain
+playlist are `playlist_items` rows (`position` orders them; a song is in
+it once), keyed by track id so they survive rescans.
 
 ## Plays and ratings
 

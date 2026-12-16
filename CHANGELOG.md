@@ -8,6 +8,25 @@ All notable changes to Aoede. The format follows
 
 ### Added
 
+- Playlists (schema 6): plain playlists in their own order, folders, and
+  smart playlists picked by rules on any field (text, numbers, dates,
+  rating, loved, plays, library, other playlists), nested "all"/"any"
+  groups, and a limit by songs, time or size chosen at random, most
+  played and so on. Starters: Recently added, Recently played, Top 25 most
+  played, Never played, Loved, Five stars.
+- Add songs with `P`, the right-click menu, or by dragging them onto a
+  playlist; reorder by dragging or `Alt`+`↑`/`↓`; `Delete` takes a song out.
+  "Save as playlist" freezes a smart playlist's songs.
+- `.m3u` import (on the page, or `aoede playlist import`) finds songs by
+  the end of their path, so lists made elsewhere still work; export as
+  `.m3u8`.
+- Right-click menus for songs and playlists (also the Menu key).
+- Columns can be resized by dragging the edge of a heading (double-click
+  for the usual width).
+- A visualizer (bars, mirror or scope; behind or above the play bar), in
+  Settings → Player.
+- Click the time after the seek bar to show the time left.
+
 - Sign-in. One password; the first is chosen in the browser with a setup
   code from the server (`aoede setup-code`), or set with `aoede password`.
   "Keep me signed in" lasts six months of not using it. Settings → Account:

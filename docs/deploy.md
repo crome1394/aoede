@@ -146,6 +146,19 @@ Scans run only when you start them, and only read the music. Use
 program; a normal scan only looks at folders where files were added,
 removed or renamed.
 
+### Playlists from elsewhere
+
+An `.m3u` playlist can be imported on the page (+ next to Playlists), or
+on the server:
+
+```sh
+runuser -u aoede -- aoede playlist import "/mnt/music/Some list.m3u"
+```
+
+Songs are found by the end of their path, so a playlist written on
+another computer, or before the music moved, still finds them. Entries it
+cannot find are listed.
+
 ## 5. HTTPS through a reverse proxy
 
 Put Aoede behind a proxy such as Caddy, and tell it who the proxy is:
