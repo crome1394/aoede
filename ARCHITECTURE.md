@@ -30,6 +30,8 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `group.rs` | Album and album-artist grouping, sort keys; run after every scanned folder |
 | `art.rs` | Album art thumbnails (embedded cover, else folder picture), cached in `AOEDE_DATA/art` |
 | `stream.rs` | Sending songs: files as they are with byte ranges, or converted by ffmpeg from a start time |
+| `info.rs` | Everything about one track for the info window: stored columns, the file now, ffprobe's report |
+| `wave.rs` | Waveforms: ffmpeg decodes to 4 kHz mono, 1,000 loudness bars, cached in `AOEDE_DATA/waves` |
 | `library.rs` | Libraries: adding, folders to skip, summaries |
 | `scan.rs` | Scanning a library into the database; progress; the scan lock |
 | `tags.rs` | Reading one file: tags and audio details (lofty, else ffprobe), fingerprint |
@@ -99,7 +101,10 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 Plain ES modules in `web/js/`, no build step: `api.js` (fetch and small
 helpers), `tracklist.js` (the song list), `libraries.js` (libraries and
 scans page), `main.js` (state, sidebar, browser, albums, keys), `player.js` (queue,
-now-playing bar, Media Session, queue panel). The page's
+now-playing bar, waveform, Media Session, queue panel), `info.js` (song
+info window), `settings.js` and `tabs.js` (settings window). `look.js` is
+a plain script loaded in `<head>`: it sets the palette's CSS variables and
+the play bar's place before the page is drawn, so there is no flash. The page's
 view (filters, sort, columns) is kept in `localStorage`.
 
 ## Security

@@ -48,6 +48,15 @@ All notable changes to Aoede. The format follows
   songs shown from the selected one, `Shift+Enter` plays a song or album
   next, `+` adds it to the end. The queue is kept on the server: a reload
   or another browser carries on paused at the same place.
+- Song info (`I`, or the ⓘ in the play bar): details, artwork, sort names
+  and the file (full location, file name, codec, container, sample rate,
+  encoder, ReplayGain), laid out like iTunes' Get Info; Page Up and Page
+  Down step through the list.
+- The seek bar shows the song's waveform, measured once per song and kept.
+- Settings (⚙ or `,`), per browser, in tabs: theme (system, light, dark)
+  and colors (the FreshRSS Android palettes, glass ones included); the play
+  bar at the bottom or top; data saver.
+- `Space` always plays or pauses, even after clicking a button.
 - Data saver: a per-browser switch that streams every song as 128 kbit/s
   Opus, for listening away from home., hours, size, missing and
   unreadable files, and shows a scan's progress live.

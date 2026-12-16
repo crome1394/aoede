@@ -88,7 +88,7 @@ function file(t, f) {
     field('Bit depth', bits ? `${bits}-bit` : ''),
     field('Sample format', audio.sample_fmt),
     field('Size', `${kb(t.size)}${f.exists ? '' : ' (file not found now)'}`),
-    field('Encoder', p.encoder),
+    field('Encoder', p.encoder, { wide: true }),
     field('Modified', date(f.modified_now ?? Math.floor(t.mtime / 1e9))),
     field('Added', date(t.added)),
     field('Embedded picture', picture ? `${picture.width}×${picture.height} ${picture.codec_name}` : 'None'),
