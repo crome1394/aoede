@@ -1,9 +1,7 @@
 //! The JSON API under `/api`, used by the web UI.
 //!
-//! Sign-in arrives in step 4 of the plan; until then the API only reads,
-//! or starts and stops scans (which only read the library), and the
-//! server should be reachable from the home network only
-//! (`AOEDE_ALLOW_FROM`).
+//! Everything but `/health` and signing in (see `account`) needs a session;
+//! anything that changes something must also come from Aoede's own page.
 
 use axum::Json;
 use axum::Router;
@@ -15,11 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::browse::{self, Filter};
-use crate::{State, art, db, info, library, stream, wave};
+use crate::{State, art, db, info, library, stats, stream, wave};
 
-pub fn routes() -> Router<State> {
+pub fn routes(state: State) -> Router<State> {
     Router::new()
-        .route("/health", get(health))
         .route("/libraries", get(libraries))
         .route("/libraries/{id}/waveforms", axum::routing::put(library_waveforms))
         .route("/scan", get(scan_status).post(scan_start))
@@ -41,6 +38,74 @@ pub fn routes() -> Router<State> {
         .route("/network/port/cancel", post(port_cancel))
         .route("/speed", get(speed))
         .route("/queue/position", axum::routing::put(queue_position))
+        .route("/plays", post(plays))
+        .route("/tracks/rating", axum::routing::put(rate))
+        .route("/tracks/star", axum::routing::put(star))
+        .route("/tracks/{track}/stats", get(track_stats))
+        .merge(crate::account::routes())
+        .layer(axum::middleware::from_fn_with_state(state, crate::account::require))
+        .route("/health", get(health))
+        .merge(crate::account::public_routes())
+        .layer(axum::middleware::from_fn(crate::account::same_site))
+}
+
+// ---- Plays, ratings, loved (see `stats`) --------------------------------------
+
+#[derive(Deserialize)]
+struct PlayReport {
+    track: i64,
+    play: Option<i64>,
+    /// Seconds actually played so far.
+    heard: i64,
+    /// The last report of this listen.
+    #[serde(default)]
+    done: bool,
+    /// Moved on by hand, not by reaching the end.
+    #[serde(default)]
+    skipped: bool,
+}
+
+async fn plays(AxState(state): AxState<State>, Json(p): Json<PlayReport>) -> Response {
+    match stats::report(&state.db.lock(), p.track, p.play, p.heard, p.done, p.skipped) {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => refuse(StatusCode::NOT_FOUND, &format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct Rating {
+    ids: Vec<i64>,
+    rating: u8,
+}
+
+async fn rate(AxState(state): AxState<State>, Json(r): Json<Rating>) -> Response {
+    if r.rating > 5 {
+        return refuse(StatusCode::BAD_REQUEST, "A rating is 0 to 5 stars.");
+    }
+    match stats::rate(&state.db.lock(), &r.ids, r.rating) {
+        Ok(n) => Json(json!({ "changed": n })).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct Star {
+    ids: Vec<i64>,
+    on: bool,
+}
+
+async fn star(AxState(state): AxState<State>, Json(s): Json<Star>) -> Response {
+    match stats::star(&state.db.lock(), &s.ids, s.on) {
+        Ok(n) => Json(json!({ "changed": n })).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+async fn track_stats(AxState(state): AxState<State>, Path(track): Path<i64>) -> Response {
+    match stats::of(&state.db.lock(), track) {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => failed(&e),
+    }
 }
 
 fn failed(e: &anyhow::Error) -> Response {

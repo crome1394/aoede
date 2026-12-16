@@ -6,13 +6,13 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 use aoede::config::{Config, Net};
-use aoede::{App, db};
+use aoede::db;
 
 fn app(cfg: Config) -> axum::Router {
     let dir = std::env::temp_dir().join(format!("aoede-server-test-{}-{}", std::process::id(), rand_suffix()));
     std::fs::create_dir_all(&dir).unwrap();
     let conn = db::open(&dir.join("aoede.db")).unwrap();
-    aoede::router(App::new(Config { data: dir, ..cfg }, conn))
+    signed_in(conn, Config { data: dir, ..cfg }).1
 }
 
 fn rand_suffix() -> u128 {
@@ -99,8 +99,7 @@ async fn changing_the_port_keeps_the_old_one_until_the_new_one_is_used() {
     let dir = std::env::temp_dir().join(format!("aoede-port-test-{}-{}", std::process::id(), rand_suffix()));
     std::fs::create_dir_all(&dir).unwrap();
     let conn = db::open(&dir.join("aoede.db")).unwrap();
-    let state = App::new(Config::for_tests(dir.clone()), conn);
-    let app = aoede::router(state.clone());
+    let (state, app) = signed_in(conn, Config::for_tests(dir.clone()));
     state.net.set_router(app.clone());
     state.net.open("127.0.0.1:0".parse().unwrap()).await.unwrap();
     let old = state.net.ports()[0].port;
@@ -149,4 +148,131 @@ async fn speed_check_bytes_are_capped() {
     assert_eq!(res.into_body().collect().await.unwrap().to_bytes().len(), 1000);
     let res = a.oneshot(Request::get("/api/speed?bytes=999999999").header("host", "localhost").body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(res.into_body().collect().await.unwrap().to_bytes().len(), 16 << 20);
+}
+
+/// The whole router, with every request signed in and sent as Aoede's page
+/// sends it.
+fn signed_in(conn: rusqlite::Connection, cfg: aoede::config::Config) -> (aoede::State, axum::Router) {
+    let token = aoede::auth::start_session(&conn, false, "127.0.0.1", "test").unwrap();
+    let state = aoede::App::new(cfg, conn);
+    let cookie = format!("{}={token}", aoede::auth::SESSION_COOKIE);
+    let app = aoede::router(state.clone()).layer(axum::middleware::map_request(move |mut req: axum::http::Request<axum::body::Body>| {
+        let cookie = cookie.clone();
+        async move {
+            let h = req.headers_mut();
+            if !h.contains_key("cookie") {
+                h.insert("cookie", cookie.parse().unwrap());
+            }
+            h.insert("x-aoede", "1".parse().unwrap());
+            req
+        }
+    }));
+    (state, app)
+}
+
+/// A request as a stranger would send it: no session, and with or without
+/// the page's own header.
+async fn bare(app: &axum::Router, method: &str, path: &str, body: serde_json::Value, extra: &[(&str, &str)]) -> axum::response::Response {
+    let mut req = Request::builder().method(method).uri(path).header("host", "localhost").header("content-type", "application/json");
+    for (k, v) in extra {
+        req = req.header(*k, *v);
+    }
+    app.clone().oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap()
+}
+
+#[tokio::test]
+async fn nothing_without_signing_in() {
+    let dir = std::env::temp_dir().join(format!("aoede-auth-test-{}-{}", std::process::id(), rand_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conn = db::open(&dir.join("aoede.db")).unwrap();
+    let app = aoede::router(aoede::App::new(Config::for_tests(dir.clone()), conn));
+    let page = [("x-aoede", "1")];
+
+    // The page and health are open; the API is not.
+    assert_eq!(get(app.clone(), "/", "localhost").await.0, StatusCode::OK);
+    assert_eq!(get(app.clone(), "/api/health", "localhost").await.0, StatusCode::OK);
+    for path in ["/api/tracks", "/api/libraries", "/api/stream/1", "/api/network", "/api/account", "/api/queue"] {
+        assert_eq!(get(app.clone(), path, "localhost").await.0, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    let s: serde_json::Value = serde_json::from_str(&get(app.clone(), "/api/session", "localhost").await.1).unwrap();
+    assert_eq!((s["password_set"].as_bool(), s["signed_in"].as_bool()), (Some(false), Some(false)));
+
+    // Without a password, signing in is impossible; a setup code sets one.
+    let res = bare(&app, "POST", "/api/login", serde_json::json!({ "password": "anything at all" }), &page).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    let code = {
+        let conn = db::open(&dir.join("aoede.db")).unwrap();
+        aoede::auth::new_setup_code(&conn).unwrap()
+    };
+    let res = bare(&app, "POST", "/api/setup", serde_json::json!({ "code": "wrong-code-here", "password": "a fine password" }), &page).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let res = bare(&app, "POST", "/api/setup", serde_json::json!({ "code": code, "password": "short" }), &page).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    // Another site's form cannot post here: no page header.
+    let res = bare(&app, "POST", "/api/setup", serde_json::json!({ "code": code, "password": "a fine password" }), &[]).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let res = bare(&app, "POST", "/api/setup", serde_json::json!({ "code": code, "password": "a fine password" }), &[("x-aoede", "1"), ("origin", "https://evil.example")]).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let res = bare(&app, "POST", "/api/setup", serde_json::json!({ "code": code, "password": "a fine password" }), &page).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let set_cookie = res.headers()["set-cookie"].to_str().unwrap().to_string();
+    assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("SameSite=Strict") && !set_cookie.contains("Max-Age"), "{set_cookie}");
+    let cookie = set_cookie.split(';').next().unwrap().to_string();
+    // The code is used up.
+    let res = bare(&app, "POST", "/api/setup", serde_json::json!({ "code": code, "password": "another password" }), &page).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // The cookie opens the API.
+    let res = bare(&app, "GET", "/api/libraries", serde_json::Value::Null, &[("cookie", &cookie)]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Signing in: wrong, then right with "keep me signed in".
+    let res = bare(&app, "POST", "/api/login", serde_json::json!({ "password": "not it at all" }), &page).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let res = bare(&app, "POST", "/api/login", serde_json::json!({ "password": "a fine password", "keep": true }), &page).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let kept = res.headers()["set-cookie"].to_str().unwrap().to_string();
+    assert!(kept.contains("Max-Age=15552000"), "{kept}");
+    let second = kept.split(';').next().unwrap().to_string();
+
+    // The first device sees both, signs the second out, and the log has it all.
+    let res = bare(&app, "GET", "/api/account", serde_json::Value::Null, &[("cookie", &cookie)]).await;
+    let v: serde_json::Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["sessions"].as_array().unwrap().len(), 2);
+    let whats: Vec<&str> = v["activity"].as_array().unwrap().iter().map(|a| a["what"].as_str().unwrap()).collect();
+    // Newest first. (The setup code was made directly, not by the command, which logs it.)
+    assert_eq!(whats, ["signed-in", "wrong-password", "wrong-setup-code", "password-set", "wrong-setup-code"]);
+    let other = v["sessions"].as_array().unwrap().iter().find(|s| s["id"] != v["current"]).unwrap()["id"].as_i64().unwrap();
+    let res = bare(&app, "DELETE", &format!("/api/account/sessions/{other}"), serde_json::Value::Null, &[("cookie", &cookie), ("x-aoede", "1")]).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let res = bare(&app, "GET", "/api/libraries", serde_json::Value::Null, &[("cookie", &second)]).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // Changing the password keeps this device in, with a new cookie.
+    let res = bare(&app, "POST", "/api/account/password", serde_json::json!({ "current": "a fine password", "new": "a better password" }), &[("cookie", &cookie), ("x-aoede", "1")]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let renewed = res.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    assert_eq!(bare(&app, "GET", "/api/libraries", serde_json::Value::Null, &[("cookie", &cookie)]).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(bare(&app, "GET", "/api/libraries", serde_json::Value::Null, &[("cookie", &renewed)]).await.status(), StatusCode::OK);
+
+    // Signing out ends it.
+    let res = bare(&app, "POST", "/api/logout", serde_json::Value::Null, &[("cookie", &renewed), ("x-aoede", "1")]).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(bare(&app, "GET", "/api/libraries", serde_json::Value::Null, &[("cookie", &renewed)]).await.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn wrong_passwords_are_slowed_down() {
+    let dir = std::env::temp_dir().join(format!("aoede-limit-test-{}-{}", std::process::id(), rand_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conn = db::open(&dir.join("aoede.db")).unwrap();
+    aoede::auth::set_password(&conn, "the right password").unwrap();
+    let app = aoede::router(aoede::App::new(Config::for_tests(dir), conn));
+    for _ in 0..6 {
+        let res = bare(&app, "POST", "/api/login", serde_json::json!({ "password": "guess guess guess" }), &[("x-aoede", "1")]).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+    // Even the right password waits now.
+    let res = bare(&app, "POST", "/api/login", serde_json::json!({ "password": "the right password" }), &[("x-aoede", "1")]).await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
 }

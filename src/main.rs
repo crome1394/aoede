@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use aoede::config::Config;
-use aoede::{App, db, library, scan};
+use aoede::{App, auth, db, library, scan};
 
 const HELP: &str = "\
 Aoede: a music library and player for the browser
@@ -17,9 +17,13 @@ Usage:
   aoede library list                     list libraries and what is in them
   aoede library skip <name> <folder>     leave a folder out of scans
   aoede library waveforms <name> on|off  scans work out seek-bar waveforms too
+  aoede library unskip <name> <folder>   take it back in
   aoede network port <port>|reset        port to listen on after a restart
                                          (reset: the one in the settings file)
-  aoede library unskip <name> <folder>   take it back in
+  aoede password                         set the password (signs every
+                                         device out)
+  aoede setup-code                       a one-time code to set the password
+                                         in the browser, for a day
   aoede scan [<name>] [--full]           scan one library or all of them;
                                          --full checks every file, not only
                                          folders that changed
@@ -83,6 +87,8 @@ fn main() -> Result<()> {
         ["library", "skip", name, folder] => library_skip(name, folder, true),
         ["library", "unskip", name, folder] => library_skip(name, folder, false),
         ["library", "waveforms", name, on @ ("on" | "off")] => library_waveforms(name, *on == "on"),
+        ["password"] => password(),
+        ["setup-code"] => setup_code(),
         ["network", "port", "reset"] => network_port(None),
         ["network", "port", port] => network_port(Some(port)),
         ["scan"] => scan_cmd(None, false),
@@ -160,6 +166,38 @@ fn library_skip(name: &str, folder: &str, skip: bool) -> Result<()> {
 /// Sets the port in the database (as Settings → Network does), or takes it
 /// out so the settings file's port is used again: the way back if a change
 /// from the page ever locks you out. Takes effect when Aoede restarts.
+/// Asks twice on a terminal; reads one line when piped (for scripts).
+fn password() -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let password = if std::io::stdin().is_terminal() {
+        let first = rpassword::prompt_password("New password: ")?;
+        let second = rpassword::prompt_password("Again: ")?;
+        if first != second {
+            bail!("the two entries differ");
+        }
+        first
+    } else {
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut line)?;
+        line.trim_end_matches(['\r', '\n']).to_string()
+    };
+    auth::set_password(&conn, &password)?;
+    db::log(&conn, "password-set", "on the server", "", "aoede password");
+    println!("Password set. Every device was signed out.");
+    Ok(())
+}
+
+fn setup_code() -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let code = auth::new_setup_code(&conn)?;
+    db::log(&conn, "setup-code-made", "", "", "aoede setup-code");
+    println!("Setup code: {code}");
+    println!("Open Aoede and choose \"Set a password\". The code works once, for {} hours.", auth::SETUP_CODE_LIFE / 3600);
+    Ok(())
+}
+
 fn network_port(port: Option<&str>) -> Result<()> {
     let cfg = Config::from_env()?;
     let conn = open_db(&cfg)?;

@@ -1,6 +1,8 @@
 //! Aoede: a music library and player for the browser.
 
+pub mod account;
 pub mod api;
+pub mod auth;
 pub mod art;
 pub mod browse;
 pub mod config;
@@ -10,6 +12,7 @@ pub mod guess;
 pub mod guard;
 pub mod library;
 pub mod scan;
+pub mod stats;
 pub mod serve;
 pub mod info;
 pub mod stream;
@@ -37,6 +40,8 @@ pub struct App {
     pub waves: Arc<tokio::sync::Semaphore>,
     /// The ports being listened on (see `serve::Listeners`).
     pub net: Arc<serve::Listeners>,
+    /// Wrong passwords and setup codes, per address.
+    pub limiter: auth::Limiter,
 }
 
 pub type State = Arc<App>;
@@ -45,14 +50,14 @@ impl App {
     pub fn new(cfg: config::Config, conn: Connection) -> State {
         // Waveforms were once loose files here; they are in the database now.
         let _ = std::fs::remove_dir_all(cfg.data.join("waves"));
-        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)), net: Arc::new(serve::Listeners::new(serve::Limits::default())) })
+        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)), net: Arc::new(serve::Listeners::new(serve::Limits::default())), limiter: auth::Limiter::default() })
     }
 }
 
 /// Every route, wrapped in the request guard.
 pub fn router(state: State) -> Router {
     Router::new()
-        .nest("/api", api::routes())
+        .nest("/api", api::routes(state.clone()))
         .route("/", get(web::index))
         .route("/{*path}", get(web::asset))
         // The largest body sent: a play queue as long as the whole library.

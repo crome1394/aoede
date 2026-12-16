@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -85,7 +85,68 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             Ok(())
         })?;
     }
+    if version < 5 {
+        conn.execute_batch(&format!("BEGIN;{SCHEMA_5}PRAGMA user_version = 5;COMMIT;"))?;
+    }
     Ok(())
+}
+
+/// Signing in, and what you do with your music (step 4 of the plan).
+///
+/// One person uses Aoede, so there are no users: the password is the
+/// `auth.password` setting. What belongs to a song is keyed by its track
+/// id, which survives renames and moves, and is kept while it is missing.
+const SCHEMA_5: &str = "
+CREATE TABLE sessions (
+    id         INTEGER PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,              -- SHA-256 of the cookie
+    created    INTEGER NOT NULL,
+    last_seen  INTEGER NOT NULL,
+    expires    INTEGER NOT NULL,
+    long       INTEGER NOT NULL,                  -- 'keep me signed in'
+    ip         TEXT NOT NULL,
+    agent      TEXT NOT NULL
+) STRICT;
+CREATE TABLE user_tracks (
+    track_id    INTEGER PRIMARY KEY REFERENCES tracks ON DELETE CASCADE,
+    rating      INTEGER CHECK (rating BETWEEN 1 AND 5),
+    starred     INTEGER,                          -- when, or NULL
+    plays       INTEGER NOT NULL DEFAULT 0,
+    skips       INTEGER NOT NULL DEFAULT 0,
+    last_played INTEGER
+) STRICT;
+CREATE TABLE plays (
+    id       INTEGER PRIMARY KEY,
+    track_id INTEGER NOT NULL REFERENCES tracks ON DELETE CASCADE,
+    at       INTEGER NOT NULL,                    -- when it started
+    heard    INTEGER NOT NULL,                    -- seconds actually played
+    counted  INTEGER NOT NULL                     -- reached the play rule
+) STRICT;
+CREATE INDEX plays_track ON plays (track_id);
+CREATE INDEX plays_at ON plays (at);
+CREATE TABLE activity (
+    id     INTEGER PRIMARY KEY,
+    at     INTEGER NOT NULL,
+    what   TEXT NOT NULL,                         -- signed-in, wrong-password, ...
+    detail TEXT NOT NULL DEFAULT '',
+    ip     TEXT NOT NULL DEFAULT '',
+    agent  TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX activity_at ON activity (at);
+";
+
+/// Writes a line to the activity log (Settings → Account), keeping a year.
+pub fn log(conn: &Connection, what: &str, detail: &str, ip: &str, agent: &str) {
+    let now = now();
+    let done = conn
+        .execute(
+            "INSERT INTO activity (at, what, detail, ip, agent) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![now, what, detail, ip, agent.chars().take(300).collect::<String>()],
+        )
+        .and_then(|_| conn.execute("DELETE FROM activity WHERE at < ?1", [now - 365 * 86400]));
+    if let Err(e) = done {
+        tracing::warn!("could not log {what}: {e}");
+    }
 }
 
 /// Names guessed from file names (see `guess`), waveforms kept in the

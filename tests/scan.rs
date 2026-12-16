@@ -40,6 +40,18 @@ impl Lab {
         assert!(cmd.arg(&out).status().unwrap().success(), "ffmpeg failed for {rel}");
     }
 
+    /// A quiet, low-bitrate file of `seconds`, quick to make.
+    fn make_long(&self, rel: &str, seconds: u32) {
+        let out = self.music.join(rel);
+        let ok = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("anullsrc=r=8000:cl=mono:d={seconds}"), "-b:a", "8k"])
+            .arg(&out)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "ffmpeg failed for {rel}");
+    }
+
     fn scan(&self, full: bool) -> Progress {
         let s = Scanner::default();
         s.run(&self.db(), &self.dir, &[], full).unwrap();
@@ -273,7 +285,7 @@ async fn playing_direct_and_converted() {
     let conn = db::open(&lab.db()).unwrap();
     library::add(&conn, "Test", &lab.music, "music").unwrap();
     lab.scan(false);
-    let app = aoede::router(aoede::App::new(aoede::config::Config::for_tests(lab.dir.clone()), conn));
+    let (_, app) = signed_in(conn, aoede::config::Config::for_tests(lab.dir.clone()));
     let get = |uri: String, range: Option<&'static str>| {
         let app = app.clone();
         async move {
@@ -358,7 +370,7 @@ async fn info_and_waveform() {
     let conn = db::open(&lab.db()).unwrap();
     library::add(&conn, "Test", &lab.music, "music").unwrap();
     lab.scan(false);
-    let app = aoede::router(aoede::App::new(aoede::config::Config::for_tests(lab.dir.clone()), conn));
+    let (_, app) = signed_in(conn, aoede::config::Config::for_tests(lab.dir.clone()));
     let get = |uri: String| {
         let app = app.clone();
         async move {
@@ -420,4 +432,90 @@ fn scans_work_out_waveforms_when_switched_on() {
     // Nothing left to do on the next scan.
     scanner.run(&lab.db(), &lab.dir, &[], false).unwrap();
     assert_eq!(scanner.progress.lock().waves_total, 0);
+}
+
+/// The whole router, with every request signed in and sent as Aoede's page
+/// sends it.
+fn signed_in(conn: rusqlite::Connection, cfg: aoede::config::Config) -> (aoede::State, axum::Router) {
+    let token = aoede::auth::start_session(&conn, false, "127.0.0.1", "test").unwrap();
+    let state = aoede::App::new(cfg, conn);
+    let cookie = format!("{}={token}", aoede::auth::SESSION_COOKIE);
+    let app = aoede::router(state.clone()).layer(axum::middleware::map_request(move |mut req: axum::http::Request<axum::body::Body>| {
+        let cookie = cookie.clone();
+        async move {
+            let h = req.headers_mut();
+            if !h.contains_key("cookie") {
+                h.insert("cookie", cookie.parse().unwrap());
+            }
+            h.insert("x-aoede", "1".parse().unwrap());
+            req
+        }
+    }));
+    (state, app)
+}
+
+#[test]
+fn plays_skips_ratings_and_loved() {
+    use aoede::stats;
+    let Some(lab) = Lab::new("stats") else { return };
+    lab.make("a.mp3", 440, &[("title", "Short")]);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Test", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let id = lab.id_of("a.mp3").unwrap();
+    let row = |conn: &rusqlite::Connection| stats::of(conn, id).unwrap();
+    // The test song is 3 seconds long, so it counts after 1.
+
+    // Under 2 seconds is not even kept.
+    assert_eq!(stats::report(&conn, id, None, 1, true, true).unwrap(), stats::Reported { play: None, counted: false });
+    // A listen that reaches the rule counts once, however often it reports.
+    let first = stats::report(&conn, id, None, 2, false, false).unwrap();
+    assert!(first.counted);
+    stats::report(&conn, id, first.play, 3, true, false).unwrap();
+    assert_eq!((row(&conn).plays, row(&conn).recent.len()), (1, 1));
+    // Nonsense lengths are cut to the song's length.
+    stats::report(&conn, id, None, 99_999, true, false).unwrap();
+    let s = row(&conn);
+    assert_eq!(s.plays, 2);
+    assert_eq!(s.recent.iter().map(|r| r.1).max(), Some(8), "3 s song + 5 s slack");
+    assert!(s.last_played.is_some());
+    // Unknown songs are refused.
+    assert!(stats::report(&conn, 999_999, None, 10, true, false).is_err());
+
+    // Rating and loving; neither touches play counts.
+    assert_eq!(stats::rate(&conn, &[id, 999_999], 4).unwrap(), 1);
+    assert!(stats::rate(&conn, &[id], 6).is_err());
+    stats::star(&conn, &[id], true).unwrap();
+    let loved_at = row(&conn).starred.unwrap();
+    stats::star(&conn, &[id], true).unwrap();
+    assert_eq!(row(&conn).starred, Some(loved_at), "loving again keeps the first date");
+    let page = aoede::browse::tracks(&conn, &aoede::browse::Filter::default(), "plays", true, 0, 10).unwrap();
+    let r = &page.rows[0];
+    assert_eq!((r.rating, r.starred, r.plays), (Some(4), true, 2));
+    stats::rate(&conn, &[id], 0).unwrap();
+    stats::star(&conn, &[id], false).unwrap();
+    let s = row(&conn);
+    assert_eq!((s.rating, s.starred, s.plays), (None, None, 2));
+
+    // A rescan, even a full one, keeps all of it.
+    drop(conn);
+    lab.scan(true);
+    let conn = db::open(&lab.db()).unwrap();
+    assert_eq!(row(&conn).plays, 2);
+}
+
+#[test]
+fn skips_count_only_early_moves_on() {
+    use aoede::stats;
+    let Some(lab) = Lab::new("skips") else { return };
+    lab.make_long("long.mp3", 60);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Test", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let id = lab.id_of("long.mp3").unwrap();
+    stats::report(&conn, id, None, 5, true, true).unwrap();
+    stats::report(&conn, id, None, 25, true, true).unwrap();
+    stats::report(&conn, id, None, 5, true, false).unwrap();
+    let s = stats::of(&conn, id).unwrap();
+    assert_eq!((s.skips, s.plays, s.recent.len()), (1, 0, 3), "only a hand skip in the first 20 s is a skip");
 }

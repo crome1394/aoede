@@ -78,6 +78,10 @@ pub fn order_by(sort: &str, descending: bool) -> String {
         "time" => format!("t.duration_ms {dir}, t.title_key"),
         "added" => format!("t.added {dir}, t.id {dir}"),
         "format" => format!("t.format {dir}, t.bitrate {dir}, t.title_key"),
+        "rating" => format!("coalesce(u.rating, 0) {dir}, t.artist_key, {album_order}"),
+        "starred" => format!("u.starred IS NULL {dir}, u.starred DESC, t.artist_key, {album_order}"),
+        "plays" => format!("coalesce(u.plays, 0) {dir}, u.last_played {dir}, t.artist_key, {album_order}"),
+        "played" => format!("u.last_played IS NULL, u.last_played {dir}, t.artist_key, {album_order}"),
         // "artist", the default: artist, then their albums in order.
         _ => format!("t.artist_key {dir}, t.album_key {dir}, t.disc_no {dir}, t.track_no {dir}, t.title_key {dir}"),
     }
@@ -103,6 +107,12 @@ pub struct TrackRow {
     pub added: i64,
     /// Which names come from the file name, not tags: 1 title, 2 artist, 4 album.
     pub guessed: u8,
+    /// 1 to 5 stars, if rated.
+    pub rating: Option<u8>,
+    /// Loved (Subsonic calls it starred).
+    pub starred: bool,
+    pub plays: i64,
+    pub last_played: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -121,7 +131,7 @@ pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offse
         params_from_iter(&w.args),
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let sql = format!("SELECT {ROW} FROM tracks t WHERE {} ORDER BY {} LIMIT ? OFFSET ?", w.sql, order_by(sort, descending));
+    let sql = format!("SELECT {ROW} FROM {FROM} WHERE {} ORDER BY {} LIMIT ? OFFSET ?", w.sql, order_by(sort, descending));
     let mut args = w.args;
     args.push(limit.clamp(1, 1000).into());
     args.push(offset.max(0).into());
@@ -134,7 +144,10 @@ pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offse
 const ROW: &str = "t.id, coalesce(t.title, t.guess_title), t.path, coalesce(t.artist, t.guess_artist, ''), coalesce(t.group_album, ''),
     coalesce(t.group_artist, ''), coalesce(t.genre, ''), t.year, t.track_no, t.disc_no, t.duration_ms, coalesce(t.format, ''), t.bitrate,
     t.has_art, t.library_id, t.added,
-    (t.title IS NULL) | ((t.artist IS NULL AND t.guess_artist IS NOT NULL) << 1) | ((t.album IS NULL AND t.guess_album IS NOT NULL) << 2)";
+    (t.title IS NULL) | ((t.artist IS NULL AND t.guess_artist IS NOT NULL) << 1) | ((t.album IS NULL AND t.guess_album IS NOT NULL) << 2),
+    u.rating, u.starred IS NOT NULL, coalesce(u.plays, 0), u.last_played";
+/// What `ROW` reads from: a track and what you have done with it.
+const FROM: &str = "tracks t LEFT JOIN user_tracks u ON u.track_id = t.id";
 
 fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
     let path: String = r.get(2)?;
@@ -155,6 +168,10 @@ fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
         library: r.get(14)?,
         added: r.get(15)?,
         guessed: r.get(16)?,
+        rating: r.get(17)?,
+        starred: r.get(18)?,
+        plays: r.get(19)?,
+        last_played: r.get(20)?,
         path,
     })
 }
@@ -162,7 +179,7 @@ fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
 /// Every track id in the view, in its order (what "play" queues up).
 pub fn ids(conn: &Connection, f: &Filter, sort: &str, descending: bool) -> Result<Vec<i64>> {
     let w = f.clause(&[]);
-    let mut stmt = conn.prepare(&format!("SELECT t.id FROM tracks t WHERE {} ORDER BY {}", w.sql, order_by(sort, descending)))?;
+    let mut stmt = conn.prepare(&format!("SELECT t.id FROM {FROM} WHERE {} ORDER BY {}", w.sql, order_by(sort, descending)))?;
     let ids = stmt.query_map(params_from_iter(&w.args), |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(ids)
 }
@@ -173,7 +190,7 @@ pub fn by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<TrackRow>> {
     let mut found = std::collections::HashMap::new();
     for chunk in ids.chunks(500) {
         let marks = vec!["?"; chunk.len()].join(",");
-        let mut stmt = conn.prepare(&format!("SELECT {ROW} FROM tracks t WHERE t.status = 'ok' AND t.id IN ({marks})"))?;
+        let mut stmt = conn.prepare(&format!("SELECT {ROW} FROM {FROM} WHERE t.status = 'ok' AND t.id IN ({marks})"))?;
         for row in stmt.query_map(params_from_iter(chunk), track_row)? {
             let row = row?;
             found.insert(row.id, row);
