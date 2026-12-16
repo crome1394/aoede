@@ -11,7 +11,7 @@ never touches a file unless you ask it to.
 [![Database: SQLite](https://img.shields.io/badge/database-SQLite-003B57?logo=sqlite&logoColor=white)](docs/plan.md)
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-informational?logo=linux&logoColor=white)](docs/plan.md)
 [![Self-hosted](https://img.shields.io/badge/self--hosted-yes-2ea44f)](docs/plan.md)
-[![Status: planning](https://img.shields.io/badge/status-planning-BE185D)](docs/plan.md)
+[![Status: early development](https://img.shields.io/badge/status-early%20development-BE185D)](docs/plan.md)
 
 ## Features (planned)
 
@@ -28,16 +28,30 @@ never touches a file unless you ask it to.
 | **Later** | Edit track details, look up tags and art on MusicBrainz, audiobooks |
 | **Small** | One binary with the UI built in; runs in a 1 GB Proxmox LXC |
 
+## Quick start
+
+```sh
+cargo build --release
+AOEDE_DATA=./data ./target/release/aoede     # http://127.0.0.1:3050
+```
+
+For a real installation (Proxmox LXC, music on a NAS, systemd) see
+[docs/deploy.md](docs/deploy.md).
+
 ## Documentation
 
 | | |
 |---|---|
 | [docs/plan.md](docs/plan.md) | What will be built, how, and in what order |
+| [docs/deploy.md](docs/deploy.md) | Install in a Proxmox LXC, music over NFS, file owners, settings, upgrades |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How it works inside |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
+| [AGENTS.md](AGENTS.md) | Rules for working on the code (people and AI agents) |
 
 ## Status
 
-Planning. Nothing to install yet.
+Step 0 of the [plan](docs/plan.md): the server runs and deploys, but does
+not show any music yet.
 
 ## License
 

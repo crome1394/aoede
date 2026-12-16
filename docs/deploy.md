@@ -1,0 +1,127 @@
+# Deploying Aoede
+
+Aoede is one binary with its web interface built in, plus a systemd
+service. It runs on any Debian or Ubuntu machine; these steps use a Proxmox
+LXC with the music on a NAS.
+
+## What it needs
+
+| | |
+|---|---|
+| System | Debian 13 or Ubuntu 24.04 (glibc 2.34 or newer), x86-64 |
+| Resources | 1–2 CPU cores, 1 GB RAM, 16 GB disk for a library of about 150,000 files (the database and artwork cache grow with the library) |
+| Packages | `ffmpeg`, `flac`, `curl` (`install.sh` adds them) |
+| Music | A folder the service user can read, and write to if you want uploads |
+
+## 1. The container (Proxmox)
+
+Create an unprivileged Debian 13 container. An unprivileged container
+cannot mount NFS itself, so mount the share on the Proxmox host and pass
+the folder in:
+
+```sh
+# On the host: the share, in /etc/fstab
+nas.example.com:/volume1/Music /mnt/music nfs rw,hard,nofail,_netdev 0 0
+
+# Pass it into container 210, read-only to start with
+pct set 210 --mp0 /mnt/music,mp=/mnt/music,backup=0,shared=1,ro=1
+```
+
+`backup=0` keeps the music out of the container's Proxmox backups.
+Drop `ro=1` when you want Aoede to save uploads.
+
+### File owners on the NAS
+
+Proxmox shifts every user ID in an unprivileged container by 100000 on
+the host: user 1000 inside is 101000 outside. NFS stores whatever ID the
+host sends, so files Aoede writes would land on the NAS as 101000, not as
+the user who owns the rest of your music.
+
+The fix is to pass one user and one group straight through. Find out who
+owns the music on the host:
+
+```sh
+ls -ln /mnt/music | head        # e.g. 1000 100
+```
+
+Allow the host to hand those IDs to containers (once per host):
+
+```sh
+echo "root:1000:1" >> /etc/subuid
+echo "root:100:1"  >> /etc/subgid
+```
+
+Then, with the container stopped, add these lines to
+`/etc/pve/lxc/<id>.conf` (shown for owner 1000, group 100; every other
+ID keeps the normal shift):
+
+```
+lxc.idmap: u 0 100000 1000
+lxc.idmap: u 1000 1000 1
+lxc.idmap: u 1001 101001 64535
+lxc.idmap: g 0 100000 100
+lxc.idmap: g 100 100 1
+lxc.idmap: g 101 100101 65435
+```
+
+Inside the container, create the service user with that ID before
+installing:
+
+```sh
+useradd --system --uid 1000 --gid 100 --home-dir /var/lib/aoede \
+  --create-home --shell /usr/sbin/nologin aoede
+```
+
+Check: `ls -ln /mnt/music` inside the container should show the same
+owner as on the host, not `65534` (nobody).
+
+## 2. Install
+
+From a checkout, on a machine with Rust:
+
+```sh
+deploy/push.sh root@192.0.2.10      # or a Host alias from ~/.ssh/config
+```
+
+It builds Aoede, copies the binary and `deploy/` to the server and runs
+`deploy/install.sh` there. On the server itself you can also run
+`./deploy/install.sh ./aoede` from a folder holding both.
+
+`install.sh` creates the `aoede` user (unless it exists), `/var/lib/aoede`,
+`/etc/aoede.env` (first time only) and the `aoede` systemd service, then
+waits until the new version answers.
+
+## 3. Settings
+
+Every setting is in `/etc/aoede.env`, with an explanation. To reach Aoede
+from other machines:
+
+```sh
+AOEDE_ADDR=0.0.0.0:3050
+AOEDE_ALLOW_FROM=192.0.2.0/24       # your home network
+```
+
+then `systemctl restart aoede` and open `http://<server>:3050`.
+In Proxmox, also allow TCP 3050 in the container's firewall.
+
+## 4. HTTPS through a reverse proxy
+
+Put Aoede behind a proxy such as Caddy, and tell it who the proxy is:
+
+```sh
+AOEDE_TRUSTED_PROXIES=192.0.2.1
+AOEDE_HOSTS=music.example.com
+```
+
+## Upgrades
+
+Run `deploy/push.sh` again. The database is upgraded when the new version
+starts; a database from a newer Aoede is refused rather than guessed at.
+
+## When something is wrong
+
+| Symptom | Look at |
+|---|---|
+| The service won't start | `journalctl -u aoede -n 50` |
+| Music folder shows owner 65534 | The ID mapping (above) is missing or wrong |
+| Page doesn't load from another machine | `AOEDE_ADDR`, `AOEDE_ALLOW_FROM`, the container firewall |
