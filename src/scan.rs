@@ -287,6 +287,7 @@ impl Scanner {
                     tracing::info!("missing: {path}");
                 }
             }
+            crate::group::regroup(conn, lib.id, rel)?;
             conn.execute(
                 "INSERT INTO folders (library_id, path, mtime, cover) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (library_id, path) DO UPDATE SET mtime = excluded.mtime, cover = excluded.cover",

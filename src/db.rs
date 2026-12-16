@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -64,6 +64,14 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     }
     if version < 2 {
         conn.execute_batch(&format!("BEGIN;{SCHEMA_2}PRAGMA user_version = 2;COMMIT;"))?;
+    }
+    if version < 3 {
+        atomic(conn, || -> Result<()> {
+            conn.execute_batch(SCHEMA_3)?;
+            crate::group::regroup_all(conn)?;
+            conn.execute_batch("INSERT INTO tracks_fts (tracks_fts) VALUES ('rebuild'); PRAGMA user_version = 3;")?;
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -127,6 +135,40 @@ CREATE TABLE tracks (
 ) STRICT;
 CREATE INDEX tracks_content ON tracks (size, fingerprint);
 CREATE INDEX tracks_folder ON tracks (library_id, folder);
+";
+
+/// Browsing and search (step 2): how tracks group into albums and sort
+/// (see `group`), and a full-text index kept in step by triggers.
+const SCHEMA_3: &str = "
+ALTER TABLE tracks ADD COLUMN group_artist TEXT;   -- album artist, 'Various Artists', or main artist
+ALTER TABLE tracks ADD COLUMN group_album TEXT;    -- album without disc marker
+ALTER TABLE tracks ADD COLUMN artist_key TEXT;     -- sort keys, lower-case
+ALTER TABLE tracks ADD COLUMN album_key TEXT;
+ALTER TABLE tracks ADD COLUMN title_key TEXT;
+CREATE INDEX tracks_artist ON tracks (artist_key, album_key, disc_no, track_no);
+CREATE INDEX tracks_album ON tracks (album_key, disc_no, track_no);
+CREATE INDEX tracks_genre ON tracks (genre COLLATE NOCASE);
+CREATE INDEX tracks_group ON tracks (group_artist COLLATE NOCASE, group_album COLLATE NOCASE);
+
+CREATE VIRTUAL TABLE tracks_fts USING fts5 (
+    title, artist, album, group_artist, composer, genre, path,
+    content = 'tracks', content_rowid = 'id',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER tracks_fts_insert AFTER INSERT ON tracks BEGIN
+    INSERT INTO tracks_fts (rowid, title, artist, album, group_artist, composer, genre, path)
+    VALUES (new.id, new.title, new.artist, new.album, new.group_artist, new.composer, new.genre, new.path);
+END;
+CREATE TRIGGER tracks_fts_delete AFTER DELETE ON tracks BEGIN
+    INSERT INTO tracks_fts (tracks_fts, rowid, title, artist, album, group_artist, composer, genre, path)
+    VALUES ('delete', old.id, old.title, old.artist, old.album, old.group_artist, old.composer, old.genre, old.path);
+END;
+CREATE TRIGGER tracks_fts_update AFTER UPDATE ON tracks BEGIN
+    INSERT INTO tracks_fts (tracks_fts, rowid, title, artist, album, group_artist, composer, genre, path)
+    VALUES ('delete', old.id, old.title, old.artist, old.album, old.group_artist, old.composer, old.genre, old.path);
+    INSERT INTO tracks_fts (rowid, title, artist, album, group_artist, composer, genre, path)
+    VALUES (new.id, new.title, new.artist, new.album, new.group_artist, new.composer, new.genre, new.path);
+END;
 ";
 
 pub fn now() -> i64 {

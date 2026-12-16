@@ -13,6 +13,7 @@ axum = "0.8"
 hex = "0.4.3"
 hyper = { version = "1", default-features = false, features = ["server", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["server-graceful", "tokio", "service"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 lofty = "0.26.0"
 mime_guess = "2"
 parking_lot = "0.13"

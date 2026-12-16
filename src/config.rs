@@ -95,6 +95,11 @@ impl Config {
         })
     }
 
+    /// Thumbnails of album art; safe to delete at any time.
+    pub fn art_cache(&self) -> PathBuf {
+        self.data.join("art")
+    }
+
     pub fn db_path(&self) -> PathBuf {
         self.data.join("aoede.db")
     }

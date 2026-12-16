@@ -168,3 +168,83 @@ fn only_one_scan_at_a_time() {
     assert!(format!("{err}").contains("already"));
     assert!(!s.progress.lock().running);
 }
+
+#[test]
+fn browsing_searching_and_art() {
+    use aoede::browse::{self, Filter};
+    let Some(lab) = Lab::new("browse") else { return };
+    // A compilation without album-artist tags, with a folder picture.
+    lab.make("Hits/01.mp3", 440, &[("title", "Say You, Say Me"), ("artist", "Lionel Richie"), ("album", "Hits of 1985 (Disc 1)"), ("genre", "Pop"), ("date", "1985")]);
+    lab.make("Hits/02.mp3", 550, &[("title", "Crazy For You"), ("artist", "Madonna"), ("album", "Hits of 1985 (Disc 1)"), ("genre", "Pop"), ("date", "1985")]);
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(300, 300, image::Rgb([10, 200, 90]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    std::fs::write(lab.music.join("Hits/folder.png"), &png).unwrap();
+    // An album whose track has its own embedded cover.
+    lab.make("Tron/plain.mp3", 660, &[("title", "Derezzed"), ("artist", "Daft Punk"), ("album", "TRON: Legacy"), ("genre", "Soundtrack"), ("date", "2010")]);
+    std::fs::write(lab.dir.join("cover.png"), &png).unwrap();
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-i"])
+        .arg(lab.music.join("Tron/plain.mp3"))
+        .arg("-i")
+        .arg(lab.dir.join("cover.png"))
+        .args(["-map", "0", "-map", "1", "-c", "copy", "-id3v2_version", "3", "-disposition:v", "attached_pic"])
+        .arg(lab.music.join("Tron/01.mp3"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::remove_file(lab.music.join("Tron/plain.mp3")).unwrap();
+    // No tags at all: found by its file name.
+    lab.make("Mixes/DJ Scorch - Forever Hardcore.mp3", 770, &[]);
+
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Test", &lab.music, "music").unwrap();
+    lab.scan(false);
+
+    let all = Filter::default();
+    let cols = browse::columns(&conn, &all).unwrap();
+    let names = |v: &[browse::Entry]| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&cols.genres), ["Pop", "Soundtrack", ""]);
+    assert_eq!(names(&cols.artists), ["Daft Punk", "Various Artists", ""]);
+    let hits = cols.albums.iter().find(|a| a.album == "Hits of 1985").expect("disc marker removed, one album");
+    assert_eq!((hits.artist.as_str(), hits.tracks, hits.year), ("Various Artists", 2, Some(1985)));
+
+    // Narrowing: artists follow the genre, albums follow genre and artist.
+    let pop = Filter { genre: Some("pop".into()), ..Filter::default() };
+    let cols = browse::columns(&conn, &pop).unwrap();
+    assert_eq!(names(&cols.artists), ["Various Artists"]);
+    assert_eq!(cols.genres.len(), 3, "the genre column itself is not narrowed");
+    let none = Filter { genre: Some(String::new()), ..Filter::default() };
+    let page = browse::tracks(&conn, &none, "artist", false, 0, 50).unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.rows[0].title, "DJ Scorch - Forever Hardcore");
+
+    // Search: word starts, any field, file names included.
+    let search = |q: &str| browse::tracks(&conn, &Filter { q: Some(q.into()), ..Filter::default() }, "title", false, 0, 50).unwrap();
+    assert_eq!(search("crazy").total, 1);
+    assert_eq!(search("say you").rows[0].artist, "Lionel Richie");
+    assert_eq!(search("hardc").total, 1);
+    assert_eq!(search("madonna pop").total, 1);
+    assert_eq!(search("madonna soundtrack").total, 0);
+
+    // Sorting and paging.
+    let by_title = browse::tracks(&conn, &all, "title", false, 0, 2).unwrap();
+    assert_eq!((by_title.total, by_title.rows.len()), (4, 2));
+    assert_eq!(by_title.rows[0].title, "Crazy For You");
+    let by_year = browse::tracks(&conn, &all, "year", true, 0, 50).unwrap();
+    assert_eq!(by_year.rows[0].title, "Derezzed");
+
+    // Art: embedded cover, folder picture, none.
+    let cache = lab.dir.join("art");
+    let id = |title: &str| search(title).rows[0].id;
+    for (track, expect) in [(id("derezzed"), true), (id("crazy"), true), (id("hardcore"), false)] {
+        let src = aoede::art::locate(&conn, track).unwrap().unwrap();
+        let thumb = aoede::art::thumbnail(&src, &cache, track, 64).unwrap();
+        assert_eq!(thumb.is_some(), expect, "track {track}");
+        if let Some(t) = thumb {
+            let img = image::open(t).unwrap();
+            assert_eq!((img.width(), img.height()), (64, 64));
+        }
+    }
+}

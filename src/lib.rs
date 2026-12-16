@@ -1,8 +1,11 @@
 //! Aoede: a music library and player for the browser.
 
 pub mod api;
+pub mod art;
+pub mod browse;
 pub mod config;
 pub mod db;
+pub mod group;
 pub mod guard;
 pub mod library;
 pub mod scan;

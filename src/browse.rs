@@ -1,0 +1,246 @@
+//! Queries behind the library view: the track list, the column browser
+//! (genres, artists, albums) and search. Only playable tracks (status
+//! `ok`) are shown; missing and unreadable ones belong to library health.
+
+use anyhow::Result;
+use rusqlite::types::Value as Sql;
+use rusqlite::{Connection, params_from_iter};
+use serde::{Deserialize, Serialize};
+
+/// What the view is narrowed to. A field that is `Some("")` means "has no
+/// value" (unknown artist, no genre); `None` means "any".
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Filter {
+    pub library: Option<i64>,
+    pub genre: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// Search text: every word must match the start of a word in the
+    /// title, artist, album, composer, genre or file path.
+    pub q: Option<String>,
+}
+
+/// The search box's text as an FTS5 query, or `None` when it has no words.
+pub fn fts_query(q: &str) -> Option<String> {
+    let words: Vec<String> = q
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| format!("\"{w}\"*"))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+struct Where {
+    sql: String,
+    args: Vec<Sql>,
+}
+
+impl Filter {
+    /// The WHERE clause, leaving out the levels named in `skip` (the column
+    /// browser lists each level filtered by the levels above it only).
+    fn clause(&self, skip: &[&str]) -> Where {
+        let mut sql = vec!["t.status = 'ok'".to_string()];
+        let mut args: Vec<Sql> = Vec::new();
+        if let Some(l) = self.library {
+            sql.push("t.library_id = ?".into());
+            args.push(l.into());
+        }
+        let mut text = |name: &str, column: &str, value: &Option<String>| {
+            if skip.contains(&name) {
+                return;
+            }
+            if let Some(v) = value {
+                sql.push(format!("coalesce({column}, '') = ? COLLATE NOCASE"));
+                args.push(v.clone().into());
+            }
+        };
+        text("genre", "t.genre", &self.genre);
+        text("artist", "t.group_artist", &self.artist);
+        text("album", "t.group_album", &self.album);
+        if let Some(q) = self.q.as_deref().and_then(fts_query) {
+            sql.push("t.id IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)".into());
+            args.push(q.into());
+        }
+        Where { sql: sql.join(" AND "), args }
+    }
+}
+
+/// Columns the track list can be sorted by.
+pub fn order_by(sort: &str, descending: bool) -> String {
+    let dir = if descending { "DESC" } else { "ASC" };
+    let album_order = "t.album_key, t.group_album, t.disc_no, t.track_no, t.title_key";
+    match sort {
+        "title" => format!("t.title_key {dir}, t.artist_key"),
+        "album" => format!("t.album_key {dir}, t.group_artist, t.disc_no, t.track_no"),
+        "genre" => format!("coalesce(t.genre, '') = '' , t.genre COLLATE NOCASE {dir}, t.artist_key, {album_order}"),
+        "year" => format!("t.year IS NULL, t.year {dir}, t.artist_key, {album_order}"),
+        "time" => format!("t.duration_ms {dir}, t.title_key"),
+        "added" => format!("t.added {dir}, t.id {dir}"),
+        "format" => format!("t.format {dir}, t.bitrate {dir}, t.title_key"),
+        // "artist", the default: artist, then their albums in order.
+        _ => format!("t.artist_key {dir}, {album_order}"),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct TrackRow {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub genre: String,
+    pub year: Option<i64>,
+    pub track_no: Option<i64>,
+    pub disc_no: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub format: String,
+    pub bitrate: Option<i64>,
+    pub has_art: bool,
+    pub library: i64,
+    pub path: String,
+    pub added: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Page {
+    pub total: i64,
+    pub offset: i64,
+    pub rows: Vec<TrackRow>,
+}
+
+pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offset: i64, limit: i64) -> Result<Page> {
+    let w = f.clause(&[]);
+    let total: i64 =
+        conn.query_row(&format!("SELECT count(*) FROM tracks t WHERE {}", w.sql), params_from_iter(&w.args), |r| r.get(0))?;
+    let sql = format!(
+        "SELECT t.id, t.title, t.path, coalesce(t.artist, ''), coalesce(t.group_album, ''), coalesce(t.group_artist, ''),
+                coalesce(t.genre, ''), t.year, t.track_no, t.disc_no, t.duration_ms, coalesce(t.format, ''), t.bitrate,
+                t.has_art, t.library_id, t.added
+         FROM tracks t WHERE {} ORDER BY {} LIMIT ? OFFSET ?",
+        w.sql,
+        order_by(sort, descending)
+    );
+    let mut args = w.args;
+    args.push(limit.clamp(1, 1000).into());
+    args.push(offset.max(0).into());
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt
+        .query_map(params_from_iter(&args), |r| {
+            let path: String = r.get(2)?;
+            Ok(TrackRow {
+                id: r.get(0)?,
+                title: r.get::<_, Option<String>>(1)?.unwrap_or_else(|| crate::group::file_stem(&path)),
+                artist: r.get(3)?,
+                album: r.get(4)?,
+                album_artist: r.get(5)?,
+                genre: r.get(6)?,
+                year: r.get(7)?,
+                track_no: r.get(8)?,
+                disc_no: r.get(9)?,
+                duration_ms: r.get(10)?,
+                format: r.get(11)?,
+                bitrate: r.get(12)?,
+                has_art: r.get(13)?,
+                library: r.get(14)?,
+                added: r.get(15)?,
+                path,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Page { total, offset, rows })
+}
+
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    pub name: String,
+    pub tracks: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Album {
+    pub album: String,
+    pub artist: String,
+    pub year: Option<i64>,
+    pub tracks: i64,
+    pub seconds: i64,
+    /// A track to take the album's picture from.
+    pub art: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Columns {
+    pub genres: Vec<Entry>,
+    pub artists: Vec<Entry>,
+    pub albums: Vec<Album>,
+}
+
+/// The column browser: genres (filtered by search), artists (by genre too)
+/// and albums (by genre and artist too).
+pub fn columns(conn: &Connection, f: &Filter) -> Result<Columns> {
+    let list = |column: &str, order: &str, skip: &[&str]| -> Result<Vec<Entry>> {
+        let w = f.clause(skip);
+        let mut stmt = conn.prepare(&format!(
+            "SELECT coalesce({column}, '') AS name, count(*) FROM tracks t WHERE {} GROUP BY name COLLATE NOCASE ORDER BY {order}",
+            w.sql
+        ))?;
+        let rows = stmt
+            .query_map(params_from_iter(&w.args), |r| Ok(Entry { name: r.get(0)?, tracks: r.get(1)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    };
+    Ok(Columns {
+        genres: list("t.genre", "name = '', name COLLATE NOCASE", &["genre", "artist", "album"])?,
+        artists: list("t.group_artist", "name = '', min(t.artist_key)", &["artist", "album"])?,
+        albums: albums(conn, f, &["album"])?,
+    })
+}
+
+/// Albums matching the filter (all levels but those in `skip`), sorted by
+/// artist then album, as for the album grid.
+pub fn albums(conn: &Connection, f: &Filter, skip: &[&str]) -> Result<Vec<Album>> {
+    let w = f.clause(skip);
+    let mut stmt = conn.prepare(&format!(
+        // The names must not be "album" or "artist": GROUP BY would take
+        // those as the tag columns and split compilations by artist.
+        "SELECT coalesce(t.group_album, '') AS album_name, coalesce(t.group_artist, '') AS artist_name, max(t.year),
+                count(*), coalesce(sum(t.duration_ms), 0) / 1000,
+                coalesce(min(CASE WHEN t.has_art THEN t.id END), min(t.id))
+         FROM tracks t WHERE {}
+         GROUP BY album_name COLLATE NOCASE, artist_name COLLATE NOCASE
+         ORDER BY album_name = '', min(t.artist_key), min(t.album_key)",
+        w.sql
+    ))?;
+    let rows = stmt
+        .query_map(params_from_iter(&w.args), |r| {
+            Ok(Album { album: r.get(0)?, artist: r.get(1)?, year: r.get(2)?, tracks: r.get(3)?, seconds: r.get(4)?, art: r.get(5)? })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_words() {
+        assert_eq!(fts_query("daft  pu").as_deref(), Some("\"daft\"* \"pu\"*"));
+        assert_eq!(fts_query("AC/DC").as_deref(), Some("\"AC\"* \"DC\"*"));
+        // Search syntax is never passed through: OR is just a word.
+        assert_eq!(fts_query("\" OR *").as_deref(), Some("\"OR\"*"));
+        assert_eq!(fts_query(" \"* "), None);
+        assert_eq!(fts_query("Beyoncé").as_deref(), Some("\"Beyoncé\"*"));
+    }
+
+    #[test]
+    fn every_sort_is_valid_sql() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        let f = Filter { q: Some("x".into()), genre: Some(String::new()), ..Filter::default() };
+        for sort in ["artist", "title", "album", "genre", "year", "time", "added", "format", "nonsense"] {
+            tracks(&conn, &f, sort, true, 0, 10).unwrap();
+        }
+        columns(&conn, &f).unwrap();
+    }
+}
