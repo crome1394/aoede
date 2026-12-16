@@ -708,6 +708,7 @@ async fn uploads_plans_and_never_overwriting() {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
+    use std::os::unix::fs::PermissionsExt;
     use tower::ServiceExt;
 
     let Some(lab) = Lab::new("adding") else { return };
@@ -743,45 +744,45 @@ async fn uploads_plans_and_never_overwriting() {
 
     // Uploads: music and its cue sheet; other files are refused.
     let mix = std::fs::read(outside.music.join("Set/DJ Test - Dawn.mp3")).unwrap();
-    let (s, a) = upload("Set/DJ Test - Dawn.mp3", mix.clone()).await;
-    assert_eq!(s, StatusCode::CREATED, "{a}");
-    assert_eq!(a["meta"]["title"], "Dawn");
-    let (s, c) = upload("Set/DJ Test - Dawn.cue", cue.to_vec()).await;
-    assert_eq!(s, StatusCode::CREATED, "{c}");
+    let (s, first) = upload("Set/DJ Test - Dawn.mp3", mix.clone()).await;
+    assert_eq!(s, StatusCode::CREATED, "{first}");
+    assert_eq!(first["meta"]["title"], "Dawn");
+    let (s, sheet) = upload("Set/DJ Test - Dawn.cue", cue.to_vec()).await;
+    assert_eq!(s, StatusCode::CREATED, "{sheet}");
     assert_eq!(upload("Set/notes.txt", b"hi".to_vec()).await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(upload("../escape.mp3", b"x".to_vec()).await.0, StatusCode::BAD_REQUEST);
-    let (a, c) = (a["id"].as_i64().unwrap(), c["id"].as_i64().unwrap());
+    let (mix_id, cue_id) = (first["id"].as_i64().unwrap(), sheet["id"].as_i64().unwrap());
     // The same bytes as a song in the library: marked as a duplicate.
     let here = std::fs::read(lab.music.join("Old/a.mp3")).unwrap();
-    let (_, d) = upload("a copy.mp3", here).await;
-    let d = d["id"].as_i64().unwrap();
+    let (_, copy) = upload("a copy.mp3", here).await;
+    let dup_id = copy["id"].as_i64().unwrap();
 
     // No library chosen yet: no plan, and nothing is written.
-    let (s, p) = send("POST", "/api/plans".into(), json!({ "ids": [a, c] }).to_string().into_bytes()).await;
+    let (s, p) = send("POST", "/api/plans".into(), json!({ "ids": [mix_id, cue_id] }).to_string().into_bytes()).await;
     assert_eq!(s, StatusCode::CONFLICT, "{p}");
     assert!(p["problems"][0]["problem"].as_str().unwrap().contains("library"));
-    let (s, _) = send("PUT", "/api/inbox/place".into(), json!({ "ids": [a, c, d], "library_id": lib.id }).to_string().into_bytes()).await;
+    let (s, _) = send("PUT", "/api/inbox/place".into(), json!({ "ids": [mix_id, cue_id, dup_id], "library_id": lib.id }).to_string().into_bytes()).await;
     assert_eq!(s, StatusCode::OK);
     let (_, inbox) = send("GET", "/api/inbox".into(), vec![]).await;
     let item = |id: i64| inbox["items"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap().clone();
-    assert_eq!(item(a)["proposed"], "DJ Test/2021 - Live/01 Dawn.mp3");
-    assert_eq!(item(c)["proposed"], "DJ Test/2021 - Live/01 Dawn.cue", "a cue sheet follows its mix and takes its name");
-    assert_eq!(item(d)["duplicate"]["exact"], true);
-    assert_eq!(item(d)["duplicate"]["path"], "Old/a.mp3");
+    assert_eq!(item(mix_id)["proposed"], "DJ Test/2021 - Live/01 Dawn.mp3");
+    assert_eq!(item(cue_id)["proposed"], "DJ Test/2021 - Live/01 Dawn.cue", "a cue sheet follows its mix and takes its name");
+    assert_eq!(item(dup_id)["duplicate"]["exact"], true);
+    assert_eq!(item(dup_id)["duplicate"]["path"], "Old/a.mp3");
     assert_eq!(inbox["libraries"][0]["writable"]["ok"], true);
 
     // A path that is taken is refused at planning, and never overwritten.
-    let (s, _) = send("PUT", "/api/inbox/place".into(), json!({ "ids": [d], "target": "Old/a.mp3" }).to_string().into_bytes()).await;
+    let (s, _) = send("PUT", "/api/inbox/place".into(), json!({ "ids": [dup_id], "target": "Old/a.mp3" }).to_string().into_bytes()).await;
     assert_eq!(s, StatusCode::OK);
-    let (s, p) = send("POST", "/api/plans".into(), json!({ "ids": [d] }).to_string().into_bytes()).await;
+    let (s, p) = send("POST", "/api/plans".into(), json!({ "ids": [dup_id] }).to_string().into_bytes()).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert!(p["problems"][0]["problem"].as_str().unwrap().contains("never overwritten"), "{p}");
     // Paths that leave the library, or change the extension, are refused.
-    assert_eq!(send("PUT", "/api/inbox/place".into(), json!({ "ids": [d], "target": "../x.mp3" }).to_string().into_bytes()).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(send("PUT", "/api/inbox/place".into(), json!({ "ids": [d], "target": "x.flac" }).to_string().into_bytes()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send("PUT", "/api/inbox/place".into(), json!({ "ids": [dup_id], "target": "../x.mp3" }).to_string().into_bytes()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send("PUT", "/api/inbox/place".into(), json!({ "ids": [dup_id], "target": "x.flac" }).to_string().into_bytes()).await.0, StatusCode::BAD_REQUEST);
 
     // Plan, then apply.
-    let (s, plan) = send("POST", "/api/plans".into(), json!({ "ids": [c, a] }).to_string().into_bytes()).await;
+    let (s, plan) = send("POST", "/api/plans".into(), json!({ "ids": [cue_id, mix_id] }).to_string().into_bytes()).await;
     assert_eq!(s, StatusCode::CREATED, "{plan}");
     assert_eq!(plan["steps"][0]["name"], "Set/DJ Test - Dawn.mp3", "music first");
     assert!(!lab.music.join("DJ Test").exists(), "planning writes nothing");
@@ -816,13 +817,12 @@ async fn uploads_plans_and_never_overwriting() {
     assert_eq!((p.added, p.updated, p.missing), (0, 0, 0));
 
     // A library Aoede may not write to: said plainly, and no plan.
-    use std::os::unix::fs::PermissionsExt;
     if rustix::process::geteuid().as_raw() != 0 {
         std::fs::set_permissions(&lab.music, std::fs::Permissions::from_mode(0o555)).unwrap();
-        send("PUT", "/api/inbox/place".into(), json!({ "ids": [d], "target": "" }).to_string().into_bytes()).await;
+        send("PUT", "/api/inbox/place".into(), json!({ "ids": [dup_id], "target": "" }).to_string().into_bytes()).await;
         let (_, inbox) = send("GET", "/api/inbox".into(), vec![]).await;
         assert_eq!(inbox["libraries"][0]["writable"]["ok"], false);
-        let (s, p) = send("POST", "/api/plans".into(), json!({ "ids": [d] }).to_string().into_bytes()).await;
+        let (s, p) = send("POST", "/api/plans".into(), json!({ "ids": [dup_id] }).to_string().into_bytes()).await;
         assert_eq!(s, StatusCode::CONFLICT);
         assert!(p["problems"][0]["problem"].as_str().unwrap().contains("may not write"), "{p}");
         std::fs::set_permissions(&lab.music, std::fs::Permissions::from_mode(0o755)).unwrap();
