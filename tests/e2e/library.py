@@ -35,6 +35,8 @@ def music(root):
     tone(root, "Hits/02.mp3", 350, 24, title="Crazy For You", artist="Madonna", album="Hits of 1985 (Disc 1)", genre="Pop", date="1985", track="2")
     tone(root, "Tron/CD1/01.mp3", 400, 10, title="Overture", artist="Daft Punk", album="TRON: Legacy (Disc 1)", genre="Soundtrack", date="2010", track="1")
     tone(root, "Tron/CD2/01.mp3", 450, 15, title="Derezzed", artist="Daft Punk", album="TRON: Legacy (Disc 2)", genre="Soundtrack", date="2010", track="1", disc="2")
+    tone(root, "Long/01.mp3", 550, 5, title="A song with a title long enough to need cutting off in every column it appears in",
+         artist="An Artist Whose Name Goes On And On Past Any Column Width", album="An Album Name So Long That No Column Could Ever Hold All Of It (Special Deluxe Remastered Edition)", genre="Soundtrack")
     tone(root, "Mixes/DJ Scorch - The best of Forever Hardcore part 1.mp3", 500, 60)
     (root / "Tron/CD1/cover.png").write_bytes(png(300, 300, (30, 60, 160)))
     (root / "Hits/folder.png").write_bytes(png(300, 300, (190, 24, 93)))

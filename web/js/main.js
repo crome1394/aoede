@@ -1,6 +1,6 @@
 // The library view: sidebar, search, column browser, songs and albums.
 
-import { api, query, n, count, longDuration, el } from './api.js';
+import { api, query, n, count, longDuration, el, reveal } from './api.js';
 import { TrackList, DEFAULT_COLUMNS } from './tracklist.js';
 import * as libraries from './libraries.js';
 
@@ -74,7 +74,7 @@ function fill(level, entries) {
     if (e.value === state[level] && (level !== 'album' || e.value == null || e.artist === state.artist || state.artist == null)) li.classList.add('sel');
     return li;
   }));
-  ul.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+  reveal(ul, ul.querySelector('.sel'));
 }
 
 function choose(level, entry) {
@@ -122,7 +122,7 @@ for (const ul of document.querySelectorAll('.browser ul')) {
 function mark(ul, li) {
   ul.querySelector('.sel')?.classList.remove('sel');
   li.classList.add('sel');
-  li.scrollIntoView({ block: 'nearest' });
+  reveal(ul, li);
 }
 
 // ---- Albums ------------------------------------------------------------
@@ -157,7 +157,7 @@ function pickAlbum(i) {
   albumCards[albumAt]?.classList.remove('sel');
   albumAt = Math.max(0, Math.min(albumCards.length - 1, i));
   albumCards[albumAt]?.classList.add('sel');
-  albumCards[albumAt]?.scrollIntoView({ block: 'nearest' });
+  reveal($('albums'), albumCards[albumAt]);
 }
 
 function openAlbum(a) {

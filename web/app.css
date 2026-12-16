@@ -68,9 +68,9 @@ ul.pick:focus li.sel, ul.pick:focus-within li.sel { background: var(--accent); c
 ul.pick:focus li.sel .n { color: inherit; }
 
 /* Music page */
-.music { display: flex; flex-direction: column; }
-.browser { display: grid; grid-template-columns: repeat(3, 1fr); height: 30vh; min-height: 8rem; border-bottom: 1px solid var(--line); }
-.browser .col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+.music { display: flex; flex-direction: column; overflow: hidden; }
+.browser { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: 30vh; min-height: 8rem; border-bottom: 1px solid var(--line); }
+.browser .col { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--line); }
 .browser .col:last-child { border-right: 0; }
 .browser h4 { margin: 0; padding: .3rem 1rem; font-size: .8rem; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); background: var(--panel); }
 .browser ul { flex: 1; overflow: auto; }

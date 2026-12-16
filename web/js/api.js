@@ -41,6 +41,17 @@ export function longDuration(seconds) {
   return m === 1 ? '1 minute' : `${m} minutes`;
 }
 
+/// Scrolls `container` just enough to show `child`. Unlike scrollIntoView it
+/// never moves anything else, such as the whole page.
+export function reveal(container, child) {
+  if (!child) return;
+  const top = child.offsetTop - container.offsetTop;
+  if (top < container.scrollTop) container.scrollTop = top;
+  else if (top + child.offsetHeight > container.scrollTop + container.clientHeight) {
+    container.scrollTop = top + child.offsetHeight - container.clientHeight;
+  }
+}
+
 export function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {

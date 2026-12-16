@@ -37,9 +37,14 @@ const pick = async (level: string, label: string) => {
 
 await p.setViewport({ width: 1360, height: 860 });
 await p.goto(BASE, { waitUntil: "networkidle0" });
+// Long names must never widen the page or scroll it sideways.
+const sideways = () => p.evaluate(() => ({
+  page: document.documentElement.scrollWidth - innerWidth,
+  left: document.documentElement.scrollLeft + document.body.scrollLeft,
+}));
 
 // The whole collection: 150,005 songs, only the visible rows in the page.
-check("count shows every song", (await text("#count")).startsWith("150,005 songs"), await text("#count"));
+check("count shows every song", (await text("#count")).startsWith("150,006 songs"), await text("#count"));
 const rendered = (await p.$$(".tl-row")).length;
 check("only visible rows are drawn", rendered > 10 && rendered < 80, rendered);
 await shot("songs");
@@ -61,6 +66,11 @@ check("Pop has Various Artists", (await texts('ul[data-level="artist"] li')).som
 await pick("artist", "Various Artists");
 const albums = await texts('ul[data-level="album"] li');
 check("compilation is one album without disc marker", albums.filter((t) => t.startsWith("Hits of 1985")).length === 1, albums);
+await pick("genre", "Soundtrack");
+await pick("album", "An Album Name");
+check("long names do not widen the page", JSON.stringify(await sideways()) === '{"page":0,"left":0}', await sideways());
+await pick("genre", "Pop");
+await pick("artist", "Various Artists");
 check("two songs listed", (await text("#count")).startsWith("2 songs"), await text("#count"));
 await shot("browser");
 
@@ -83,9 +93,10 @@ await p.evaluate(() => {
 });
 await sleep(1200);
 const names = await texts(".album .name");
-check("albums of the Music library", names.includes("TRON: Legacy") && names.includes("Hits of 1985") && names.length === 3, names);
+check("albums of the Music library", names.includes("TRON: Legacy") && names.includes("Hits of 1985") && names.length === 4, names);
+check("page never scrolls sideways", JSON.stringify(await sideways()) === '{"page":0,"left":0}', await sideways());
 const art = await p.$$eval(".album img.art", (imgs) => imgs.map((i) => (i as HTMLImageElement).naturalWidth));
-check("covers load from the folder pictures", art.length === 2 && art.every((w) => w === 200), art);
+check("covers load from the folder pictures", art.filter((w) => w === 200).length === 2, art);
 await shot("albums");
 
 // Opening an album lists its songs.
