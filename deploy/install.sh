@@ -31,6 +31,22 @@ fi
 
 # Staged beside the installed binary first, then swapped in one step.
 install -m 755 "$BIN" /usr/local/bin/aoede.new
+
+# Before an upgrade, keep a copy of the database as it was: a new version
+# may upgrade it on start. The service is stopped for the copy, so the
+# copy is whole. The last five are kept.
+if [[ -f /var/lib/aoede/aoede.db ]]; then
+  BACKUPS=/var/lib/aoede/backups
+  install -d -o aoede -g "$(id -gn aoede)" -m 700 "$BACKUPS"
+  systemctl stop aoede 2>/dev/null || true
+  STAMP="$(date +%Y-%m-%d-%H%M%S)"
+  for f in /var/lib/aoede/aoede.db /var/lib/aoede/aoede.db-wal; do
+    [[ -f "$f" ]] && cp -p "$f" "$BACKUPS/before-upgrade-$STAMP.$(basename "$f" | sed 's/^aoede\.//')"
+  done
+  ls -1t "$BACKUPS"/before-upgrade-*.db 2>/dev/null | tail -n +6 | while read -r old; do rm -f "$old" "${old%.db}.db-wal"; done
+  echo "Database copied to $BACKUPS/before-upgrade-$STAMP.db"
+fi
+
 mv -f /usr/local/bin/aoede.new /usr/local/bin/aoede
 install -m 644 "$HERE/aoede.service" /etc/systemd/system/aoede.service
 systemctl daemon-reload
