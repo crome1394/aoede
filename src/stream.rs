@@ -6,6 +6,10 @@
 //! `WavPack`) to FLAC, so nothing is lost, and lossy ones (WMA and the like)
 //! to 320 kbit/s MP3. A converted stream cannot seek by bytes; the player
 //! asks for a new one starting at a time instead (`?start=`).
+//!
+//! A browser can also ask for every song as 128 kbit/s Opus
+//! (`?quality=saver`), for listening away from home on a slow or metered
+//! connection.
 //! Files are only ever opened for reading.
 
 use std::io::SeekFrom;
@@ -36,6 +40,8 @@ pub enum Delivery {
     Flac,
     /// Converted to MP3 (the source is lossy).
     Mp3,
+    /// Converted to 128 kbit/s Opus, to save data.
+    Opus,
 }
 
 impl Delivery {
@@ -71,7 +77,10 @@ pub fn locate(conn: &Connection, track: i64) -> Result<Option<Source>> {
 
 /// Decides how a file is sent. MP4 files are looked into, since the same
 /// container holds AAC (which browsers play) or ALAC (which most don't).
-pub async fn delivery(src: &Source) -> Delivery {
+pub async fn delivery(src: &Source, saver: bool) -> Delivery {
+    if saver {
+        return Delivery::Opus;
+    }
     match src.format.as_str() {
         "mpeg" | "mp3" | "flac" | "vorbis" | "opus" | "wav" | "aac" | "ogg" => Delivery::Direct,
         "mp4" | "mov" => match audio_codec(&src.path).await.as_deref() {
@@ -191,6 +200,7 @@ pub fn ffmpeg_args(path: &Path, to: Delivery, start: f64) -> Vec<String> {
     args.extend(["-map", "0:a:0", "-vn", "-map_metadata", "-1"].iter().map(ToString::to_string));
     match to {
         Delivery::Flac => args.extend(["-c:a", "flac", "-f", "flac"].iter().map(ToString::to_string)),
+        Delivery::Opus => args.extend(["-c:a", "libopus", "-b:a", "128k", "-f", "webm"].iter().map(ToString::to_string)),
         _ => args.extend(["-c:a", "libmp3lame", "-b:a", "320k", "-f", "mp3"].iter().map(ToString::to_string)),
     }
     args.push("pipe:1".into());
@@ -211,7 +221,11 @@ pub async fn send_converted(src: &Source, to: Delivery, start: f64, slots: Arc<S
         .spawn()
         .context("cannot run ffmpeg")?;
     let out = child.stdout.take().context("no output from ffmpeg")?;
-    let mime = if to == Delivery::Flac { "audio/flac" } else { "audio/mpeg" };
+    let mime = match to {
+        Delivery::Flac => "audio/flac",
+        Delivery::Opus => "audio/webm",
+        _ => "audio/mpeg",
+    };
     let body = Body::from_stream(ReaderStream::with_capacity(Converting { _child: child, out, _slot: slot }, 64 * 1024));
     Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-store")], body).into_response())
 }
@@ -241,5 +255,7 @@ mod tests {
         let f = ffmpeg_args(Path::new("/m/x.m4a"), Delivery::Flac, 0.0);
         assert!(!f.contains(&"-ss".to_string()) && f.contains(&"flac".to_string()));
         assert_eq!(f.last().map(String::as_str), Some("pipe:1"));
+        let o = ffmpeg_args(Path::new("/m/x.flac"), Delivery::Opus, 0.0);
+        assert!(o.contains(&"libopus".to_string()) && o.contains(&"webm".to_string()));
     }
 }

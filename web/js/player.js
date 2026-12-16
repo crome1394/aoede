@@ -18,6 +18,7 @@ const savePrefs = () => localStorage.setItem('aoede.player', JSON.stringify(pref
 prefs.volume ??= 1;
 prefs.shuffle ??= false;
 prefs.repeat ??= 'off'; // off | all | one
+prefs.saver ??= false;  // every song as 128 kbit/s Opus, for slow or metered connections
 audio.volume = prefs.volume;
 
 let queue = [];        // track ids, in play order
@@ -25,6 +26,7 @@ let unshuffled = null; // the order before shuffling, while shuffle is on
 let at = -1;           // index in queue of the current song
 let track = null;      // the current song's details
 let converted = false;
+let url = '';           // where the current song streams from
 let offset = 0;        // seconds into the song where the current stream starts
 let pendingStart = 0;  // a place to start from once play is pressed (after a reload)
 let loaded = false;    // whether audio.src is the current song
@@ -126,7 +128,7 @@ async function load(index, startAt, play) {
   at = index;
   let info;
   try {
-    info = await api(`play/${id}`);
+    info = await api(`play/${id}${prefs.saver ? '?quality=saver' : ''}`);
   } catch (e) {
     const message = `This song is no longer in the library (${e.message}).`;
     // After a reload nothing plays by itself, not even the next song.
@@ -135,6 +137,7 @@ async function load(index, startAt, play) {
   if (queue[at] !== id) return; // something else was chosen meanwhile
   track = info.track;
   converted = info.converted;
+  url = info.url;
   loaded = false;
   pendingStart = startAt;
   drawTrack();
@@ -150,14 +153,13 @@ async function load(index, startAt, play) {
 
 /// Points the audio element at the song, from `t` seconds.
 function begin(t) {
-  const base = `api/stream/${track.id}`;
   loaded = true;
   if (converted) {
     offset = t;
-    audio.src = t > 0 ? `${base}?start=${t.toFixed(3)}` : base;
+    audio.src = t > 0 ? `${url}${url.includes('?') ? '&' : '?'}start=${t.toFixed(3)}` : url;
   } else {
     offset = 0;
-    audio.src = base;
+    audio.src = url;
     if (t > 0) audio.addEventListener('loadedmetadata', () => { audio.currentTime = t; }, { once: true });
   }
   audio.play().catch((e) => { if (e.name !== 'AbortError') console.error(e); });
@@ -246,6 +248,7 @@ function drawTrack() {
     ? el('img', { src: `api/art/${track.id}?size=64`, alt: '' })
     : el('span', { text: '♪' }));
   $('np-conv').hidden = !converted;
+  $('np-conv').textContent = prefs.saver ? 'data saver' : 'converted';
   document.title = `${track.title}${track.artist ? ` — ${track.artist}` : ''} · Aoede`;
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
@@ -267,6 +270,10 @@ function drawControls() {
   $('np-repeat').textContent = prefs.repeat === 'one' ? '↻1' : '↻';
   $('np-repeat').title = { off: 'Repeat: off', all: 'Repeat: the whole queue', one: 'Repeat: this song' }[prefs.repeat];
   $('player').classList.toggle('idle', !track);
+  $('np-saver').classList.toggle('on', prefs.saver);
+  $('np-saver').title = prefs.saver
+    ? 'Data saver is on in this browser: songs stream as 128 kbit/s Opus. Click for the original files.'
+    : 'Data saver (for slow or metered connections): stream songs as 128 kbit/s Opus in this browser';
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
 }
 
@@ -358,6 +365,15 @@ export async function setup() {
   $('np-shuffle').addEventListener('click', () => setShuffle(!prefs.shuffle));
   $('np-repeat').addEventListener('click', cycleRepeat);
   $('np-queue').addEventListener('click', toggleQueue);
+  $('np-saver').addEventListener('click', () => {
+    prefs.saver = !prefs.saver;
+    savePrefs();
+    drawControls();
+    toast(prefs.saver ? 'Data saver on: songs stream as 128 kbit/s Opus' : 'Data saver off: songs stream as they are');
+    // Switches the song that is playing too, carrying on from the same place.
+    if (track && loaded) load(at, now(), !audio.paused);
+    else if (track) load(at, pendingStart, false);
+  });
   const bar = $('np-seek');
   bar.addEventListener('input', () => { dragging = true; $('np-now').textContent = duration(bar.value * 1000); });
   bar.addEventListener('change', () => { dragging = false; seek(Number(bar.value)); });

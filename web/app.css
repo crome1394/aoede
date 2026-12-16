@@ -149,6 +149,8 @@ h2 { font-size: 1.05rem; margin: 0; }
 #np-seek { flex: 1; min-width: 0; accent-color: var(--accent); }
 #np-volume { width: 6rem; accent-color: var(--accent); }
 #np-queue { border-color: transparent; }
+#np-saver { font-size: .8rem; padding: .2rem .5rem; border-color: var(--line); color: var(--muted); }
+#np-saver.on { background: var(--select); color: var(--accent); border-color: var(--accent); }
 .player.idle .np-controls, .player.idle .np-time { opacity: .5; }
 .toast { position: absolute; bottom: calc(100% + .6rem); left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: .4rem .9rem; border-radius: .4rem; font-size: .9rem; box-shadow: 0 4px 16px #0003; white-space: nowrap; }
 

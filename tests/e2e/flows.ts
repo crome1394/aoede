@@ -173,6 +173,13 @@ await p.keyboard.up("Shift");
 await sleep(800);
 check("Shift+→ skips ahead", seconds((await playing()).now!) >= 10, await playing());
 await shot("playing");
+await p.click("#np-saver");
+await sleep(2000);
+np = await playing();
+check("data saver switches the song in place", np.converted && np.play === "❚❚" && seconds(np.now!) >= 11, np);
+check("data saver is marked", (await text("#np-conv")) === "data saver");
+await p.click("#np-saver");
+await sleep(1500);
 
 // After a reload: the same song, paused at the same place.
 await p.keyboard.press(" ");

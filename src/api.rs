@@ -200,7 +200,7 @@ async fn tracks_by_id(AxState(state): AxState<State>, Query(q): Query<IdsQuery>)
 /// What the player needs to start a track: its details, where to stream
 /// it from, and whether that stream is converted (then seeking asks for a
 /// new stream with `?start=` instead of jumping within it).
-async fn play(AxState(state): AxState<State>, Path(track): Path<i64>) -> Response {
+async fn play(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): Query<StreamQuery>) -> Response {
     let (row, source) = {
         let conn = state.db.lock();
         match (browse::by_ids(&conn, &[track]), stream::locate(&conn, track)) {
@@ -209,15 +209,23 @@ async fn play(AxState(state): AxState<State>, Path(track): Path<i64>) -> Respons
             _ => return StatusCode::NOT_FOUND.into_response(),
         }
     };
-    let delivery = stream::delivery(&source).await;
-    Json(json!({ "track": row, "delivery": delivery, "converted": delivery.converted(), "url": format!("api/stream/{track}") }))
-        .into_response()
+    let delivery = stream::delivery(&source, q.saver()).await;
+    let url = if q.saver() { format!("api/stream/{track}?quality=saver") } else { format!("api/stream/{track}") };
+    Json(json!({ "track": row, "delivery": delivery, "converted": delivery.converted(), "url": url })).into_response()
 }
 
 #[derive(Deserialize)]
 struct StreamQuery {
     /// Seconds into the song, for converted streams.
     start: Option<f64>,
+    /// "saver": every song as 128 kbit/s Opus.
+    quality: Option<String>,
+}
+
+impl StreamQuery {
+    fn saver(&self) -> bool {
+        self.quality.as_deref() == Some("saver")
+    }
 }
 
 async fn stream_track(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
@@ -226,7 +234,7 @@ async fn stream_track(AxState(state): AxState<State>, Path(track): Path<i64>, Qu
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(e) => return failed(&e),
     };
-    let result = match stream::delivery(&source).await {
+    let result = match stream::delivery(&source, q.saver()).await {
         stream::Delivery::Direct => stream::send_file(&source, &headers).await,
         to => stream::send_converted(&source, to, q.start.unwrap_or(0.0).max(0.0), state.conversions.clone()).await,
     };

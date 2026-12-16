@@ -315,6 +315,14 @@ async fn playing_direct_and_converted() {
     let (_, _, later) = get(format!("/api/stream/{}?start=2", id("b.wma")), None).await;
     assert!(later.len() < mp3.len() / 2, "{} vs {}", later.len(), mp3.len());
 
+    // Data saver: anything as Opus, which can start later too.
+    let (_, _, info) = get(format!("/api/play/{}?quality=saver", id("a.mp3")), None).await;
+    let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
+    assert_eq!((info["delivery"].as_str(), info["url"].as_str()), (Some("opus"), Some(format!("api/stream/{}?quality=saver", id("a.mp3")).as_str())));
+    let (_, h, opus) = get(format!("/api/stream/{}?quality=saver&start=1", id("a.mp3")), None).await;
+    assert_eq!(h["content-type"], "audio/webm");
+    assert_eq!(&opus[..4], &[0x1a, 0x45, 0xdf, 0xa3]);
+
     // Unknown tracks are not found; nothing outside the library is reachable.
     assert_eq!(get("/api/stream/999999".into(), None).await.0, StatusCode::NOT_FOUND);
 
