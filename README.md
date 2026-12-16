@@ -22,10 +22,10 @@ never touches a file unless you ask it to.
 | **Play** | In the browser, with gapless playback, volume levelling, media keys and a queue that survives a reload |
 | **Live mixes** | Long recordings remember where you stopped; cue sheets and chapters become a track list |
 | **Playlists** | Regular and smart playlists, with a rule editor you can drive from the keyboard |
-| **Per person** | Ratings, stars, play counts and access to libraries are kept per user |
+| **Yours** | Stars, play counts and (optionally) ratings; nothing runs in the background unless you start it |
 | **Add music** | Upload in the browser into an inbox; review where each file will go before anything moves |
 | **Library health** | Duplicates, missing files, inconsistent tags and missing artwork, with fixes you approve |
-| **Look up** | Tags and cover art from MusicBrainz and the Cover Art Archive, applied only when you say so |
+| **Later** | Edit track details, look up tags and art on MusicBrainz, audiobooks |
 | **Small** | One binary with the UI built in; runs in a 1 GB Proxmox LXC |
 
 ## Documentation

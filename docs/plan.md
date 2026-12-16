@@ -13,13 +13,17 @@ This is a working document: change it as decisions are made.
   hygiene**. The folders on disk are the truth. Aoede never moves, renames,
   re-tags or deletes a file unless you ask, and it always shows a preview
   first.
-- Stay small: one binary, one SQLite file, about 1 GB of RAM.
+- Stay small: one binary, one SQLite file, about 1 GB of RAM, and no
+  work in the background unless you start it.
+- One person uses it. Sign-in stays, because the code may be published
+  and run by others, but there are no roles or shared accounts.
 
 ## Not goals
 
 - Ripping CDs, DRM, buying music, video.
 - Podcasts (Themisto covers them).
 - Downloading music automatically (Lidarr and the like).
+- Importing an iTunes library.
 - Editing audio.
 
 ## What matters most
@@ -40,16 +44,19 @@ one wins.
 |---|---|
 | Container | Proxmox LXC, Debian 13, unprivileged |
 | Resources | 1–2 vCPU, 1 GB RAM, 16 GB disk (database and artwork cache) |
-| Music | NAS share (NFS or SMB) or a ZFS dataset, bind-mounted into the LXC, read-write for uploads |
+| Music | NFS share from the NAS, mounted on the Proxmox host and bind-mounted into the LXC, read-write |
 | Access | LAN and Tailscale, HTTPS through a reverse proxy (Caddy) |
 | Size it must handle | 930 GB, ~154,000 files, ~10,400 folders, and growing |
 
-**User IDs in an unprivileged LXC.** Container UIDs are shifted on the host
-(UID 1000 inside is 101000 outside). For uploads to work, the service user
-inside the LXC must be able to write to the share. Either map one UID
-through (`lxc.idmap`), or make the share writable by the shifted UID.
-`docs/deploy.md` will cover both. Aoede checks at start-up and says
-plainly if the library is read-only.
+**User IDs in an unprivileged LXC.** Proxmox shifts every user ID in an
+unprivileged container by 100000 on the host (UID 1000 inside is 101000
+outside), and NFS stores whatever ID the host sends. So files Aoede writes
+would land on the NAS as 101000, not as the owner of the rest of the
+music. The fix is to map the one service user straight through with
+`lxc.idmap` (container 1000:100 → host 1000:100, or whoever owns the
+music), so new files get the same owner as the old ones. `docs/deploy.md`
+will give the exact lines. Aoede checks at start-up and says plainly if
+the library is read-only or if new files would get the wrong owner.
 
 ## Stack
 
@@ -99,16 +106,19 @@ Unmatched files that have disappeared are kept as *missing* for 30 days
 
 ### Scanning
 
-NFS and SMB do not report changes (inotify works only on local disks), so
-scanning is periodic:
+Scans run only when you start them (a button, or `aoede scan`). The
+library rarely changes outside Aoede, so nothing runs on a timer.
 
-| Scan | When | What it does |
-|---|---|---|
-| **First scan** | Once | Reads every file's tags. Resumable, throttled, and the library fills in while it runs. Expect 30–90 minutes over the network. |
-| **Quick scan** | Every 15 minutes (adjustable) | Walks folders and re-reads only those whose modified time changed (files added, removed or renamed). |
-| **Full scan** | Nightly (adjustable) | Checks the size and modified time of every file, catching tag edits made by other programs. |
-| **Now** | Button and `aoede scan` | Either of the above on demand, for the whole library or one folder |
-| **Uploads** | Immediately | Files added through Aoede are indexed as they land; no scan needed. |
+| Scan | What it does |
+|---|---|
+| **First scan** | Reads every file's tags. Resumable, throttled, and the library fills in while it runs. Expect 30–90 minutes over the network. |
+| **Quick scan** | Walks folders and re-reads only those whose modified time changed (files added, removed or renamed). A few minutes. |
+| **Full scan** | Checks the size and modified time of every file, catching tag edits made by other programs. |
+| **One folder** | Either scan for a single folder, from its page |
+| **Uploads** | Files added through Aoede are indexed as they land; no scan needed. |
+
+A library can list folders to skip (an audiobook folder inside the music
+share, for example).
 
 If the library folder is unreachable (NAS asleep, mount gone), the scan
 stops and nothing is marked missing.
@@ -119,18 +129,18 @@ The main tables, so the later Subsonic API fits without changes:
 
 | Table | Holds |
 |---|---|
-| `libraries`, `library_access` | Roots, kinds, and which users may see each |
+| `libraries` | Roots, kinds, folders to skip |
 | `files` | Path, size, modified time, format, bitrate, sample rate, audio fingerprint |
 | `tracks` | Stable ID, tags (title, artists, album, disc/track, year, genre, composer, sort tags, MusicBrainz IDs), duration, ReplayGain, link to the file |
 | `albums`, `artists` | Grouped from tags; album artist decides grouping so compilations stay together |
 | `chapters` | From `.cue` files and embedded chapters: start, end, title, performer |
 | `artwork` | Embedded or folder images, with cached thumbnails on local disk |
-| `user_tracks` | Per user: rating, star, play count, skip count, last played, resume position |
-| `plays` | Every listen (user, track, time, how much was heard), for history and later scrobbling |
+| `user_tracks` | Rating, star, play count, skip count, last played, resume position (keyed by user, so more people could be added later) |
+| `plays` | Every listen (track, time, how much was heard), for history and later scrobbling |
 | `playlists`, `playlist_items` | Ordered tracks; folders of playlists |
 | `smart_playlists` | Rules as JSON, limit, sort, live or snapshot |
 | `inbox`, `change_plans`, `change_log` | Uploads waiting for review, planned file changes, everything Aoede ever did to a file |
-| `users`, `sessions` | Accounts, roles (admin, listener), sign-in |
+| `users`, `sessions` | Your account and sign-ins |
 | `tracks_fts` | Full-text search over titles, artists, albums, composers |
 
 A play counts after half the track or 4 minutes, whichever is first.
@@ -163,8 +173,9 @@ A page listing problems, each with a suggested fix that you approve:
 - Files not matching the library's naming template (report only, never
   automatic)
 
-### Lookups
+### Lookups and editing (after 0.1)
 
+- Edit a track's or album's details by hand to fill in what is missing.
 - Tags from **MusicBrainz** and cover art from the **Cover Art Archive**,
   per album or per track, shown side by side with what you have.
 - Requests are limited to one a second (MusicBrainz's rule) and cached.
@@ -214,22 +225,18 @@ A page listing problems, each with a suggested fix that you approve:
   playlist, `?` list all shortcuts.
 - Light and dark themes; works on a phone browser.
 
-### Users and security
+### Security
 
-- Accounts with Argon2id passwords; admin and listener roles.
-- Each user sees only the libraries they have been given.
-- Only admins can upload, approve change plans or edit tags.
+- One account, Argon2id password.
 - Sign-in rate limiting, an activity log, sessions you can sign out
   remotely.
 - Meant to sit behind a reverse proxy on a LAN or Tailscale; the code
   must still be safe if someone exposes it.
 
-### Bringing your history
+### Backups
 
-- **Import an iTunes `Library.xml`**: ratings, play counts, last played,
-  date added and playlists, matched to tracks by path and then by tags
-  plus duration. Shows what matched before saving.
-- **Export** all per-user data as JSON, and nightly database backups.
+- **Export** ratings, play counts and playlists as JSON.
+- A database backup before every upgrade and on demand.
 
 ## Order of work
 
@@ -241,26 +248,34 @@ Each step is usable on its own and ends with tests and a commit.
 | 1 | Scanner: first, quick and full scans, tags, artwork, track identity | See the whole library indexed, check the scan time |
 | 2 | Browse and search: track list, column browser, albums, search | Find anything quickly |
 | 3 | Playback: streaming, transcoding, queue, Media Session | Listen |
-| 4 | Users: accounts, sign-in, per-library access, ratings, stars, play counts | Share with the household |
+| 4 | Sign-in, play counts, stars; ratings (nice to have) | Keep it private, see what you play |
 | 5 | Playlists, then smart playlists | Organise |
 | 6 | Mixes: chapters and cue sheets, resume, play rules | Enjoy long sets |
 | 7 | Uploads, inbox, change plans | Add music through Aoede |
 | 8 | Library health | Clean up |
-| 9 | Lookups: MusicBrainz, Cover Art Archive | Fill in tags and art |
-| 10 | Gapless, ReplayGain analysis | Polished playback |
-| 11 | iTunes import, export, backups | Bring your history; **release 0.1** |
+| 9 | Gapless, ReplayGain analysis | Polished playback |
+| 10 | Export, backups | **Release 0.1** |
 
-**Later:** OpenSubsonic API (phone and desktop apps), an Aoede Android app,
+**Later:** editing track details, lookups (MusicBrainz, Cover Art
+Archive), audiobook libraries with speed control, OpenSubsonic API (phone and desktop apps), an Aoede Android app,
 scrobbling to ListenBrainz or Last.fm, lyrics (embedded and `.lrc`),
-`/metrics` for Prometheus, audiobook libraries with speed control.
+`/metrics` for Prometheus.
+
+## Decisions
+
+| | |
+|---|---|
+| Users | One person |
+| Music share | NFS, writable; new files must keep the existing owner (see *Target system*) |
+| Scanning | Manual only |
+| Ratings | Nice to have, not required |
+| Editing tags | After 0.1 |
+| Audiobooks | After 0.1; skipped by the music library until then |
+| iTunes import | Not needed |
 
 ## Open questions
 
-- Which share holds the music (NFS, SMB, or a ZFS dataset), and can the
-  LXC write to it?
-- How are the existing folders laid out, and are the mixes in a separate
-  folder from the CD rips? This decides the libraries and templates.
-- How many people will use it, and should anyone have a restricted
-  library?
-- Is there an old iTunes `Library.xml` worth importing?
-- Are audiobooks part of version 0.1, or later?
+- Which folders become which library (music, mixes), and which are
+  skipped?
+- Is there a folder of music waiting to be sorted that the inbox should
+  pick up?
