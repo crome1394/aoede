@@ -165,8 +165,17 @@ already in the library unless you ask for it as a change plan.
 
 A page listing problems, each with a suggested fix that you approve:
 
-- Duplicates (same audio fingerprint, or same tags and duration)
+- **Damaged files.** The library has survived drive failures, so this
+  comes first. An integrity check (on demand) decodes every file in full
+  with ffmpeg, and uses the built-in MD5 for FLAC. It reports empty,
+  truncated and corrupt files and where in the track the damage starts.
+  Damaged files are flagged, never hidden, moved or deleted, and still
+  play up to the damage.
+- Duplicates (same audio fingerprint, or same tags and duration). When
+  one copy is damaged, the healthy one is marked as the copy to keep.
 - Missing files, and files that cannot be read
+- Leftovers that are not music (`desktop.ini`, `Thumbs.db`, zipped
+  albums), listed so you can decide
 - Albums split by mismatched album-artist, year or disc tags
 - Tracks without artwork, track numbers or album artist
 - Inconsistent spellings ("Beatles" and "The Beatles")
