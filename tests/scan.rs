@@ -248,3 +248,89 @@ fn browsing_searching_and_art() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playing_direct_and_converted() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let Some(lab) = Lab::new("play") else { return };
+    lab.make("a.mp3", 440, &[("title", "Direct")]);
+    lab.make("b.wma", 550, &[("title", "Windows")]);
+    let alac = lab.music.join("c.m4a");
+    let ok = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=660:duration=3", "-c:a", "alac", "-metadata", "title=Lossless"])
+        .arg(&alac)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Test", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let app = aoede::router(aoede::App::new(aoede::config::Config::for_tests(lab.dir.clone()), conn));
+    let get = |uri: String, range: Option<&'static str>| {
+        let app = app.clone();
+        async move {
+            let mut req = Request::get(uri).header("host", "localhost");
+            if let Some(r) = range {
+                req = req.header("range", r);
+            }
+            let res = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+            let status = res.status();
+            let headers = res.headers().clone();
+            (status, headers, res.into_body().collect().await.unwrap().to_bytes())
+        }
+    };
+    let id = |name: &str| lab.id_of(name).unwrap();
+
+    // A file browsers play: sent as it is, in ranges.
+    let (status, h, whole) = get(format!("/api/stream/{}", id("a.mp3")), None).await;
+    assert_eq!((status, &h["content-type"], &h["accept-ranges"]), (StatusCode::OK, &"audio/mpeg".parse().unwrap(), &"bytes".parse().unwrap()));
+    assert_eq!(whole.len() as u64, std::fs::metadata(lab.music.join("a.mp3")).unwrap().len());
+    let (status, h, part) = get(format!("/api/stream/{}", id("a.mp3")), Some("bytes=100-199")).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(h["content-range"], format!("bytes 100-199/{}", whole.len()));
+    assert_eq!(&part[..], &whole[100..200]);
+    let (status, _, _) = get(format!("/api/stream/{}", id("a.mp3")), Some("bytes=999999-")).await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+
+    // What the player is told before playing.
+    let (_, _, info) = get(format!("/api/play/{}", id("b.wma")), None).await;
+    let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
+    assert_eq!((info["delivery"].as_str(), info["converted"].as_bool()), (Some("mp3"), Some(true)));
+    assert_eq!(info["track"]["title"], "Windows");
+    let (_, _, info) = get(format!("/api/play/{}", id("a.mp3")), None).await;
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&info).unwrap()["delivery"], "direct");
+
+    // WMA becomes MP3, ALAC becomes FLAC; a later start gives a shorter stream.
+    let (status, h, mp3) = get(format!("/api/stream/{}", id("b.wma")), None).await;
+    assert_eq!((status, &h["content-type"]), (StatusCode::OK, &"audio/mpeg".parse().unwrap()));
+    assert!(mp3.len() > 10_000, "{}", mp3.len());
+    let (_, h, flac) = get(format!("/api/stream/{}", id("c.m4a")), None).await;
+    assert_eq!(h["content-type"], "audio/flac");
+    assert_eq!(&flac[..4], b"fLaC");
+    let (_, _, later) = get(format!("/api/stream/{}?start=2", id("b.wma")), None).await;
+    assert!(later.len() < mp3.len() / 2, "{} vs {}", later.len(), mp3.len());
+
+    // Unknown tracks are not found; nothing outside the library is reachable.
+    assert_eq!(get("/api/stream/999999".into(), None).await.0, StatusCode::NOT_FOUND);
+
+    // The queue survives a reload.
+    let put = |uri: &str, body: serde_json::Value| {
+        app.clone().oneshot(
+            Request::put(uri).header("host", "localhost").header("content-type", "application/json").body(Body::from(body.to_string())).unwrap(),
+        )
+    };
+    let ids = [id("a.mp3"), id("b.wma"), id("c.m4a")];
+    assert_eq!(put("/api/queue", serde_json::json!({ "tracks": ids, "current": 0, "position_ms": 0 })).await.unwrap().status(), StatusCode::NO_CONTENT);
+    put("/api/queue/position", serde_json::json!({ "current": 2, "position_ms": 1500 })).await.unwrap();
+    let (_, _, q) = get("/api/queue".into(), None).await;
+    let q: serde_json::Value = serde_json::from_slice(&q).unwrap();
+    assert_eq!(q, serde_json::json!({ "tracks": ids, "current": 2, "position_ms": 1500 }));
+    let (_, _, rows) = get(format!("/api/tracks/by-id?ids={},{},999", ids[2], ids[0]), None).await;
+    let rows: serde_json::Value = serde_json::from_slice(&rows).unwrap();
+    assert_eq!(rows.as_array().unwrap().iter().map(|r| r["title"].as_str().unwrap()).collect::<Vec<_>>(), ["Lossless", "Direct"]);
+}

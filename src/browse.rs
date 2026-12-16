@@ -119,42 +119,63 @@ pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offse
         params_from_iter(&w.args),
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let sql = format!(
-        "SELECT t.id, t.title, t.path, coalesce(t.artist, ''), coalesce(t.group_album, ''), coalesce(t.group_artist, ''),
-                coalesce(t.genre, ''), t.year, t.track_no, t.disc_no, t.duration_ms, coalesce(t.format, ''), t.bitrate,
-                t.has_art, t.library_id, t.added
-         FROM tracks t WHERE {} ORDER BY {} LIMIT ? OFFSET ?",
-        w.sql,
-        order_by(sort, descending)
-    );
+    let sql = format!("SELECT {ROW} FROM tracks t WHERE {} ORDER BY {} LIMIT ? OFFSET ?", w.sql, order_by(sort, descending));
     let mut args = w.args;
     args.push(limit.clamp(1, 1000).into());
     args.push(offset.max(0).into());
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt
-        .query_map(params_from_iter(&args), |r| {
-            let path: String = r.get(2)?;
-            Ok(TrackRow {
-                id: r.get(0)?,
-                title: r.get::<_, Option<String>>(1)?.unwrap_or_else(|| crate::group::file_stem(&path)),
-                artist: r.get(3)?,
-                album: r.get(4)?,
-                album_artist: r.get(5)?,
-                genre: r.get(6)?,
-                year: r.get(7)?,
-                track_no: r.get(8)?,
-                disc_no: r.get(9)?,
-                duration_ms: r.get(10)?,
-                format: r.get(11)?,
-                bitrate: r.get(12)?,
-                has_art: r.get(13)?,
-                library: r.get(14)?,
-                added: r.get(15)?,
-                path,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = stmt.query_map(params_from_iter(&args), track_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(Page { total, seconds: ms / 1000, offset, rows })
+}
+
+/// The columns `track_row` reads, in its order.
+const ROW: &str = "t.id, t.title, t.path, coalesce(t.artist, ''), coalesce(t.group_album, ''), coalesce(t.group_artist, ''),
+    coalesce(t.genre, ''), t.year, t.track_no, t.disc_no, t.duration_ms, coalesce(t.format, ''), t.bitrate,
+    t.has_art, t.library_id, t.added";
+
+fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
+    let path: String = r.get(2)?;
+    Ok(TrackRow {
+        id: r.get(0)?,
+        title: r.get::<_, Option<String>>(1)?.unwrap_or_else(|| crate::group::file_stem(&path)),
+        artist: r.get(3)?,
+        album: r.get(4)?,
+        album_artist: r.get(5)?,
+        genre: r.get(6)?,
+        year: r.get(7)?,
+        track_no: r.get(8)?,
+        disc_no: r.get(9)?,
+        duration_ms: r.get(10)?,
+        format: r.get(11)?,
+        bitrate: r.get(12)?,
+        has_art: r.get(13)?,
+        library: r.get(14)?,
+        added: r.get(15)?,
+        path,
+    })
+}
+
+/// Every track id in the view, in its order (what "play" queues up).
+pub fn ids(conn: &Connection, f: &Filter, sort: &str, descending: bool) -> Result<Vec<i64>> {
+    let w = f.clause(&[]);
+    let mut stmt = conn.prepare(&format!("SELECT t.id FROM tracks t WHERE {} ORDER BY {}", w.sql, order_by(sort, descending)))?;
+    let ids = stmt.query_map(params_from_iter(&w.args), |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
+}
+
+/// Tracks by id, in the order asked for; ids of tracks that are gone or not
+/// playable are left out.
+pub fn by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<TrackRow>> {
+    let mut found = std::collections::HashMap::new();
+    for chunk in ids.chunks(500) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn.prepare(&format!("SELECT {ROW} FROM tracks t WHERE t.status = 'ok' AND t.id IN ({marks})"))?;
+        for row in stmt.query_map(params_from_iter(chunk), track_row)? {
+            let row = row?;
+            found.insert(row.id, row);
+        }
+    }
+    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
 }
 
 #[derive(Debug, Serialize)]

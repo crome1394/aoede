@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::browse::{self, Filter};
-use crate::{State, art, db, library};
+use crate::{State, art, db, library, stream};
 
 pub fn routes() -> Router<State> {
     Router::new()
@@ -27,6 +27,12 @@ pub fn routes() -> Router<State> {
         .route("/browse", get(columns))
         .route("/albums", get(albums))
         .route("/art/{track}", get(art))
+        .route("/tracks/ids", get(track_ids))
+        .route("/tracks/by-id", get(tracks_by_id))
+        .route("/play/{track}", get(play))
+        .route("/stream/{track}", get(stream_track))
+        .route("/queue", get(queue_get).put(queue_put))
+        .route("/queue/position", axum::routing::put(queue_position))
 }
 
 fn failed(e: &anyhow::Error) -> Response {
@@ -167,5 +173,122 @@ async fn art(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): Q
     match tokio::fs::read(&path).await {
         Ok(bytes) => (cache_headers, [(header::CONTENT_TYPE, "image/jpeg".to_string())], bytes).into_response(),
         Err(e) => failed(&e.into()),
+    }
+}
+
+async fn track_ids(AxState(state): AxState<State>, Query(q): Query<ListQuery>) -> Response {
+    match browse::ids(&state.db.lock(), &q.filter(), &q.sort, q.desc) {
+        Ok(ids) => Json(ids).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct IdsQuery {
+    /// Comma-separated.
+    ids: String,
+}
+
+async fn tracks_by_id(AxState(state): AxState<State>, Query(q): Query<IdsQuery>) -> Response {
+    let ids: Vec<i64> = q.ids.split(',').filter_map(|s| s.trim().parse().ok()).take(1000).collect();
+    match browse::by_ids(&state.db.lock(), &ids) {
+        Ok(rows) => Json(rows).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+/// What the player needs to start a track: its details, where to stream
+/// it from, and whether that stream is converted (then seeking asks for a
+/// new stream with `?start=` instead of jumping within it).
+async fn play(AxState(state): AxState<State>, Path(track): Path<i64>) -> Response {
+    let (row, source) = {
+        let conn = state.db.lock();
+        match (browse::by_ids(&conn, &[track]), stream::locate(&conn, track)) {
+            (Ok(mut rows), Ok(Some(src))) if !rows.is_empty() => (rows.remove(0), src),
+            (Err(e), _) | (_, Err(e)) => return failed(&e),
+            _ => return StatusCode::NOT_FOUND.into_response(),
+        }
+    };
+    let delivery = stream::delivery(&source).await;
+    Json(json!({ "track": row, "delivery": delivery, "converted": delivery.converted(), "url": format!("api/stream/{track}") }))
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct StreamQuery {
+    /// Seconds into the song, for converted streams.
+    start: Option<f64>,
+}
+
+async fn stream_track(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
+    let source = match stream::locate(&state.db.lock(), track) {
+        Ok(Some(s)) => s,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(e) => return failed(&e),
+    };
+    let result = match stream::delivery(&source).await {
+        stream::Delivery::Direct => stream::send_file(&source, &headers).await,
+        to => stream::send_converted(&source, to, q.start.unwrap_or(0.0).max(0.0), state.conversions.clone()).await,
+    };
+    result.unwrap_or_else(|e| failed(&e))
+}
+
+/// The play queue, kept on the server so a reload or another browser
+/// carries on from it. The track list and the place in it are stored
+/// apart, so moving on to the next song does not rewrite the whole list.
+#[derive(Deserialize, serde::Serialize, Default)]
+struct Queue {
+    #[serde(default)]
+    tracks: Vec<i64>,
+    #[serde(default)]
+    current: i64,
+    #[serde(default)]
+    position_ms: i64,
+}
+
+#[derive(Deserialize, serde::Serialize, Default)]
+struct Place {
+    current: i64,
+    position_ms: i64,
+}
+
+/// Longest queue kept: the whole of a large library.
+const MAX_QUEUE: usize = 250_000;
+
+async fn queue_get(AxState(state): AxState<State>) -> Response {
+    let conn = state.db.lock();
+    let read = || -> anyhow::Result<Queue> {
+        let tracks = db::setting(&conn, "queue.tracks")?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let place: Place = db::setting(&conn, "queue.place")?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Ok(Queue { tracks, current: place.current, position_ms: place.position_ms })
+    };
+    match read() {
+        Ok(q) => Json(q).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+async fn queue_put(AxState(state): AxState<State>, Json(q): Json<Queue>) -> Response {
+    if q.tracks.len() > MAX_QUEUE {
+        return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "error": "the queue is too long" }))).into_response();
+    }
+    let conn = state.db.lock();
+    let write = || -> anyhow::Result<()> {
+        db::atomic(&conn, || -> anyhow::Result<()> {
+            db::set_setting(&conn, "queue.tracks", &serde_json::to_string(&q.tracks)?)?;
+            db::set_setting(&conn, "queue.place", &serde_json::to_string(&Place { current: q.current, position_ms: q.position_ms })?)
+        })
+    };
+    match write() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+async fn queue_position(AxState(state): AxState<State>, Json(p): Json<Place>) -> Response {
+    let saved = serde_json::to_string(&p).map_err(anyhow::Error::from).and_then(|text| db::set_setting(&state.db.lock(), "queue.place", &text));
+    match saved {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => failed(&e),
     }
 }

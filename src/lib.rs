@@ -10,6 +10,7 @@ pub mod guard;
 pub mod library;
 pub mod scan;
 pub mod serve;
+pub mod stream;
 pub mod tags;
 pub mod web;
 
@@ -27,13 +28,15 @@ pub struct App {
     pub db: Mutex<Connection>,
     /// The scanner works on its own connection, in its own thread.
     pub scanner: Arc<scan::Scanner>,
+    /// Songs being converted by ffmpeg right now (see `stream`).
+    pub conversions: Arc<tokio::sync::Semaphore>,
 }
 
 pub type State = Arc<App>;
 
 impl App {
     pub fn new(cfg: config::Config, conn: Connection) -> State {
-        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default() })
+        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots() })
     }
 }
 
@@ -43,6 +46,8 @@ pub fn router(state: State) -> Router {
         .nest("/api", api::routes())
         .route("/", get(web::index))
         .route("/{*path}", get(web::asset))
+        // The largest body sent: a play queue as long as the whole library.
+        .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), guard::guard))
         .with_state(state)
 }
