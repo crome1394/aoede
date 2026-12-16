@@ -8,6 +8,23 @@ All notable changes to Aoede. The format follows
 
 ### Added
 
+- Library health (schema 9), under Manage:
+  - **Check for damage** decodes every file in full (ffmpeg) in the
+    background at low priority, and tests FLAC files against their own
+    checksum (`flac -t`); it says where the damage starts, and checks a
+    file again only when it changes. Damaged songs are flagged with ⚠ in
+    the lists, never hidden or moved.
+  - A report of duplicates (same file, or same artist, title and length,
+    with the copy to keep suggested), missing and unreadable files,
+    leftovers that are not music (`Thumbs.db`, archives…, found by scans),
+    albums split by disagreeing tags, one artist spelled several ways,
+    folders without artwork, albums without track numbers or album artist,
+    and files off the naming template.
+  - Fixes you approve: move duplicates and leftovers to the library's
+    `.aoede-trash/` folder (a plan, like adding; a duplicate's plays,
+    rating and playlist places go to the copy kept), and forget songs whose
+    files are gone.
+
 - Adding music (schema 8): drop files or folders anywhere on the page (or
   use the Inbox's buttons). Uploads wait in an inbox on Aoede's own disk,
   with their tags read and copies of songs already in the library marked.

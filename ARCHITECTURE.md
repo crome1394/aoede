@@ -34,6 +34,7 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `names.rs` | Naming templates (`{albumartist}/[{year} - ]{album}/…`) and the rules for any path Aoede writes |
 | `changes.rs` | Change plans, the only code that writes into a library: copy beside, read back and compare SHA-256, hard-link into place (never over a file), log; recovery after a restart |
 | `adding.rs` | The API for the inbox, plans and the change log |
+| `health.rs` | Library health: the damage check (`Checker`, ffmpeg and `flac -t`), leftovers recorded by scans, the report, forgetting missing songs, merging a duplicate's plays into the copy kept |
 | `stats.rs` | Plays, skips, ratings and loved songs; the play rule |
 | `browse.rs` | Queries of the library view: song list (filter, sort, page), column browser, albums, search |
 | `group.rs` | Album and album-artist grouping, sort keys; run after every scanned folder |
@@ -146,6 +147,20 @@ destination. Applying takes the scan lock and works one file at a time
 scanner's own folder code, then chapters are looked for, and only then do
 the uploads leave the inbox. Step rows record each copy's temporary name,
 so one cut off by a restart is removed at the next start.
+
+## Library health
+
+The damage check runs in its own thread with its own connection, one file
+at a time under `nice`, and records a verdict per song with the file's
+mtime in `track_checks`, so only new or changed files are checked again.
+ffmpeg runs with `-xerror` and `-progress`, so a fault stops it and the
+last position reported is where the damage starts; a file that decodes
+cleanly but comes up more than 2% short of its header's length is cut off.
+The report is built from the database alone (well under a second on
+150,000 songs, on its own connection). Moving to the trash is a change
+plan step (`changes::trash_file`: a rename into `.aoede-trash/plan-N/`,
+never over a file); the song's row goes, after its plays, rating and
+playlist places have moved to the copy kept (`health::merge_into`).
 
 ## Plays and ratings
 

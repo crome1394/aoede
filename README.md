@@ -50,11 +50,13 @@ For a real installation (Proxmox LXC, music on a NAS, systemd) see
 
 ## Status
 
-Step 7 of the [plan](docs/plan.md): libraries are scanned, browsed,
+Step 8 of the [plan](docs/plan.md): libraries are scanned, browsed,
 searched and played, behind a password; plays, ratings and loved songs
 are kept; playlists and smart playlists organise them; long mixes show
 their chapters and carry on where you stopped; music is added by upload,
-through an inbox and a plan you approve. Library health comes next.
+through an inbox and a plan you approve; a health page finds damaged
+files, duplicates and leftovers. Gapless playback and volume levelling
+come next.
 
 ## License
 
