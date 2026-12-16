@@ -206,7 +206,9 @@ fn browsing_searching_and_art() {
     let cols = browse::columns(&conn, &all).unwrap();
     let names = |v: &[browse::Entry]| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&cols.genres), ["Pop", "Soundtrack", ""]);
-    assert_eq!(names(&cols.artists), ["Daft Punk", "Various Artists", ""]);
+    // The untagged mix's artist comes from its file name, marked as such.
+    assert_eq!(names(&cols.artists), ["Daft Punk", "DJ Scorch", "Various Artists"]);
+    assert!(cols.artists[1].guessed && !cols.artists[0].guessed);
     let hits = cols.albums.iter().find(|a| a.album == "Hits of 1985").expect("disc marker removed, one album");
     assert_eq!((hits.artist.as_str(), hits.tracks, hits.year), ("Various Artists", 2, Some(1985)));
 
@@ -218,7 +220,8 @@ fn browsing_searching_and_art() {
     let none = Filter { genre: Some(String::new()), ..Filter::default() };
     let page = browse::tracks(&conn, &none, "artist", false, 0, 50).unwrap();
     assert_eq!(page.total, 1);
-    assert_eq!(page.rows[0].title, "DJ Scorch - Forever Hardcore");
+    assert_eq!((page.rows[0].title.as_str(), page.rows[0].artist.as_str()), ("Forever Hardcore", "DJ Scorch"));
+    assert_eq!(page.rows[0].guessed, 1 | 2, "title and artist guessed, album not");
 
     // Search: word starts, any field, file names included.
     let search = |q: &str| browse::tracks(&conn, &Filter { q: Some(q.into()), ..Filter::default() }, "title", false, 0, 50).unwrap();

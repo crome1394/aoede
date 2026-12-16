@@ -101,6 +101,8 @@ pub struct TrackRow {
     pub library: i64,
     pub path: String,
     pub added: i64,
+    /// Which names come from the file name, not tags: 1 title, 2 artist, 4 album.
+    pub guessed: u8,
 }
 
 #[derive(Debug, Serialize)]
@@ -129,9 +131,10 @@ pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offse
 }
 
 /// The columns `track_row` reads, in its order.
-const ROW: &str = "t.id, t.title, t.path, coalesce(t.artist, ''), coalesce(t.group_album, ''), coalesce(t.group_artist, ''),
-    coalesce(t.genre, ''), t.year, t.track_no, t.disc_no, t.duration_ms, coalesce(t.format, ''), t.bitrate,
-    t.has_art, t.library_id, t.added";
+const ROW: &str = "t.id, coalesce(t.title, t.guess_title), t.path, coalesce(t.artist, t.guess_artist, ''), coalesce(t.group_album, ''),
+    coalesce(t.group_artist, ''), coalesce(t.genre, ''), t.year, t.track_no, t.disc_no, t.duration_ms, coalesce(t.format, ''), t.bitrate,
+    t.has_art, t.library_id, t.added,
+    (t.title IS NULL) | ((t.artist IS NULL AND t.guess_artist IS NOT NULL) << 1) | ((t.album IS NULL AND t.guess_album IS NOT NULL) << 2)";
 
 fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
     let path: String = r.get(2)?;
@@ -151,6 +154,7 @@ fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
         has_art: r.get(13)?,
         library: r.get(14)?,
         added: r.get(15)?,
+        guessed: r.get(16)?,
         path,
     })
 }
@@ -182,6 +186,8 @@ pub fn by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<TrackRow>> {
 pub struct Entry {
     pub name: String,
     pub tracks: i64,
+    /// From file names, not tags.
+    pub guessed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -193,6 +199,9 @@ pub struct Album {
     pub seconds: i64,
     /// A track to take the album's picture from.
     pub art: i64,
+    /// From file names, not tags.
+    pub guessed_artist: bool,
+    pub guessed_album: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -204,21 +213,25 @@ pub struct Columns {
 
 /// The column browser: genres (filtered by search), artists (by genre too)
 /// and albums (by genre and artist too).
+/// A track whose listed artist comes from its file name alone.
+const GUESSED_ARTIST: &str = "(t.artist IS NULL AND t.album_artist IS NULL AND t.guess_artist IS NOT NULL)";
+
 pub fn columns(conn: &Connection, f: &Filter) -> Result<Columns> {
-    let list = |column: &str, order: &str, skip: &[&str]| -> Result<Vec<Entry>> {
+    // `guessed`: every track's value for this entry comes from file names.
+    let list = |column: &str, guessed: &str, order: &str, skip: &[&str]| -> Result<Vec<Entry>> {
         let w = f.clause(skip);
         let mut stmt = conn.prepare(&format!(
-            "SELECT coalesce({column}, '') AS name, count(*) FROM tracks t WHERE {} GROUP BY name COLLATE NOCASE ORDER BY {order}",
+            "SELECT coalesce({column}, '') AS name, count(*), min({guessed}) FROM tracks t WHERE {} GROUP BY name COLLATE NOCASE ORDER BY {order}",
             w.sql
         ))?;
         let rows = stmt
-            .query_map(params_from_iter(&w.args), |r| Ok(Entry { name: r.get(0)?, tracks: r.get(1)? }))?
+            .query_map(params_from_iter(&w.args), |r| Ok(Entry { name: r.get(0)?, tracks: r.get(1)?, guessed: r.get(2)? }))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     };
     Ok(Columns {
-        genres: list("t.genre", "name = '', name COLLATE NOCASE", &["genre", "artist", "album"])?,
-        artists: list("t.group_artist", "name = '', min(t.artist_key)", &["artist", "album"])?,
+        genres: list("t.genre", "0", "name = '', name COLLATE NOCASE", &["genre", "artist", "album"])?,
+        artists: list("t.group_artist", GUESSED_ARTIST, "name = '', min(t.artist_key)", &["artist", "album"])?,
         albums: albums(conn, f, &["album"])?,
     })
 }
@@ -232,7 +245,8 @@ pub fn albums(conn: &Connection, f: &Filter, skip: &[&str]) -> Result<Vec<Album>
         // those as the tag columns and split compilations by artist.
         "SELECT coalesce(t.group_album, '') AS album_name, coalesce(t.group_artist, '') AS artist_name, max(t.year),
                 count(*), coalesce(sum(t.duration_ms), 0) / 1000,
-                coalesce(min(CASE WHEN t.has_art THEN t.id END), min(t.id))
+                coalesce(min(CASE WHEN t.has_art THEN t.id END), min(t.id)),
+                min({GUESSED_ARTIST}), min(t.album IS NULL AND t.guess_album IS NOT NULL)
          FROM tracks t WHERE {}
          GROUP BY album_name COLLATE NOCASE, artist_name COLLATE NOCASE
          ORDER BY album_name = '', min(t.artist_key), min(t.album_key)",
@@ -240,7 +254,16 @@ pub fn albums(conn: &Connection, f: &Filter, skip: &[&str]) -> Result<Vec<Album>
     ))?;
     let rows = stmt
         .query_map(params_from_iter(&w.args), |r| {
-            Ok(Album { album: r.get(0)?, artist: r.get(1)?, year: r.get(2)?, tracks: r.get(3)?, seconds: r.get(4)?, art: r.get(5)? })
+            Ok(Album {
+                album: r.get(0)?,
+                artist: r.get(1)?,
+                year: r.get(2)?,
+                tracks: r.get(3)?,
+                seconds: r.get(4)?,
+                art: r.get(5)?,
+                guessed_artist: r.get(6)?,
+                guessed_album: r.get(7)?,
+            })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)

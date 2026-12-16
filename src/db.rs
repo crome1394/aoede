@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -67,18 +67,41 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     }
     if version < 3 {
         atomic(conn, || -> Result<()> {
-            // Grouping first, the search index after: its triggers expect
-            // every row they change to be in the index already, so no
-            // existing track may change between creating and filling it.
+            // The search index is filled straight after its triggers are
+            // made: they expect every row they change to be in it already,
+            // so no track may change in between. Grouping fills the new
+            // columns in the last step, with the code of this version.
             conn.execute_batch(SCHEMA_3)?;
-            crate::group::regroup_all(conn)?;
             conn.execute_batch(SCHEMA_3_SEARCH)?;
             conn.execute_batch("INSERT INTO tracks_fts (tracks_fts) VALUES ('rebuild'); PRAGMA user_version = 3;")?;
             Ok(())
         })?;
     }
+    if version < 4 {
+        atomic(conn, || -> Result<()> {
+            conn.execute_batch(SCHEMA_4)?;
+            crate::group::regroup_all(conn)?;
+            conn.execute_batch("PRAGMA user_version = 4;")?;
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+/// Names guessed from file names (see `guess`), waveforms kept in the
+/// database rather than as thousands of small files, and a per-library
+/// choice of working them out while scanning.
+const SCHEMA_4: &str = "
+ALTER TABLE tracks ADD COLUMN guess_title TEXT;    -- only when the tag is missing
+ALTER TABLE tracks ADD COLUMN guess_artist TEXT;
+ALTER TABLE tracks ADD COLUMN guess_album TEXT;
+CREATE TABLE waves (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks ON DELETE CASCADE,
+    mtime    INTEGER NOT NULL,                     -- the file's time when measured
+    bars     BLOB NOT NULL                         -- wave::BARS bytes
+) STRICT;
+ALTER TABLE libraries ADD COLUMN waveforms INTEGER NOT NULL DEFAULT 0;
+";
 
 /// Libraries, their folders and their tracks (step 1 of the plan).
 ///

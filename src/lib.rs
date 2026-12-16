@@ -6,6 +6,7 @@ pub mod browse;
 pub mod config;
 pub mod db;
 pub mod group;
+pub mod guess;
 pub mod guard;
 pub mod library;
 pub mod scan;

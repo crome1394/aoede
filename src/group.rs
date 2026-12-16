@@ -117,9 +117,13 @@ pub fn sort_key(s: &str) -> String {
 
 struct Row {
     id: i64,
+    /// Artist and album: the tag, else the guess from the file name.
     artist: Option<String>,
     album_artist: Option<String>,
     album: Option<String>,
+    guess_title: Option<String>,
+    guess_artist: Option<String>,
+    guess_album: Option<String>,
     sort_artist: Option<String>,
     sort_album_artist: Option<String>,
     sort_album: Option<String>,
@@ -136,17 +140,29 @@ pub fn regroup(conn: &Connection, library_id: i64, folder: &str) -> Result<()> {
              FROM tracks WHERE library_id = ?1 AND folder = ?2",
         )?;
         stmt.query_map(params![library_id, folder], |r| {
+            let title: Option<String> = r.get(8)?;
+            let artist: Option<String> = r.get(1)?;
+            let album: Option<String> = r.get(3)?;
+            let path: String = r.get(9)?;
+            // Only for files whose tags say nothing about themselves.
+            let guess = (title.is_none() || artist.is_none()).then(|| crate::guess::from_path(&path));
+            let guess_title = title.is_none().then(|| guess.as_ref().map(|g| g.title.clone())).flatten();
+            let guess_artist = if artist.is_none() { guess.as_ref().and_then(|g| g.artist.clone()) } else { None };
+            let guess_album = if album.is_none() { guess.as_ref().and_then(|g| g.album.clone()) } else { None };
             Ok(Row {
                 id: r.get(0)?,
-                artist: r.get(1)?,
+                artist: artist.or_else(|| guess_artist.clone()),
                 album_artist: r.get(2)?,
-                album: r.get(3)?,
+                album: album.or_else(|| guess_album.clone()),
+                guess_title,
+                guess_artist,
+                guess_album,
                 sort_artist: r.get(4)?,
                 sort_album_artist: r.get(5)?,
                 sort_album: r.get(6)?,
                 sort_title: r.get(7)?,
-                title: r.get(8)?,
-                path: r.get(9)?,
+                title,
+                path,
             })
         })?
         .collect::<rusqlite::Result<_>>()?
@@ -158,7 +174,8 @@ pub fn regroup(conn: &Connection, library_id: i64, folder: &str) -> Result<()> {
         albums.entry(key).or_default().push(row);
     }
     let mut stmt = conn.prepare(
-        "UPDATE tracks SET group_artist = ?2, group_album = ?3, artist_key = ?4, album_key = ?5, title_key = ?6 WHERE id = ?1",
+        "UPDATE tracks SET group_artist = ?2, group_album = ?3, artist_key = ?4, album_key = ?5, title_key = ?6,
+                guess_title = ?7, guess_artist = ?8, guess_album = ?9 WHERE id = ?1",
     )?;
     for (key, members) in &albums {
         let single = key.is_empty();
@@ -177,7 +194,7 @@ pub fn regroup(conn: &Connection, library_id: i64, folder: &str) -> Result<()> {
                 (a, r.sort_artist.clone().filter(|_| r.artist.as_deref().map(main_artist) == r.artist.as_deref()))
             };
             let group_album = r.album.as_deref().map(album_name).unwrap_or_default();
-            let title = r.title.clone().unwrap_or_else(|| file_stem(&r.path));
+            let title = r.title.clone().or_else(|| r.guess_title.clone()).unwrap_or_else(|| file_stem(&r.path));
             stmt.execute(params![
                 r.id,
                 group_artist,
@@ -185,6 +202,9 @@ pub fn regroup(conn: &Connection, library_id: i64, folder: &str) -> Result<()> {
                 artist_sort.map_or_else(|| sort_key(&group_artist), |s| s.to_lowercase()),
                 r.sort_album.as_deref().map_or_else(|| sort_key(&group_album), str::to_lowercase),
                 r.sort_title.as_deref().map_or_else(|| sort_key(&title), str::to_lowercase),
+                r.guess_title,
+                r.guess_artist,
+                r.guess_album,
             ])?;
         }
     }
