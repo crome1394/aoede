@@ -26,7 +26,8 @@ pub fn is_audio(name: &str) -> bool {
 }
 
 /// Everything the scanner stores about a file besides where it is.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Meta {
     pub format: String,
     pub duration_ms: Option<i64>,

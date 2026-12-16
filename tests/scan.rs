@@ -701,3 +701,130 @@ fn chapters_from_cue_sheets_and_files_and_resume() {
     assert_eq!(stats::resume_point(&conn, inside).unwrap(), None);
     assert_eq!(stats::remember(&conn, inside, 5_000).unwrap(), None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_plans_and_never_overwriting() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    let Some(lab) = Lab::new("adding") else { return };
+    // Uploads are made in a folder outside the library.
+    let outside = Lab { dir: lab.dir.join("out"), music: lab.dir.join("out") };
+    outside.make("Set/DJ Test - Dawn.mp3", 500, &[("title", "Dawn"), ("artist", "DJ Test"), ("album", "Live"), ("date", "2021"), ("track", "1")]);
+    let cue = b"FILE \"DJ Test - Dawn.mp3\" MP3\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:01:00\n";
+    std::fs::write(outside.music.join("Set/DJ Test - Dawn.cue"), cue).unwrap();
+    lab.make("Old/a.mp3", 300, &[("title", "Already here"), ("artist", "Ann")]);
+    let conn = db::open(&lab.db()).unwrap();
+    let lib = library::add(&conn, "Music", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let (_, app) = signed_in(conn, aoede::config::Config::for_tests(lab.dir.clone()));
+    let send = |method: &'static str, uri: String, body: Vec<u8>| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("host", "localhost")
+                .header("origin", "http://localhost")
+                .header("content-type", "application/json")
+                .header("content-length", body.len())
+                .body(Body::from(body))
+                .unwrap();
+            let res = app.oneshot(req).await.unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+    let upload = |name: &str, bytes: Vec<u8>| send("POST", format!("/api/inbox?batch=b1&name={}", name.replace(' ', "%20")), bytes);
+
+    // Uploads: music and its cue sheet; other files are refused.
+    let mix = std::fs::read(outside.music.join("Set/DJ Test - Dawn.mp3")).unwrap();
+    let (s, a) = upload("Set/DJ Test - Dawn.mp3", mix.clone()).await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    assert_eq!(a["meta"]["title"], "Dawn");
+    let (s, c) = upload("Set/DJ Test - Dawn.cue", cue.to_vec()).await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    assert_eq!(upload("Set/notes.txt", b"hi".to_vec()).await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(upload("../escape.mp3", b"x".to_vec()).await.0, StatusCode::BAD_REQUEST);
+    let (a, c) = (a["id"].as_i64().unwrap(), c["id"].as_i64().unwrap());
+    // The same bytes as a song in the library: marked as a duplicate.
+    let here = std::fs::read(lab.music.join("Old/a.mp3")).unwrap();
+    let (_, d) = upload("a copy.mp3", here).await;
+    let d = d["id"].as_i64().unwrap();
+
+    // No library chosen yet: no plan, and nothing is written.
+    let (s, p) = send("POST", "/api/plans".into(), json!({ "ids": [a, c] }).to_string().into_bytes()).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{p}");
+    assert!(p["problems"][0]["problem"].as_str().unwrap().contains("library"));
+    let (s, _) = send("PUT", "/api/inbox/place".into(), json!({ "ids": [a, c, d], "library_id": lib.id }).to_string().into_bytes()).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, inbox) = send("GET", "/api/inbox".into(), vec![]).await;
+    let item = |id: i64| inbox["items"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap().clone();
+    assert_eq!(item(a)["proposed"], "DJ Test/2021 - Live/01 Dawn.mp3");
+    assert_eq!(item(c)["proposed"], "DJ Test/2021 - Live/01 Dawn.cue", "a cue sheet follows its mix and takes its name");
+    assert_eq!(item(d)["duplicate"]["exact"], true);
+    assert_eq!(item(d)["duplicate"]["path"], "Old/a.mp3");
+    assert_eq!(inbox["libraries"][0]["writable"]["ok"], true);
+
+    // A path that is taken is refused at planning, and never overwritten.
+    let (s, _) = send("PUT", "/api/inbox/place".into(), json!({ "ids": [d], "target": "Old/a.mp3" }).to_string().into_bytes()).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, p) = send("POST", "/api/plans".into(), json!({ "ids": [d] }).to_string().into_bytes()).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(p["problems"][0]["problem"].as_str().unwrap().contains("never overwritten"), "{p}");
+    // Paths that leave the library, or change the extension, are refused.
+    assert_eq!(send("PUT", "/api/inbox/place".into(), json!({ "ids": [d], "target": "../x.mp3" }).to_string().into_bytes()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send("PUT", "/api/inbox/place".into(), json!({ "ids": [d], "target": "x.flac" }).to_string().into_bytes()).await.0, StatusCode::BAD_REQUEST);
+
+    // Plan, then apply.
+    let (s, plan) = send("POST", "/api/plans".into(), json!({ "ids": [c, a] }).to_string().into_bytes()).await;
+    assert_eq!(s, StatusCode::CREATED, "{plan}");
+    assert_eq!(plan["steps"][0]["name"], "Set/DJ Test - Dawn.mp3", "music first");
+    assert!(!lab.music.join("DJ Test").exists(), "planning writes nothing");
+    let id = plan["id"].as_i64().unwrap();
+    assert_eq!(send("POST", format!("/api/plans/{id}/apply"), vec![]).await.0, StatusCode::ACCEPTED);
+    assert_eq!(send("POST", format!("/api/plans/{id}/apply"), vec![]).await.0, StatusCode::CONFLICT, "only once");
+    let mut done = Value::Null;
+    for _ in 0..100 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        done = send("GET", format!("/api/plans/{id}"), vec![]).await.1;
+        if done["status"] != "applying" {
+            break;
+        }
+    }
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(std::fs::read(lab.music.join("DJ Test/2021 - Live/01 Dawn.mp3")).unwrap(), mix);
+    // Indexed without a scan, chapters and all; the uploads are gone.
+    let conn = db::open(&lab.db()).unwrap();
+    let track = lab.id_of("DJ Test/2021 - Live/01 Dawn.mp3").expect("indexed");
+    assert_eq!(aoede::chapters::of(&conn, track).unwrap().len(), 2);
+    let (_, inbox) = send("GET", "/api/inbox".into(), vec![]).await;
+    assert_eq!(inbox["items"].as_array().unwrap().len(), 1, "only the duplicate is left");
+    let (_, log) = send("GET", "/api/changes".into(), vec![]).await;
+    let ops: Vec<&str> = log.as_array().unwrap().iter().map(|l| l["op"].as_str().unwrap()).collect();
+    assert_eq!(ops.iter().filter(|o| **o == "add").count(), 2);
+    assert!(ops.contains(&"folder"));
+    let names: Vec<String> = std::fs::read_dir(lab.music.join("DJ Test/2021 - Live")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names.len(), 2, "no temporary files left: {names:?}");
+    // A rescan finds nothing new: the folder was indexed as a scan would.
+    drop(conn);
+    let p = lab.scan(false);
+    assert_eq!((p.added, p.updated, p.missing), (0, 0, 0));
+
+    // A library Aoede may not write to: said plainly, and no plan.
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().as_raw() != 0 {
+        std::fs::set_permissions(&lab.music, std::fs::Permissions::from_mode(0o555)).unwrap();
+        send("PUT", "/api/inbox/place".into(), json!({ "ids": [d], "target": "" }).to_string().into_bytes()).await;
+        let (_, inbox) = send("GET", "/api/inbox".into(), vec![]).await;
+        assert_eq!(inbox["libraries"][0]["writable"]["ok"], false);
+        let (s, p) = send("POST", "/api/plans".into(), json!({ "ids": [d] }).to_string().into_bytes()).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        assert!(p["problems"][0]["problem"].as_str().unwrap().contains("may not write"), "{p}");
+        std::fs::set_permissions(&lab.music, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}

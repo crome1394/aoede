@@ -133,6 +133,24 @@ impl Scanner {
         result
     }
 
+    /// Indexes folders where files were just added (by a change plan), as a
+    /// scan would, without walking the library. Holds no lock: the caller
+    /// has the scan lock.
+    pub fn index_folders(&self, conn: &Connection, lib: &Library, folders: &[String]) -> Result<()> {
+        for rel in folders {
+            let abs = lib.path.join(rel);
+            let meta = std::fs::metadata(&abs)?;
+            let mut files: Vec<String> = std::fs::read_dir(&abs)?
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect();
+            files.sort();
+            self.folder(conn, lib, rel, &files, mtime_ns(&meta))?;
+        }
+        self.chapters(conn, lib, false)
+    }
+
     /// Finds chapters for songs new or changed since the last look: a cue
     /// sheet beside them, or chapters inside long files. Written in batches,
     /// so a scan of many short songs costs little.
@@ -457,7 +475,7 @@ fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
     meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec())
 }
 
-fn lock(data: &Path) -> Result<std::fs::File> {
+pub(crate) fn lock(data: &Path) -> Result<std::fs::File> {
     let path = data.join("scan.lock");
     let file = std::fs::OpenOptions::new()
         .create(true)

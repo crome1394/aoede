@@ -52,6 +52,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/playlists/{id}/remove", post(playlist_remove))
         .route("/playlists/{id}/move", post(playlist_move))
         .route("/playlists/{id}/m3u", get(playlist_m3u))
+        .merge(crate::adding::routes())
         .merge(crate::account::routes())
         .layer(axum::middleware::from_fn_with_state(state, crate::account::require))
         .route("/health", get(health))

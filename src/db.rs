@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -113,8 +113,63 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             Ok(())
         })?;
     }
+    if version < 8 {
+        conn.execute_batch(&format!("BEGIN;{SCHEMA_8}PRAGMA user_version = 8;COMMIT;"))?;
+    }
     Ok(())
 }
+
+/// Adding music (step 7): uploads waiting in the inbox, change plans and
+/// their steps, and a log of everything Aoede ever did to a file (kept).
+const SCHEMA_8: &str = "
+ALTER TABLE libraries ADD COLUMN template TEXT;          -- NULL: the kind's default
+CREATE TABLE inbox (
+    id          INTEGER PRIMARY KEY,
+    batch       TEXT NOT NULL,                           -- one drop or choice of files
+    name        TEXT NOT NULL,                           -- as uploaded, with its folders
+    stored      TEXT NOT NULL,                           -- file name in the inbox folder
+    size        INTEGER NOT NULL,
+    sha256      TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('audio', 'extra')),
+    meta        TEXT,                                    -- tags::Meta as JSON
+    problem     TEXT,                                    -- why the tags could not be read
+    added       INTEGER NOT NULL,
+    library_id  INTEGER REFERENCES libraries ON DELETE SET NULL,
+    target      TEXT                                     -- a path chosen by hand
+) STRICT;
+CREATE TABLE change_plans (
+    id       INTEGER PRIMARY KEY,
+    created  INTEGER NOT NULL,
+    status   TEXT NOT NULL CHECK (status IN ('planned', 'applying', 'done', 'failed', 'stopped', 'cancelled')),
+    finished INTEGER,
+    error    TEXT
+) STRICT;
+CREATE TABLE change_steps (
+    plan_id    INTEGER NOT NULL REFERENCES change_plans ON DELETE CASCADE,
+    n          INTEGER NOT NULL,
+    op         TEXT NOT NULL,
+    inbox_id   INTEGER,
+    name       TEXT NOT NULL,
+    library_id INTEGER NOT NULL,
+    path       TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    sha256     TEXT NOT NULL,
+    status     TEXT NOT NULL CHECK (status IN ('planned', 'done', 'failed')),
+    error      TEXT,
+    temp       TEXT,                                     -- the copy's name while it is checked
+    PRIMARY KEY (plan_id, n)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE change_log (
+    id         INTEGER PRIMARY KEY,
+    at         INTEGER NOT NULL,
+    plan_id    INTEGER,
+    op         TEXT NOT NULL,
+    library_id INTEGER,
+    path       TEXT NOT NULL,
+    detail     TEXT NOT NULL
+) STRICT;
+";
 
 /// Mixes (step 6): chapters inside long files, and where you stopped.
 /// `chapter_checks` records what the scan looked at, so it looks again only

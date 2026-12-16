@@ -1,17 +1,21 @@
 //! Aoede: a music library and player for the browser.
 
 pub mod account;
+pub mod adding;
 pub mod api;
 pub mod auth;
 pub mod art;
 pub mod browse;
+pub mod changes;
 pub mod chapters;
 pub mod config;
 pub mod db;
 pub mod group;
 pub mod guess;
 pub mod guard;
+pub mod inbox;
 pub mod library;
+pub mod names;
 pub mod playlists;
 pub mod scan;
 pub mod stats;
@@ -52,6 +56,10 @@ impl App {
     pub fn new(cfg: config::Config, conn: Connection) -> State {
         // Waveforms were once loose files here; they are in the database now.
         let _ = std::fs::remove_dir_all(cfg.data.join("waves"));
+        crate::inbox::tidy(&cfg.data);
+        if let Err(e) = crate::changes::recover(&conn) {
+            tracing::warn!("checking for change plans cut off by a restart: {e:#}");
+        }
         Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)), net: Arc::new(serve::Listeners::new(serve::Limits::default())), limiter: auth::Limiter::default() })
     }
 }

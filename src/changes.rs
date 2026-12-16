@@ -1,0 +1,421 @@
+//! Change plans: the only way Aoede writes into a library (step 7).
+//!
+//! A plan is a list of steps, made and shown before anything happens, and
+//! applied only when you say so, one file at a time:
+//!
+//! 1. the file is copied next to where it goes, under a hidden temporary
+//!    name, and flushed to disk;
+//! 2. the copy is read back and must match the upload byte for byte (its
+//!    SHA-256 and length);
+//! 3. it is given its real name with a hard link, which fails if anything
+//!    is there already, so no file is ever overwritten (a filesystem
+//!    without hard links gets a check and a rename instead);
+//! 4. the temporary name is removed.
+//!
+//! A failed step stops the plan; files already added stay, whole and
+//! indexed. Every step is written to `change_log`, which is never pruned.
+//! Folders the new files land in are indexed straight away (no scan), and
+//! only then are the uploads removed from the inbox. Plans hold the scan
+//! lock, so a scan and a plan never run together.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use crate::{db, inbox, library};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Step {
+    pub n: i64,
+    pub op: String,
+    pub inbox_id: Option<i64>,
+    pub name: String,
+    pub library_id: i64,
+    pub library: String,
+    pub path: String,
+    pub size: i64,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Plan {
+    pub id: i64,
+    pub created: i64,
+    pub status: String,
+    pub finished: Option<i64>,
+    pub error: Option<String>,
+    pub steps: Vec<Step>,
+    /// New files would get another owner (see `library::writable`).
+    pub warnings: Vec<String>,
+}
+
+/// Why a file cannot be part of a plan.
+#[derive(Debug, Clone, Serialize)]
+pub struct Problem {
+    pub inbox_id: i64,
+    pub name: String,
+    pub problem: String,
+}
+
+/// Plans adding uploads to their libraries. Nothing is written to any
+/// library; either a plan comes back, or the problems that stop one.
+pub fn plan(conn: &Connection, ids: &[i64]) -> Result<std::result::Result<Plan, Vec<Problem>>> {
+    let all = inbox::list(conn)?;
+    let mut chosen: Vec<&inbox::Item> = all.iter().filter(|i| ids.contains(&i.id)).collect();
+    if chosen.is_empty() {
+        bail!("nothing chosen");
+    }
+    // Music first, so a cue sheet lands after its mix.
+    chosen.sort_by_key(|i| (i.kind != "audio", i.id));
+    let libraries = library::list(conn)?;
+    let mut problems = Vec::new();
+    let mut warnings = Vec::new();
+    let mut steps: Vec<(&inbox::Item, &library::Library, String)> = Vec::new();
+    let mut taken: Vec<PathBuf> = Vec::new();
+    for item in chosen {
+        let mut say = |problem: String| problems.push(Problem { inbox_id: item.id, name: item.name.clone(), problem });
+        let Some(lib) = item.library_id.and_then(|id| libraries.iter().find(|l| l.id == id)) else {
+            say("Choose a library for it.".into());
+            continue;
+        };
+        if let Some(p) = &item.problem {
+            say(format!("Its tags cannot be read, so it may be damaged: {p}"));
+            continue;
+        }
+        let Some(path) = item.path() else {
+            say("Choose where it goes.".into());
+            continue;
+        };
+        if let Err(e) = crate::names::check(path) {
+            say(format!("{e:#}"));
+            continue;
+        }
+        let w = library::writable(lib);
+        if !w.ok {
+            say(w.problem.unwrap_or_default());
+            continue;
+        }
+        if let Some(w) = w.warning
+            && !warnings.contains(&w)
+        {
+            warnings.push(w);
+        }
+        let full = lib.path.join(path);
+        if full.symlink_metadata().is_ok() {
+            say(format!("There is a file at {path} already; it is never overwritten. Choose another path."));
+            continue;
+        }
+        if taken.contains(&full) {
+            say(format!("Another file in this plan goes to {path}."));
+            continue;
+        }
+        taken.push(full);
+        steps.push((item, lib, path.to_string()));
+    }
+    if !problems.is_empty() {
+        return Ok(Err(problems));
+    }
+    let id = db::atomic(conn, || -> Result<i64> {
+        conn.execute("INSERT INTO change_plans (created, status) VALUES (?1, 'planned')", [db::now()])?;
+        let id = conn.last_insert_rowid();
+        for (n, (item, lib, path)) in steps.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO change_steps (plan_id, n, op, inbox_id, name, library_id, path, size, sha256, status)
+                 VALUES (?1, ?2, 'add', ?3, ?4, ?5, ?6, ?7, ?8, 'planned')",
+                params![id, i64::try_from(n)?, item.id, item.name, lib.id, path, item.size, item.sha256],
+            )?;
+        }
+        Ok(id)
+    })?;
+    let mut plan = get(conn, id)?.context("the plan vanished")?;
+    plan.warnings = warnings;
+    Ok(Ok(plan))
+}
+
+pub fn get(conn: &Connection, id: i64) -> Result<Option<Plan>> {
+    let Some((created, status, finished, error)) = conn
+        .query_row("SELECT created, status, finished, error FROM change_plans WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT s.n, s.op, s.inbox_id, s.name, s.library_id, coalesce(l.name, ''), s.path, s.size, s.status, s.error
+         FROM change_steps s LEFT JOIN libraries l ON l.id = s.library_id WHERE s.plan_id = ?1 ORDER BY s.n",
+    )?;
+    let steps = stmt
+        .query_map([id], |r| {
+            Ok(Step {
+                n: r.get(0)?,
+                op: r.get(1)?,
+                inbox_id: r.get(2)?,
+                name: r.get(3)?,
+                library_id: r.get(4)?,
+                library: r.get(5)?,
+                path: r.get(6)?,
+                size: r.get(7)?,
+                status: r.get(8)?,
+                error: r.get(9)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Some(Plan { id, created, status, finished, error, steps, warnings: Vec::new() }))
+}
+
+/// Drops a plan that was never applied.
+pub fn cancel(conn: &Connection, id: i64) -> Result<bool> {
+    Ok(conn.execute("UPDATE change_plans SET status = 'cancelled', finished = ?2 WHERE id = ?1 AND status = 'planned'", params![id, db::now()])? > 0)
+}
+
+/// Marks a plan as being applied; false if it is not waiting to be.
+pub fn claim(conn: &Connection, id: i64) -> Result<bool> {
+    Ok(conn.execute("UPDATE change_plans SET status = 'applying' WHERE id = ?1 AND status = 'planned'", [id])? > 0)
+}
+
+fn sha256_of(path: &Path) -> std::io::Result<(u64, String)> {
+    let mut f = std::fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut len = 0u64;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        len += n as u64;
+        hash.update(&buf[..n]);
+    }
+    Ok((len, hex::encode(hash.finalize())))
+}
+
+/// The temporary name a step's copy has until it is checked.
+fn temp_for(dest: &Path, plan: i64, n: i64) -> PathBuf {
+    let parent = dest.parent().unwrap_or(dest);
+    parent.join(format!(".aoede-part-{plan}-{n}"))
+}
+
+/// Copies `from` to `dest`, never over anything, checked against `sha256`.
+/// Returns the folders it had to make.
+pub fn place_file(from: &Path, dest: &Path, temp: &Path, size: u64, sha256: &str) -> Result<Vec<PathBuf>> {
+    let parent = dest.parent().context("no folder")?;
+    let mut made = Vec::new();
+    let mut up = Some(parent);
+    while let Some(dir) = up {
+        if dir.exists() {
+            break;
+        }
+        made.push(dir.to_path_buf());
+        up = dir.parent();
+    }
+    made.reverse();
+    std::fs::create_dir_all(parent).with_context(|| format!("making the folder {}", parent.display()))?;
+    if dest.symlink_metadata().is_ok() {
+        bail!("a file appeared at {} since the plan was made; it was left alone", dest.display());
+    }
+    // A temporary file of this step left by an earlier, cut-off attempt.
+    let _ = std::fs::remove_file(temp);
+    let result = (|| -> Result<()> {
+        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(temp).with_context(|| format!("writing in {}", parent.display()))?;
+        let mut input = std::fs::File::open(from).context("opening the upload")?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])?;
+        }
+        out.sync_all()?;
+        drop(out);
+        let (len, hash) = sha256_of(temp)?;
+        if len != size || hash != sha256 {
+            bail!("the copy did not match the upload when read back ({len} of {size} bytes); nothing was added");
+        }
+        match std::fs::hard_link(temp, dest) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                bail!("a file appeared at {} meanwhile; it was left alone", dest.display())
+            }
+            Err(_) => {
+                // No hard links here (some shares): check, then rename.
+                if dest.symlink_metadata().is_ok() {
+                    bail!("a file appeared at {} meanwhile; it was left alone", dest.display());
+                }
+                std::fs::rename(temp, dest)?;
+            }
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(temp);
+    if let Ok(dir) = std::fs::File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    result.map(|()| made)
+}
+
+fn log(conn: &Connection, plan: i64, op: &str, library_id: i64, path: &str, detail: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO change_log (at, plan_id, op, library_id, path, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![db::now(), plan, op, library_id, path, detail],
+    )?;
+    Ok(())
+}
+
+/// Applies a claimed plan. Blocking; runs on its own connection.
+pub fn apply(db_path: &Path, data: &Path, id: i64) -> Result<()> {
+    let conn = db::open(db_path)?;
+    let result = (|| -> Result<()> {
+        let _lock = crate::scan::lock(data).map_err(|_| anyhow::anyhow!("a scan is running; apply the plan when it has finished"))?;
+        let plan = get(&conn, id)?.context("no such plan")?;
+        let mut touched: Vec<(i64, String)> = Vec::new();
+        let mut done_uploads = Vec::new();
+        let mut failure = None;
+        for step in plan.steps.iter().filter(|s| s.status == "planned") {
+            let Some(lib) = library::get(&conn, step.library_id)? else {
+                failure = Some(format!("the library of {} was removed", step.name));
+                break;
+            };
+            let dest = lib.path.join(&step.path);
+            let temp = temp_for(&dest, id, step.n);
+            let sha: String = conn.query_row("SELECT sha256 FROM change_steps WHERE plan_id = ?1 AND n = ?2", params![id, step.n], |r| r.get(0))?;
+            let upload = step.inbox_id.and_then(|i| inbox::get(&conn, i).ok().flatten());
+            let outcome = match &upload {
+                None => Err(anyhow::anyhow!("the upload is no longer in the inbox")),
+                Some(u) => {
+                    conn.execute("UPDATE change_steps SET temp = ?3 WHERE plan_id = ?1 AND n = ?2", params![id, step.n, temp.to_string_lossy()])?;
+                    place_file(&inbox::dir(data).join(&u.stored), &dest, &temp, u64::try_from(step.size)?, &sha)
+                }
+            };
+            match outcome {
+                Ok(made) => {
+                    for dir in made {
+                        let rel = dir.strip_prefix(&lib.path).unwrap_or(&dir).to_string_lossy().into_owned();
+                        log(&conn, id, "folder", lib.id, &rel, "made")?;
+                    }
+                    log(&conn, id, "add", lib.id, &step.path, &format!("from upload “{}”, {} bytes, sha256 {sha}", step.name, step.size))?;
+                    conn.execute("UPDATE change_steps SET status = 'done', temp = NULL WHERE plan_id = ?1 AND n = ?2", params![id, step.n])?;
+                    let folder = step.path.rsplit_once('/').map_or(String::new(), |(f, _)| f.to_string());
+                    if !touched.contains(&(lib.id, folder.clone())) {
+                        touched.push((lib.id, folder));
+                    }
+                    done_uploads.extend(step.inbox_id);
+                }
+                Err(e) => {
+                    let message = format!("{e:#}");
+                    log(&conn, id, "failed", lib.id, &step.path, &message)?;
+                    conn.execute(
+                        "UPDATE change_steps SET status = 'failed', error = ?3, temp = NULL WHERE plan_id = ?1 AND n = ?2",
+                        params![id, step.n, message],
+                    )?;
+                    failure = Some(format!("{}: {message}", step.name));
+                    break;
+                }
+            }
+        }
+        // Index what landed, then let the uploads go.
+        let scanner = crate::scan::Scanner::default();
+        let mut by_library: Vec<(i64, Vec<String>)> = Vec::new();
+        for (lib, folder) in touched {
+            match by_library.iter_mut().find(|(l, _)| *l == lib) {
+                Some((_, f)) => f.push(folder),
+                None => by_library.push((lib, vec![folder])),
+            }
+        }
+        for (lib, folders) in by_library {
+            if let Some(lib) = library::get(&conn, lib)? {
+                scanner.index_folders(&conn, &lib, &folders)?;
+            }
+        }
+        inbox::remove(&conn, data, &done_uploads)?;
+        match failure {
+            Some(f) => bail!(f),
+            None => Ok(()),
+        }
+    })();
+    let (status, error) = match &result {
+        Ok(()) => ("done", None),
+        Err(e) => ("failed", Some(format!("{e:#}"))),
+    };
+    conn.execute("UPDATE change_plans SET status = ?2, finished = ?3, error = ?4 WHERE id = ?1", params![id, status, db::now(), error])?;
+    result
+}
+
+/// After a restart: plans cut off part way are marked stopped, and their
+/// temporary files (named for the step, so certainly Aoede's) removed.
+pub fn recover(conn: &Connection) -> Result<()> {
+    let temps: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT temp FROM change_steps WHERE temp IS NOT NULL")?;
+        stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    for t in temps {
+        if Path::new(&t).file_name().is_some_and(|n| n.to_string_lossy().starts_with(".aoede-part-")) {
+            let _ = std::fs::remove_file(&t);
+        }
+    }
+    conn.execute("UPDATE change_steps SET temp = NULL WHERE temp IS NOT NULL", [])?;
+    conn.execute(
+        "UPDATE change_plans SET status = 'stopped', finished = ?1, error = 'Aoede restarted while applying it; added files are kept' WHERE status = 'applying'",
+        [db::now()],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+pub struct Logged {
+    pub at: i64,
+    pub plan_id: Option<i64>,
+    pub op: String,
+    pub library: String,
+    pub path: String,
+    pub detail: String,
+}
+
+/// Everything Aoede has done to files, newest first.
+pub fn history(conn: &Connection, limit: i64) -> Result<Vec<Logged>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.at, c.plan_id, c.op, coalesce(l.name, ''), c.path, c.detail FROM change_log c
+         LEFT JOIN libraries l ON l.id = c.library_id ORDER BY c.id DESC LIMIT ?1",
+    )?;
+    let rows = stmt
+        .query_map([limit], |r| Ok(Logged { at: r.get(0)?, plan_id: r.get(1)?, op: r.get(2)?, library: r.get(3)?, path: r.get(4)?, detail: r.get(5)? }))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_over_an_existing_file() {
+        let dir = std::env::temp_dir().join(format!("aoede-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("upload");
+        std::fs::write(&from, b"new music").unwrap();
+        let (size, sha) = sha256_of(&from).unwrap();
+        let dest = dir.join("lib/Artist/Album/01 Song.mp3");
+        let made = place_file(&from, &dest, &temp_for(&dest, 1, 0), size, &sha).unwrap();
+        assert_eq!(made, vec![dir.join("lib"), dir.join("lib/Artist"), dir.join("lib/Artist/Album")]);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new music");
+        // Again to the same place: refused, and the first copy is untouched.
+        std::fs::write(&from, b"other").unwrap();
+        let (size2, sha2) = sha256_of(&from).unwrap();
+        assert!(place_file(&from, &dest, &temp_for(&dest, 1, 1), size2, &sha2).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new music");
+        // A copy that does not match what was uploaded is not added.
+        let other = dir.join("lib/x.mp3");
+        assert!(place_file(&from, &other, &temp_for(&other, 1, 2), size2, &sha).is_err());
+        assert!(!other.exists());
+        let left: Vec<_> = std::fs::read_dir(dir.join("lib")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(!left.iter().any(|n| n.to_string_lossy().starts_with(".aoede-part")), "no temporary files left: {left:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
