@@ -12,6 +12,7 @@ pub mod config;
 pub mod db;
 pub mod group;
 pub mod guess;
+pub mod health;
 pub mod guard;
 pub mod inbox;
 pub mod library;
@@ -48,6 +49,8 @@ pub struct App {
     pub net: Arc<serve::Listeners>,
     /// Wrong passwords and setup codes, per address.
     pub limiter: auth::Limiter,
+    /// The damage check of library health.
+    pub checker: Arc<health::Checker>,
 }
 
 pub type State = Arc<App>;
@@ -60,7 +63,7 @@ impl App {
         if let Err(e) = crate::changes::recover(&conn) {
             tracing::warn!("checking for change plans cut off by a restart: {e:#}");
         }
-        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)), net: Arc::new(serve::Listeners::new(serve::Limits::default())), limiter: auth::Limiter::default() })
+        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)), net: Arc::new(serve::Listeners::new(serve::Limits::default())), limiter: auth::Limiter::default(), checker: Arc::default() })
     }
 }
 

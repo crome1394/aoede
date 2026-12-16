@@ -1,5 +1,6 @@
-//! The API for adding music (step 7): uploads into the inbox, placing them,
-//! change plans, and the history of changes. Nested under `/api` with the
+//! The API for managing files: adding music (step 7: uploads into the
+//! inbox, placing them, change plans, the history of changes) and library
+//! health (step 8: the report, the damage check, forgetting and trashing). Nested under `/api` with the
 //! rest, so it needs a session and Aoede's own page.
 
 use axum::Json;
@@ -13,7 +14,7 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{State, changes, inbox, library};
+use crate::{State, changes, health, inbox, library};
 
 pub fn routes() -> Router<State> {
     Router::new()
@@ -25,6 +26,11 @@ pub fn routes() -> Router<State> {
         .route("/plans/{id}/apply", post(apply))
         .route("/changes", get(history))
         .route("/libraries/{id}/template", put(template))
+        .route("/health/report", get(health_report))
+        .route("/health/check", get(check_status).post(check_start))
+        .route("/health/check/stop", post(check_stop))
+        .route("/health/forget", post(forget))
+        .route("/health/trash", post(trash))
 }
 
 fn refuse(status: StatusCode, message: &str) -> Response {
@@ -204,6 +210,84 @@ struct Template {
 async fn template(AxState(state): AxState<State>, Path(id): Path<i64>, Json(t): Json<Template>) -> Response {
     match library::set_template(&state.db.lock(), id, &t.template) {
         Ok(l) => Json(l).into_response(),
+        Err(e) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct LibraryQuery {
+    library: Option<i64>,
+}
+
+async fn health_report(AxState(state): AxState<State>, Query(q): Query<LibraryQuery>) -> Response {
+    let conn = state.db.lock();
+    match health::report(&conn, q.library) {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+async fn check_status(AxState(state): AxState<State>) -> Response {
+    Json(state.checker.progress.lock().clone()).into_response()
+}
+
+#[derive(Deserialize)]
+struct CheckRequest {
+    #[serde(default)]
+    libraries: Vec<i64>,
+    /// Check every file again, not only new and changed ones.
+    #[serde(default)]
+    again: bool,
+}
+
+async fn check_start(AxState(state): AxState<State>, Json(req): Json<CheckRequest>) -> Response {
+    if !state.checker.claim() {
+        return refuse(StatusCode::CONFLICT, "A check is running already.");
+    }
+    let (checker, db_path) = (state.checker.clone(), state.cfg.db_path());
+    std::thread::spawn(move || checker.run(&db_path, &req.libraries, req.again));
+    StatusCode::ACCEPTED.into_response()
+}
+
+async fn check_stop(AxState(state): AxState<State>) -> Response {
+    state.checker.request_stop();
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn forget(AxState(state): AxState<State>, Json(p): Json<Ids>) -> Response {
+    match health::forget_missing(&state.db.lock(), &p.ids) {
+        Ok(n) => Json(json!({ "forgotten": n })).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct TrashTrack {
+    id: i64,
+    keep: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct TrashLeftover {
+    library_id: i64,
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct TrashRequest {
+    #[serde(default)]
+    tracks: Vec<TrashTrack>,
+    #[serde(default)]
+    leftovers: Vec<TrashLeftover>,
+}
+
+/// Plans moving duplicates and leftovers to the trash (applied like any plan).
+async fn trash(AxState(state): AxState<State>, Json(t): Json<TrashRequest>) -> Response {
+    let tracks: Vec<(i64, Option<i64>)> = t.tracks.iter().map(|x| (x.id, x.keep)).collect();
+    let leftovers: Vec<(i64, String)> = t.leftovers.into_iter().map(|x| (x.library_id, x.path)).collect();
+    match changes::plan_trash(&state.db.lock(), &tracks, &leftovers) {
+        Ok(Ok(plan)) => (StatusCode::CREATED, Json(plan)).into_response(),
+        Ok(Err(problems)) => (StatusCode::CONFLICT, Json(json!({ "error": "These cannot be moved.", "problems": problems }))).into_response(),
         Err(e) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
     }
 }

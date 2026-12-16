@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -116,8 +116,35 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 8 {
         conn.execute_batch(&format!("BEGIN;{SCHEMA_8}PRAGMA user_version = 8;COMMIT;"))?;
     }
+    if version < 9 {
+        conn.execute_batch(&format!("BEGIN;{SCHEMA_9}PRAGMA user_version = 9;COMMIT;"))?;
+    }
     Ok(())
 }
+
+/// Library health (step 8): the damage check's findings, files beside the
+/// music that are not music, and trash steps in change plans.
+const SCHEMA_9: &str = "
+CREATE TABLE track_checks (
+    track_id  INTEGER PRIMARY KEY REFERENCES tracks ON DELETE CASCADE,
+    mtime     INTEGER NOT NULL,                     -- the file checked; a change means check again
+    checked   INTEGER NOT NULL,
+    ok        INTEGER NOT NULL,
+    problem   TEXT,
+    damage_ms INTEGER                               -- where the damage starts, if known
+) STRICT;
+CREATE INDEX track_checks_bad ON track_checks (ok) WHERE ok = 0;
+CREATE TABLE leftovers (
+    library_id INTEGER NOT NULL REFERENCES libraries ON DELETE CASCADE,
+    folder     TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('junk', 'archive', 'other')),
+    PRIMARY KEY (library_id, folder, name)
+) STRICT, WITHOUT ROWID;
+ALTER TABLE change_steps ADD COLUMN track_id INTEGER;   -- trash: the song moved away
+ALTER TABLE change_steps ADD COLUMN keep_id INTEGER;    -- trash: the copy its plays go to
+";
 
 /// Adding music (step 7): uploads waiting in the inbox, change plans and
 /// their steps, and a log of everything Aoede ever did to a file (kept).

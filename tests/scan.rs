@@ -828,3 +828,107 @@ async fn uploads_plans_and_never_overwriting() {
         std::fs::set_permissions(&lab.music, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }
+
+#[test]
+fn library_health_finds_damage_duplicates_and_leftovers() {
+    use aoede::{changes, health, playlists, stats};
+    let Some(lab) = Lab::new("health") else { return };
+    lab.make_long("Good/song.mp3", 40);
+    // Damage in the middle, and a file cut short.
+    std::fs::copy(lab.music.join("Good/song.mp3"), lab.music.join("song-bad.mp3")).unwrap();
+    {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut f = std::fs::OpenOptions::new().write(true).open(lab.music.join("song-bad.mp3")).unwrap();
+        f.seek(SeekFrom::Start(20_000)).unwrap();
+        f.write_all(&[0xff; 4000]).unwrap();
+        f.write_all(&(0..=255u8).cycle().take(8000).collect::<Vec<_>>()).unwrap();
+    }
+    let flac = lab.music.join("Good/long.flac");
+    assert!(Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=300:duration=30"]).arg(&flac).status().unwrap().success());
+    let bytes = std::fs::read(&flac).unwrap();
+    std::fs::write(lab.music.join("cut.flac"), &bytes[..bytes.len() / 2]).unwrap();
+    // An exact copy, and the same song in another file.
+    std::fs::create_dir_all(lab.music.join("Copies")).unwrap();
+    std::fs::copy(lab.music.join("Good/song.mp3"), lab.music.join("Copies/song.mp3")).unwrap();
+    lab.make("A/1.mp3", 300, &[("title", "Yesterday"), ("artist", "The Beatles"), ("album", "Help"), ("date", "1965"), ("track", "1")]);
+    lab.make("A/2.mp3", 310, &[("title", "Help"), ("artist", "Beatles"), ("album", "Help"), ("date", "1966"), ("track", "2")]);
+    lab.make("B/x.mp3", 320, &[("title", "Yesterday"), ("artist", "The Beatles")]);
+    lab.make("Gone/g.mp3", 330, &[("title", "Soon gone")]);
+    std::fs::write(lab.music.join("A/desktop.ini"), b"[x]").unwrap();
+    std::fs::write(lab.music.join("A/Help.zip"), b"PK").unwrap();
+    std::fs::write(lab.music.join("A/cover.jpg"), b"jpg").unwrap();
+    let conn = db::open(&lab.db()).unwrap();
+    let lib = library::add(&conn, "Music", &lab.music, "music").unwrap();
+    lab.scan(false);
+    std::fs::remove_file(lab.music.join("Gone/g.mp3")).unwrap();
+    std::fs::remove_dir(lab.music.join("Gone")).unwrap();
+    lab.scan(false);
+
+    // The damage check.
+    let checker = health::Checker::default();
+    assert!(checker.claim());
+    assert!(!checker.claim(), "one at a time");
+    checker.run(&lab.db(), &[], false);
+    let p = checker.progress.lock().clone();
+    assert_eq!((p.running, p.error.clone()), (false, None));
+    let r = health::report(&conn, None).unwrap();
+    let damaged: Vec<&str> = r.damaged.items.iter().map(|s| s.path.as_str()).collect();
+    assert!(damaged.contains(&"song-bad.mp3"), "{damaged:?}");
+    assert!(damaged.contains(&"cut.flac"), "{damaged:?}");
+    assert_eq!(damaged.len(), 2, "{:?}", r.damaged.items);
+    assert_eq!(r.checked, r.songs);
+    // Checked once: nothing to do the next time.
+    assert!(checker.claim());
+    checker.run(&lab.db(), &[], false);
+    assert_eq!(checker.progress.lock().total, 0);
+
+    // The report.
+    let exact = r.duplicates.items.iter().find(|d| d.exact).expect("exact copies");
+    let mut paths: Vec<&str> = exact.songs.iter().map(|s| s.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["Copies/song.mp3", "Good/song.mp3"]);
+    assert!(r.duplicates.items.iter().any(|d| !d.exact && d.songs.iter().any(|s| s.path == "B/x.mp3")), "same artist, title, length");
+    assert_eq!(r.missing.items.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["Gone/g.mp3"]);
+    let left: Vec<(&str, &str)> = r.leftovers.items.iter().map(|l| (l.path.as_str(), l.kind.as_str())).collect();
+    assert_eq!(left, [("A/Help.zip", "archive"), ("A/desktop.ini", "junk")]);
+    assert!(r.split_albums.items.iter().any(|g| g.what.contains("A") && g.items.iter().any(|i| i.starts_with("year"))), "{:?}", r.split_albums.items);
+    assert!(r.spellings.items.iter().any(|g| g.items.len() == 2 && g.items.iter().any(|i| i.starts_with("Beatles"))), "{:?}", r.spellings.items);
+
+    // Trash one copy; its plays and playlist place go to the copy kept.
+    let (copy, kept) = (lab.id_of("Copies/song.mp3").unwrap(), lab.id_of("Good/song.mp3").unwrap());
+    stats::report(&conn, copy, None, 40, true, false).unwrap();
+    stats::rate(&conn, &[copy], 5).unwrap();
+    let list = playlists::create(&conn, "Mine", playlists::Kind::List, None, None).unwrap();
+    playlists::add(&conn, list, &[copy], None).unwrap();
+    let plan = match changes::plan_trash(&conn, &[(copy, Some(kept))], &[(lib.id, "A/desktop.ini".into())]).unwrap() {
+        Ok(p) => p,
+        Err(problems) => panic!("{problems:?}"),
+    };
+    assert!(lab.music.join("Copies/song.mp3").exists(), "planning moves nothing");
+    assert!(changes::claim(&conn, plan.id).unwrap());
+    drop(conn);
+    changes::apply(&lab.db(), &lab.dir, plan.id).unwrap();
+    let conn = db::open(&lab.db()).unwrap();
+    assert!(!lab.music.join("Copies/song.mp3").exists());
+    assert!(lab.music.join(format!(".aoede-trash/plan-{}/Copies/song.mp3", plan.id)).exists(), "in the trash, not deleted");
+    assert!(lab.music.join(format!(".aoede-trash/plan-{}/A/desktop.ini", plan.id)).exists());
+    assert_eq!(lab.id_of("Copies/song.mp3"), None);
+    let s = stats::of(&conn, kept).unwrap();
+    assert_eq!((s.plays, s.rating), (1, Some(5)));
+    let f = aoede::browse::Filter { members: Some(playlists::members(&conn, list).unwrap()), ..Default::default() };
+    assert_eq!(aoede::browse::ids(&conn, &f, "title", false).unwrap(), vec![kept]);
+    let r = health::report(&conn, None).unwrap();
+    assert_eq!(r.leftovers.items.len(), 1, "the trashed leftover is gone from the list");
+    assert!(!r.duplicates.items.iter().any(|d| d.exact));
+    // A rescan does not bring trashed files back (the trash is hidden).
+    drop(conn);
+    let p = lab.scan(false);
+    assert_eq!(p.added, 0);
+
+    // Forgetting missing songs, and only those.
+    let conn = db::open(&lab.db()).unwrap();
+    let gone = lab.id_of("Gone/g.mp3").unwrap();
+    assert_eq!(health::forget_missing(&conn, &[gone, kept]).unwrap(), 1);
+    assert_eq!(lab.id_of("Gone/g.mp3"), None);
+    assert!(lab.id_of("Good/song.mp3").is_some());
+}

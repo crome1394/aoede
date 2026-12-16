@@ -284,6 +284,7 @@ impl Scanner {
                     params![lib.id, folder, db::now()],
                 )?;
                 conn.execute("DELETE FROM folders WHERE library_id = ?1 AND path = ?2", params![lib.id, folder])?;
+                conn.execute("DELETE FROM leftovers WHERE library_id = ?1 AND folder = ?2", params![lib.id, folder])?;
                 self.update(|p| p.missing += n as u64);
                 Ok(())
             })?;
@@ -380,6 +381,7 @@ impl Scanner {
                 }
             }
             crate::group::regroup(conn, lib.id, rel)?;
+            crate::health::record_leftovers(conn, lib.id, root, rel, files)?;
             conn.execute(
                 "INSERT INTO folders (library_id, path, mtime, cover) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (library_id, path) DO UPDATE SET mtime = excluded.mtime, cover = excluded.cover",

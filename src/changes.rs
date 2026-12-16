@@ -283,6 +283,111 @@ fn log(conn: &Connection, plan: i64, op: &str, library_id: i64, path: &str, deta
     Ok(())
 }
 
+/// The library's trash, which you empty yourself: `.aoede-trash/` (hidden,
+/// so scans pass it by), a folder per plan, the file's own path inside.
+pub const TRASH: &str = ".aoede-trash";
+
+/// Moves a file into the trash with a rename (same filesystem, nothing
+/// copied). Returns where it went, relative to the library.
+pub fn trash_file(root: &Path, rel: &str, plan: i64) -> Result<String> {
+    // Names already in the library may be anything; only the shape is checked.
+    if rel.starts_with('/') || rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") || rel.starts_with(TRASH) {
+        bail!("{rel} is not a path in the library");
+    }
+    let from = root.join(rel);
+    if from.symlink_metadata().is_err() {
+        bail!("{rel} is not there any more");
+    }
+    let to_rel = format!("{TRASH}/plan-{plan}/{rel}");
+    let to = root.join(&to_rel);
+    if to.symlink_metadata().is_ok() {
+        bail!("{to_rel} exists already; nothing was moved");
+    }
+    std::fs::create_dir_all(to.parent().unwrap_or(root))?;
+    std::fs::rename(&from, &to).with_context(|| format!("moving {rel} to the trash"))?;
+    Ok(to_rel)
+}
+
+/// A trash step: library, path, size, the song (if one), the copy kept.
+type TrashStep = (i64, String, i64, Option<i64>, Option<i64>);
+
+/// Plans moving songs (each with the copy that keeps its plays, if any)
+/// and leftover files to their library's trash. Writes nothing.
+pub fn plan_trash(conn: &Connection, tracks: &[(i64, Option<i64>)], leftovers: &[(i64, String)]) -> Result<std::result::Result<Plan, Vec<Problem>>> {
+    let mut problems = Vec::new();
+    let mut warnings = Vec::new();
+    let mut steps: Vec<TrashStep> = Vec::new();
+    let libraries = library::list(conn)?;
+    let mut check_library = |lib_id: i64, name: &str, problems: &mut Vec<Problem>| -> bool {
+        let Some(lib) = libraries.iter().find(|l| l.id == lib_id) else { return false };
+        let w = library::writable(lib);
+        if !w.ok {
+            problems.push(Problem { inbox_id: 0, name: name.to_string(), problem: w.problem.unwrap_or_default() });
+            return false;
+        }
+        if let Some(w) = w.warning
+            && !warnings.contains(&w)
+        {
+            warnings.push(w);
+        }
+        true
+    };
+    for &(track, keep) in tracks {
+        let row: Option<(i64, String, i64, String)> = conn
+            .query_row("SELECT library_id, path, size, status FROM tracks WHERE id = ?1", [track], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .optional()?;
+        let Some((lib, path, size, status)) = row else { continue };
+        if status == "missing" {
+            problems.push(Problem { inbox_id: 0, name: path, problem: "The file is gone already; forget it instead.".into() });
+            continue;
+        }
+        if let Some(k) = keep {
+            let kept: Option<String> = conn.query_row("SELECT status FROM tracks WHERE id = ?1", [k], |r| r.get(0)).optional()?;
+            if k == track || kept.as_deref() != Some("ok") {
+                problems.push(Problem { inbox_id: 0, name: path, problem: "The copy to keep is not there.".into() });
+                continue;
+            }
+        }
+        if check_library(lib, &path, &mut problems) {
+            steps.push((lib, path, size, Some(track), keep));
+        }
+    }
+    for (lib, path) in leftovers {
+        let found: Option<i64> = conn
+            .query_row(
+                "SELECT size FROM leftovers WHERE library_id = ?1 AND (CASE WHEN folder = '' THEN name ELSE folder || '/' || name END) = ?2",
+                params![lib, path],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(size) = found else { continue };
+        if check_library(*lib, path, &mut problems) {
+            steps.push((*lib, path.clone(), size, None, None));
+        }
+    }
+    if !problems.is_empty() {
+        return Ok(Err(problems));
+    }
+    if steps.is_empty() {
+        bail!("nothing chosen");
+    }
+    let id = db::atomic(conn, || -> Result<i64> {
+        conn.execute("INSERT INTO change_plans (created, status) VALUES (?1, 'planned')", [db::now()])?;
+        let id = conn.last_insert_rowid();
+        for (n, (lib, path, size, track, keep)) in steps.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO change_steps (plan_id, n, op, name, library_id, path, size, sha256, status, track_id, keep_id)
+                 VALUES (?1, ?2, 'trash', ?3, ?4, ?3, ?5, '', 'planned', ?6, ?7)",
+                params![id, i64::try_from(n)?, path, lib, size, track, keep],
+            )?;
+        }
+        Ok(id)
+    })?;
+    let mut plan = get(conn, id)?.context("the plan vanished")?;
+    plan.warnings = warnings;
+    Ok(Ok(plan))
+}
+
 /// Applies a claimed plan. Blocking; runs on its own connection.
 pub fn apply(db_path: &Path, data: &Path, id: i64) -> Result<()> {
     let conn = db::open(db_path)?;
@@ -297,6 +402,41 @@ pub fn apply(db_path: &Path, data: &Path, id: i64) -> Result<()> {
                 failure = Some(format!("the library of {} was removed", step.name));
                 break;
             };
+            if step.op == "trash" {
+                let (track, keep): (Option<i64>, Option<i64>) =
+                    conn.query_row("SELECT track_id, keep_id FROM change_steps WHERE plan_id = ?1 AND n = ?2", params![id, step.n], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                match trash_file(&lib.path, &step.path, id) {
+                    Ok(to) => {
+                        db::atomic(&conn, || -> Result<()> {
+                            if let Some(track) = track {
+                                if let Some(keep) = keep {
+                                    crate::health::merge_into(&conn, track, keep)?;
+                                }
+                                conn.execute("DELETE FROM tracks WHERE id = ?1", [track])?;
+                            }
+                            let detail = match keep {
+                                Some(_) => format!("moved to {to}; its plays and playlist places went to the copy kept"),
+                                None => format!("moved to {to}"),
+                            };
+                            log(&conn, id, "trash", lib.id, &step.path, &detail)?;
+                            conn.execute("UPDATE change_steps SET status = 'done' WHERE plan_id = ?1 AND n = ?2", params![id, step.n])?;
+                            Ok(())
+                        })?;
+                        let folder = step.path.rsplit_once('/').map_or(String::new(), |(f, _)| f.to_string());
+                        if !touched.contains(&(lib.id, folder.clone())) {
+                            touched.push((lib.id, folder));
+                        }
+                    }
+                    Err(e) => {
+                        let message = format!("{e:#}");
+                        log(&conn, id, "failed", lib.id, &step.path, &message)?;
+                        conn.execute("UPDATE change_steps SET status = 'failed', error = ?3 WHERE plan_id = ?1 AND n = ?2", params![id, step.n, message])?;
+                        failure = Some(format!("{}: {message}", step.name));
+                        break;
+                    }
+                }
+                continue;
+            }
             let dest = lib.path.join(&step.path);
             let temp = temp_for(&dest, id, step.n);
             let sha: String = conn.query_row("SELECT sha256 FROM change_steps WHERE plan_id = ?1 AND n = ?2", params![id, step.n], |r| r.get(0))?;
