@@ -390,6 +390,7 @@ const FIELDS = [
   ['bitrate', 'Bit rate (kbit/s)', 'number'], ['size_mb', 'Size (MB)', 'number'],
   ['rating', 'Rating (stars)', 'number'], ['plays', 'Plays', 'number'], ['skips', 'Skips', 'number'],
   ['loved', 'Loved', 'bool'], ['compilation', 'Compilation', 'bool'],
+  ['unfinished', 'Stopped part way (mixes)', 'bool'], ['chapters', 'Chapters', 'number'],
   ['added', 'Date added', 'date'], ['last_played', 'Last played', 'date'], ['loved_on', 'Date loved', 'date'],
   ['library', 'Library', 'library'], ['playlist', 'Playlist', 'playlist'],
 ];

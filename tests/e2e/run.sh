@@ -31,9 +31,11 @@ stop() {
 trap stop EXIT
 
 python3 tests/e2e/library.py "$DIR/music"
+python3 tests/e2e/library.py --sets "$DIR/sets"
 mkdir -p "$DIR/big"
 "$BIN" library add Music "$DIR/music" >/dev/null
 "$BIN" library add Big "$DIR/big" >/dev/null
+"$BIN" library add Sets "$DIR/sets" --kind mixes >/dev/null
 "$BIN" scan >/dev/null
 python3 tests/e2e/library.py --synthetic "$AOEDE_DATA/aoede.db" Big 150000
 # No password yet: the page sets one with this, as a person would.

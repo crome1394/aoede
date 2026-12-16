@@ -143,6 +143,10 @@ h2 { font-size: 1.05rem; margin: 0; }
 .np-title, .np-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-title { font-weight: 600; }
 .np-artist { font-size: .85rem; }
+#np-chapter { font: inherit; font-size: .85rem; color: var(--fg); background: none; border: none; padding: 0; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+#np-chapter:hover { color: var(--accent); }
+#np-chapter .of { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: .3em; }
+.toast button { margin-left: .8rem; background: none; border: 1px solid currentColor; color: inherit; border-radius: .3rem; padding: .1rem .5rem; cursor: pointer; font: inherit; font-size: .85rem; }
 .badge { font-size: .7rem; border: 1px solid var(--line); border-radius: .3rem; padding: 0 .3rem; color: var(--muted); }
 .np-controls { display: flex; gap: .25rem; align-items: center; }
 .np-controls button { min-width: 2.2rem; padding: .3rem .5rem; }
@@ -314,6 +318,9 @@ ul.tree li.drop { background: var(--select); }
 .menu button { background: none; border: none; color: var(--fg); text-align: left; padding: .35rem .7rem; border-radius: .25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu button:hover:not(:disabled), .menu button:focus { background: var(--accent); color: var(--on-accent); outline: none; }
 .menu button.danger { color: #dc2626; }
+.menu { max-height: 70vh; overflow-y: auto; }
+.menu button.current { font-weight: 600; }
+.menu button.current::before { content: '▸ '; }
 .menu button.danger:hover, .menu button.danger:focus { background: #dc2626; color: #fff; }
 .menu hr { border: none; border-top: 1px solid var(--line); margin: .25rem .2rem; }
 button.danger { background: #dc2626; border-color: #dc2626; color: #fff; }

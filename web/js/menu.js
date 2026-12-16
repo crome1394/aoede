@@ -17,7 +17,8 @@ export function menu(x, y, items) {
       continue;
     }
     if (!item) continue;
-    const b = el('button', { type: 'button', role: 'menuitem', class: item.danger ? 'danger' : '', text: item.label, disabled: !!item.disabled });
+    const b = el('button', { type: 'button', role: 'menuitem', class: [item.danger && 'danger', item.current && 'current'].filter(Boolean).join(' '), text: item.label, disabled: !!item.disabled });
+    if (item.hint) b.title = item.hint;
     b.addEventListener('click', () => {
       close();
       item.action();
@@ -45,7 +46,10 @@ export function menu(x, y, items) {
   const outside = (e) => { if (!box.contains(e.target)) close(); };
   setTimeout(() => document.addEventListener('mousedown', outside));
   open = { box, outside };
-  buttons[0]?.focus();
+  // Opens on the current item (a long list of chapters scrolls to it).
+  const current = buttons.find((b) => b.classList.contains('current')) ?? buttons[0];
+  current?.focus();
+  current?.scrollIntoView({ block: 'nearest' });
 }
 
 export function close() {

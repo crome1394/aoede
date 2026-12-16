@@ -66,7 +66,7 @@ const sideways = () => p.evaluate(() => ({
 }));
 
 // The whole collection: 150,005 songs, only the visible rows in the page.
-check("count shows every song", (await text("#count")).startsWith("150,008 songs"), await text("#count"));
+check("count shows every song", (await text("#count")).startsWith("150,009 songs"), await text("#count"));
 const rendered = (await p.$$(".tl-row")).length;
 check("only visible rows are drawn", rendered > 10 && rendered < 80, rendered);
 await shot("songs");
@@ -615,6 +615,69 @@ await p.click("#ask-ok");
 await p.waitForFunction(() => ![...document.querySelectorAll("#playlists li .name")].some((n) => n.textContent === "Tron bits"), { timeout: 5000 }).catch(() => {});
 check("deleting a playlist", !(await sidebarLists()).includes("Tron bits") && (await p.$eval("#pl-head", (e) => (e as HTMLElement).hidden)), await sidebarLists());
 await openList("Workout");
+await p.focus("#q");
+await p.keyboard.press("Escape");
+
+// A mix with a cue sheet: chapters, moving between them, and resuming.
+await p.evaluate(() => [...document.querySelectorAll(".side li")].find((li) => li.textContent === "Sets")!.click());
+await p.waitForFunction(() => document.querySelectorAll(".tl-row:not(.loading)").length === 1, { timeout: 5000 }).catch(() => {});
+await p.click(".tl-body");
+await p.keyboard.press("Home");
+await p.keyboard.press("Enter");
+await p.waitForFunction(() => !document.getElementById("np-chapter")!.hidden, { timeout: 8000 }).catch(() => {});
+const chapter = () => text("#np-chapter");
+check("a mix shows its chapter", (await chapter()) === "1/3Warm up", await chapter());
+await p.keyboard.press("]");
+await sleep(800);
+np = await playing();
+check("] moves to the next chapter", (await chapter()) === "2/3Peak — Guest" && seconds(np.now!) >= 40 && np.title === "Sunrise set", [await chapter(), np]);
+await p.click("#np-chapter");
+await sleep(300);
+const choices = await texts(".menu button");
+check("the chapter list", choices.length === 3 && choices[2].includes("1:20") && choices[2].includes("Cool down")
+  && await p.$eval(".menu button.current", (b) => b.textContent!.includes("Peak")), choices);
+await shot("chapters");
+await p.evaluate(() => [...document.querySelectorAll(".menu button")].find((b) => b.textContent!.includes("Cool down"))!.click());
+await sleep(800);
+check("choosing a chapter jumps there", (await chapter()).startsWith("3/3") && seconds((await playing()).now!) >= 80, await chapter());
+await p.keyboard.press("[");
+await sleep(800);
+check("[ at a chapter's start goes back one", (await chapter()).startsWith("2/3"), await chapter());
+// Stopping part way: the place is kept on the server.
+await p.keyboard.press(" ");
+await sleep(800);
+const setId = await p.evaluate(async () => (await (await fetch("api/tracks/ids?library=" + (await (await fetch("api/libraries")).json()).find((l: { name: string }) => l.name === "Sets").id)).json())[0]);
+const kept = await p.evaluate(async (id) => (await (await fetch(`api/play/${id}`)).json()).resume_ms, setId);
+check("where a mix stopped is kept", kept >= 40000 && kept < 50000, kept);
+// Something else, then the mix again: it carries on.
+await p.evaluate(() => [...document.querySelectorAll(".side li")].find((li) => li.textContent === "Music")!.click());
+await sleep(600);
+await p.keyboard.press("/");
+await p.keyboard.type("Overture");
+await p.waitForFunction(() => document.querySelectorAll(".tl-row:not(.loading)").length === 1, { timeout: 5000 }).catch(() => {});
+await sleep(300);
+await p.keyboard.press("Enter"); // from the search box to the list
+await p.keyboard.press("Enter"); // play
+await p.waitForFunction(() => document.getElementById("np-title")!.textContent === "Overture", { timeout: 8000 }).catch(() => {});
+check("another song plays after the mix", (await playing()).title === "Overture", await playing());
+await p.keyboard.press(" ");
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await sleep(600);
+check("unfinished mixes are listed", (await sidebarLists()).includes("Mixes I didn't finish"), await sidebarLists());
+await openList("Mixes I didn't finish");
+check("the unfinished mix is in it", (await text("#count")).startsWith("1 song"), await text("#count"));
+await p.click(".tl-body");
+await p.keyboard.press("Home");
+await p.keyboard.press("Enter");
+await p.waitForFunction(() => document.getElementById("np-title")!.textContent === "Sunrise set", { timeout: 8000 }).catch(() => {});
+await sleep(1200);
+np = await playing();
+check("a mix carries on where it stopped", seconds(np.now!) >= 40 && /Carrying on from 0:4/.test(await text("#np-toast")), [np, await text("#np-toast")]);
+await p.evaluate(() => (document.querySelector("#np-toast button") as HTMLElement).click());
+await sleep(800);
+check("Start over", seconds((await playing()).now!) <= 2, await playing());
+await p.keyboard.press(" ");
 await p.focus("#q");
 await p.keyboard.press("Escape");
 

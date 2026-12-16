@@ -3,6 +3,7 @@
     library.py <folder>                      a few short tones with tags and covers
     library.py --synthetic <db> <library> N  N tracks put straight into a library's
                                              database rows (no files), to try sizes
+    library.py --sets <folder>               a mix with a cue sheet
 """
 import random
 import sqlite3
@@ -46,6 +47,17 @@ def music(root):
     (root / "Hits/folder.png").write_bytes(png(300, 300, (190, 24, 93)))
 
 
+def sets(root):
+    """A two-minute mix with a cue sheet: three chapters (a mixes library)."""
+    root = Path(root)
+    tone(root, "DJ Test - Sunrise set.mp3", 330, 120, title="Sunrise set", artist="DJ Test")
+    (root / "DJ Test - Sunrise set.cue").write_bytes(
+        b'PERFORMER "DJ Test"\nTITLE "Sunrise set"\nFILE "DJ Test - Sunrise set.mp3" MP3\n'
+        b'  TRACK 01 AUDIO\n    TITLE "Warm up"\n    INDEX 01 00:00:00\n'
+        b'  TRACK 02 AUDIO\n    TITLE "Peak"\n    PERFORMER "Guest"\n    INDEX 01 00:40:00\n'
+        b'  TRACK 03 AUDIO\n    TITLE "Cool down"\n    INDEX 01 01:20:00\n')
+
+
 def synthetic(db_path, library, count):
     db = sqlite3.connect(db_path)
     lib = db.execute("SELECT id FROM libraries WHERE name = ?", (library,)).fetchone()[0]
@@ -70,5 +82,7 @@ def synthetic(db_path, library, count):
 if __name__ == "__main__":
     if sys.argv[1] == "--synthetic":
         synthetic(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+    elif sys.argv[1] == "--sets":
+        sets(sys.argv[2])
     else:
         music(sys.argv[1])

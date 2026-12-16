@@ -10,6 +10,7 @@
 import { api, duration, el, reveal } from './api.js';
 import * as marks from './marks.js';
 import * as visual from './visual.js';
+import { menu, at as menuAt } from './menu.js';
 
 const $ = (id) => document.getElementById(id);
 const audio = new Audio();
@@ -112,6 +113,8 @@ export function setSaver(on) {
 }
 
 const now = () => offset + (audio.currentTime || 0);
+/// Where the song is, playing or not (after a reload it waits, paused).
+const place = () => (loaded ? now() : pendingStart);
 const length = () => (track?.duration_ms ? track.duration_ms / 1000 : (Number.isFinite(audio.duration) ? audio.duration : 0));
 
 // ---- Queue ---------------------------------------------------------------
@@ -123,6 +126,7 @@ function saveQueue() {
 
 function savePlace(keepalive = false) {
   lastSaved = Date.now();
+  remember(place(), keepalive);
   const body = JSON.stringify({ current: Math.max(at, 0), position_ms: Math.round((loaded ? now() : pendingStart) * 1000) });
   api('queue/position', { method: 'PUT', body, keepalive }).catch(() => {});
 }
@@ -238,6 +242,7 @@ function endListen(skipped, keepalive = false) {
 async function load(index, startAt, play) {
   const id = queue[index];
   if (id == null) return;
+  if (track?.resumes && loaded) remember(now());
   endListen(true);
   at = index;
   let info;
@@ -250,9 +255,18 @@ async function load(index, startAt, play) {
   }
   if (queue[at] !== id) return; // something else was chosen meanwhile
   track = info.track;
+  track.resumes = info.resumes;
   converted = info.converted;
   url = info.url;
+  chapters = info.chapters ?? [];
+  chapterAt = null;
   loaded = false;
+  // A mix starts where you stopped it, on whichever device.
+  const resumed = !startAt && info.resume_ms ? info.resume_ms / 1000 : 0;
+  if (resumed) {
+    startAt = resumed;
+    if (play) toast(`Carrying on from ${duration(info.resume_ms)}`, 'Start over', () => seek(0));
+  }
   pendingStart = startAt;
   drawTrack();
   drawQueue();
@@ -311,6 +325,10 @@ export function seek(t) {
 export const skip = (seconds) => seek(now() + seconds);
 
 export function next(auto = false) {
+  if (!auto && chapters.length) {
+    const i = chapterIndex(place());
+    if (i + 1 < chapters.length) return seek(chapters[i + 1].start_ms / 1000);
+  }
   if (auto && prefs.repeat === 'one') return load(at, 0, true);
   if (at + 1 < queue.length) return load(at + 1, 0, true);
   if (prefs.repeat === 'all' && queue.length) return load(0, 0, true);
@@ -326,7 +344,14 @@ export function next(auto = false) {
 }
 
 export function previous() {
-  if (now() > 3 || at <= 0) return seek(0);
+  if (chapters.length) {
+    // The start of this chapter; once there, the one before.
+    const t = place();
+    const i = chapterIndex(t);
+    if (i >= 0 && t - chapters[i].start_ms / 1000 > 3) return seek(chapters[i].start_ms / 1000);
+    if (i > 0) return seek(chapters[i - 1].start_ms / 1000);
+  }
+  if (place() > 3 || at <= 0) return seek(0);
   load(at - 1, 0, true);
 }
 
@@ -378,15 +403,71 @@ function drawTrack() {
   $('np-conv').hidden = !converted;
   $('np-conv').textContent = prefs.saver ? 'data saver' : 'converted';
   document.title = `${track.title}${track.artist ? ` — ${track.artist}` : ''} · Aoede`;
-  if ('mediaSession' in navigator) {
+  setMetadata();
+  drawChapter();
+  drawControls();
+}
+
+/// What the lock screen and media keys show: in a mix, the chapter playing.
+function setMetadata() {
+  if ('mediaSession' in navigator && track) {
+    const c = chapters[chapterAt];
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
+      title: c?.title ?? track.title,
+      artist: c?.performer ?? track.artist,
+      album: c ? track.title : track.album,
       artwork: track.has_art ? [200, 400, 600].map((s) => ({ src: new URL(`api/art/${track.id}?size=${s}`, location.href).href, sizes: `${s}x${s}`, type: 'image/jpeg' })) : [],
     });
   }
-  drawControls();
+}
+
+// ---- Chapters ------------------------------------------------------------
+//
+// A mix or a whole-album file with a cue sheet (or chapters inside it)
+// shows the chapter playing in place of the artist line; clicking it lists
+// them all. Previous and next move between chapters, then on to the next
+// song. The seek bar marks where each starts.
+
+let chapters = [];    // { start_ms, end_ms, title, performer }
+let chapterAt = null; // index of the chapter drawn, -1 before the first
+
+function chapterIndex(t) {
+  let i = -1;
+  for (let k = 0; k < chapters.length; k++) if (chapters[k].start_ms / 1000 <= t + 0.25) i = k;
+  return i;
+}
+
+const chapterName = (c, i) => `${c.title ?? `Part ${i + 1}`}${c.performer && c.performer !== track?.artist ? ` — ${c.performer}` : ''}`;
+
+function drawChapter() {
+  const i = chapters.length ? Math.max(0, chapterIndex(place())) : -1;
+  if (i === chapterAt) return;
+  chapterAt = i;
+  const b = $('np-chapter');
+  b.hidden = i < 0;
+  $('np-artist').hidden = i >= 0;
+  if (i >= 0) b.replaceChildren(el('span', { class: 'of', text: `${i + 1}/${chapters.length}` }), chapterName(chapters[i], i));
+  setMetadata();
+}
+
+function chooseChapter() {
+  const here = Math.max(0, chapterIndex(place()));
+  menu(...menuAt($('np-chapter')), chapters.map((c, i) => ({
+    label: `${duration(c.start_ms)}  ${chapterName(c, i)}`,
+    current: i === here,
+    action: () => {
+      seek(c.start_ms / 1000);
+      if (!loaded) toggle();
+    },
+  })));
+}
+
+/// Keeps where a mix was stopped (the server decides which songs resume,
+/// and forgets places near either end).
+function remember(t, keepalive = false) {
+  if (!track?.resumes) return;
+  const body = JSON.stringify({ track: track.id, position_ms: Math.round(t * 1000) });
+  api('resume', { method: 'PUT', body, keepalive }).catch(() => {});
 }
 
 function drawLove() {
@@ -425,6 +506,7 @@ function drawTime() {
     $('np-seek').value = t;
   }
   drawWave();
+  drawChapter();
   if ('mediaSession' in navigator && len && loaded) {
     try {
       navigator.mediaSession.setPositionState({ duration: len, position: Math.min(t, len), playbackRate: 1 });
@@ -432,12 +514,18 @@ function drawTime() {
   }
 }
 
-export function toast(text) {
+/// A short note over the play bar, with a button when `label` is given.
+export function toast(text, label, action) {
   const t = $('np-toast');
-  t.textContent = text;
+  t.replaceChildren(text);
+  if (label) {
+    const b = el('button', { type: 'button', text: label });
+    b.addEventListener('click', () => { t.hidden = true; action(); });
+    t.append(b);
+  }
   t.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { t.hidden = true; }, 3000);
+  toast.timer = setTimeout(() => { t.hidden = true; }, label ? 8000 : 3000);
 }
 
 // ---- Waveform ------------------------------------------------------------
@@ -498,6 +586,7 @@ function drawWave() {
     g.globalAlpha = 1;
     g.fillStyle = played;
     g.fillRect(0, y, split, 4 * dpr);
+    drawMarks(g, w, h, len, dpr);
     return;
   }
   const step = 3 * dpr;
@@ -514,6 +603,19 @@ function drawWave() {
     g.fillStyle = x < split ? played : rest;
     g.globalAlpha = x < split ? 1 : 0.45;
     g.fillRect(x, (h - bh) / 2, width, bh);
+  }
+  g.globalAlpha = 1;
+  drawMarks(g, w, h, len, dpr);
+}
+
+/// A thin line where each chapter starts.
+function drawMarks(g, w, h, len, dpr) {
+  if (!len || chapters.length < 2) return;
+  g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--fg').trim() || '#000';
+  g.globalAlpha = 0.55;
+  for (const c of chapters.slice(1)) {
+    const x = Math.round((c.start_ms / 1000 / len) * w);
+    g.fillRect(x, 0, Math.max(1, dpr), h);
   }
   g.globalAlpha = 1;
 }
@@ -583,6 +685,7 @@ export async function setup() {
   $('np-saver').addEventListener('click', () => setSaver(!prefs.saver));
   $('np-info').addEventListener('click', () => onInfo?.(track?.id));
   $('np-len').addEventListener('click', toggleTimeLeft);
+  $('np-chapter').addEventListener('click', chooseChapter);
   visual.attach(audio);
   visual.set(prefs.visual, prefs.visualPlace);
   $('np-love').addEventListener('click', () => {
@@ -614,6 +717,14 @@ export async function setup() {
     skip(notches(e) * (e.shiftKey ? 30 : 5));
   }, { passive: false });
   bar.parentElement.classList.toggle('plain', prefs.seekbar === 'plain');
+  // Hovering the seek bar tells the time there, and the chapter.
+  bar.addEventListener('mousemove', (e) => {
+    const len = length();
+    if (!len) return;
+    const t = Math.max(0, Math.min(len, (e.offsetX / bar.clientWidth) * len));
+    const i = chapterIndex(t);
+    bar.title = i >= 0 ? `${duration(t * 1000)} · ${chapterName(chapters[i], i)}` : duration(t * 1000);
+  });
 
   const ul = $('queue-list');
   ul.addEventListener('click', (e) => {
