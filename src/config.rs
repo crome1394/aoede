@@ -38,6 +38,12 @@ impl Net {
         Ok(Self { addr, prefix })
     }
 
+    /// As written in the settings file: `10.0.0.0/24`, or a bare address.
+    pub fn text(&self) -> String {
+        let max = if self.addr.is_ipv4() { 32 } else { 128 };
+        if self.prefix == max { self.addr.to_string() } else { format!("{}/{}", self.addr, self.prefix) }
+    }
+
     pub fn contains(&self, ip: IpAddr) -> bool {
         let bits = |ip: IpAddr| match ip {
             IpAddr::V4(v) => (u128::from(u32::from(v)), 32u8),

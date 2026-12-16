@@ -35,6 +35,11 @@ pub fn routes() -> Router<State> {
         .route("/play/{track}", get(play))
         .route("/stream/{track}", get(stream_track))
         .route("/queue", get(queue_get).put(queue_put))
+        .route("/network", get(network))
+        .route("/network/port", post(port_try))
+        .route("/network/port/finish", post(port_finish))
+        .route("/network/port/cancel", post(port_cancel))
+        .route("/speed", get(speed))
         .route("/queue/position", axum::routing::put(queue_position))
 }
 
@@ -360,4 +365,139 @@ async fn library_waveforms(AxState(state): AxState<State>, Path(id): Path<i64>, 
         Ok(false) => StatusCode::NOT_FOUND.into_response(),
         Err(e) => failed(&e),
     }
+}
+
+// ---- Network (Settings → Network) -------------------------------------------
+
+/// The port as set: from the page (kept in the database), else the settings file.
+fn chosen_port(state: &State) -> anyhow::Result<(u16, &'static str)> {
+    Ok(match db::setting(&state.db.lock(), "net.port")?.and_then(|p| p.parse().ok()) {
+        Some(p) => (p, "page"),
+        None => (state.cfg.addr.port(), "file"),
+    })
+}
+
+/// How Aoede is reached: what is set, what is open, and how this browser
+/// got here.
+async fn network(
+    AxState(state): AxState<State>,
+    client: Option<axum::Extension<crate::guard::Client>>,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
+) -> Response {
+    let (port, from) = match chosen_port(&state) {
+        Ok(p) => p,
+        Err(e) => return failed(&e),
+    };
+    let cfg = &state.cfg;
+    let peer_ip = peer.map(|p| crate::config::canonical(p.0.0.ip()));
+    let you = client.map(|c| c.0);
+    let via_proxy = peer_ip.is_some_and(|ip| cfg.trusted_proxies.iter().any(|n| n.contains(ip)));
+    let list = |v: &[crate::config::Net]| v.iter().map(crate::config::Net::text).collect::<Vec<_>>();
+    Json(json!({
+        "port": port,
+        "port_from": from,
+        "file_port": cfg.addr.port(),
+        "address": cfg.addr.ip().to_string(),
+        "open": state.net.ports(),
+        "allow_from": list(&cfg.allow_from),
+        "trusted_proxies": list(&cfg.trusted_proxies),
+        "hosts": cfg.hosts,
+        "settings_file": std::env::var("AOEDE_ENV_FILE").unwrap_or_else(|_| "/etc/aoede.env".into()),
+        "you": {
+            "address": you.as_ref().map(|c| c.ip.clone()),
+            "https": you.as_ref().is_some_and(|c| c.https),
+            "via_proxy": via_proxy,
+            "proxy": if via_proxy { peer_ip.map(|i| i.to_string()) } else { None },
+            "host": headers.get(header::HOST).and_then(|h| h.to_str().ok()),
+        },
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct PortChange {
+    port: u16,
+    /// Finish even though nothing has connected on the new port yet.
+    #[serde(default)]
+    force: bool,
+}
+
+fn refuse(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+/// Step one of a port change: listen on the new port too. The old stays
+/// open, and nothing is saved, until `port_finish`.
+async fn port_try(AxState(state): AxState<State>, Json(c): Json<PortChange>) -> Response {
+    if c.port < 1024 {
+        return refuse(StatusCode::BAD_REQUEST, "Ports below 1024 need root, which Aoede never runs as; choose 1024–65535.");
+    }
+    if state.net.ports().iter().any(|p| p.port == c.port) {
+        return refuse(StatusCode::CONFLICT, "Aoede is already listening on that port.");
+    }
+    let addr = std::net::SocketAddr::new(state.cfg.addr.ip(), c.port);
+    match state.net.open(addr).await {
+        Ok(()) => Json(json!({ "open": state.net.ports() })).into_response(),
+        Err(e) => refuse(StatusCode::CONFLICT, &format!("Could not listen on port {}: {}", c.port, e.root_cause())),
+    }
+}
+
+/// Step two: keep the new port, close the others, and remember it.
+async fn port_finish(AxState(state): AxState<State>, Json(c): Json<PortChange>) -> Response {
+    let Some(new) = state.net.ports().into_iter().find(|p| p.port == c.port) else {
+        return refuse(StatusCode::CONFLICT, "Aoede is not listening on that port; start the change again.");
+    };
+    if new.arrived == 0 && !c.force {
+        return refuse(
+            StatusCode::CONFLICT,
+            "Nothing has connected on the new port yet. Point your reverse proxy at it (and open it in any firewall) first, or you would be locked out.",
+        );
+    }
+    let saved = {
+        let conn = state.db.lock();
+        if c.port == state.cfg.addr.port() {
+            conn.execute("DELETE FROM settings WHERE key = 'net.port'", []).map(|_| ()).map_err(anyhow::Error::from)
+        } else {
+            db::set_setting(&conn, "net.port", &c.port.to_string())
+        }
+    };
+    if let Err(e) = saved {
+        return failed(&e);
+    }
+    state.net.close_all_but(c.port);
+    Json(json!({ "open": state.net.ports() })).into_response()
+}
+
+/// Calls a change off: stop listening on the new port.
+async fn port_cancel(AxState(state): AxState<State>, Json(c): Json<PortChange>) -> Response {
+    match chosen_port(&state) {
+        Ok((current, _)) if current == c.port => refuse(StatusCode::CONFLICT, "That is the port in use; it stays open."),
+        Ok(_) => {
+            state.net.close(c.port);
+            Json(json!({ "open": state.net.ports() })).into_response()
+        }
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct SpeedQuery {
+    bytes: Option<usize>,
+}
+
+/// Bytes to time a download with, for the connection check. They are
+/// pseudo-random, so nothing on the way can shrink them by compressing.
+async fn speed(Query(q): Query<SpeedQuery>) -> Response {
+    let n = q.bytes.unwrap_or(1 << 20).min(16 << 20);
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15 ^ n as u64;
+    let mut body = Vec::with_capacity(n + 8);
+    while body.len() < n {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        body.extend_from_slice(&x.to_le_bytes());
+    }
+    body.truncate(n);
+    ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], body).into_response()
 }

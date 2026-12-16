@@ -35,6 +35,8 @@ pub struct App {
     pub conversions: Arc<tokio::sync::Semaphore>,
     /// Waveforms being measured right now; one at a time, as each decodes a whole song.
     pub waves: Arc<tokio::sync::Semaphore>,
+    /// The ports being listened on (see `serve::Listeners`).
+    pub net: Arc<serve::Listeners>,
 }
 
 pub type State = Arc<App>;
@@ -43,7 +45,7 @@ impl App {
     pub fn new(cfg: config::Config, conn: Connection) -> State {
         // Waveforms were once loose files here; they are in the database now.
         let _ = std::fs::remove_dir_all(cfg.data.join("waves"));
-        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)) })
+        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)), net: Arc::new(serve::Listeners::new(serve::Limits::default())) })
     }
 }
 

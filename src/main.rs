@@ -17,6 +17,8 @@ Usage:
   aoede library list                     list libraries and what is in them
   aoede library skip <name> <folder>     leave a folder out of scans
   aoede library waveforms <name> on|off  scans work out seek-bar waveforms too
+  aoede network port <port>|reset        port to listen on after a restart
+                                         (reset: the one in the settings file)
   aoede library unskip <name> <folder>   take it back in
   aoede scan [<name>] [--full]           scan one library or all of them;
                                          --full checks every file, not only
@@ -81,6 +83,8 @@ fn main() -> Result<()> {
         ["library", "skip", name, folder] => library_skip(name, folder, true),
         ["library", "unskip", name, folder] => library_skip(name, folder, false),
         ["library", "waveforms", name, on @ ("on" | "off")] => library_waveforms(name, *on == "on"),
+        ["network", "port", "reset"] => network_port(None),
+        ["network", "port", port] => network_port(Some(port)),
         ["scan"] => scan_cmd(None, false),
         ["scan", "--full"] => scan_cmd(None, true),
         ["scan", name] => scan_cmd(Some(name), false),
@@ -153,6 +157,26 @@ fn library_skip(name: &str, folder: &str, skip: bool) -> Result<()> {
     Ok(())
 }
 
+/// Sets the port in the database (as Settings → Network does), or takes it
+/// out so the settings file's port is used again: the way back if a change
+/// from the page ever locks you out. Takes effect when Aoede restarts.
+fn network_port(port: Option<&str>) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    match port {
+        None => {
+            conn.execute("DELETE FROM settings WHERE key = 'net.port'", [])?;
+            println!("Aoede will listen on port {} (from the settings file) after: systemctl restart aoede", cfg.addr.port());
+        }
+        Some(p) => {
+            let port: u16 = p.parse().ok().filter(|p| *p >= 1024).context("a port is a number from 1024 to 65535")?;
+            db::set_setting(&conn, "net.port", &port.to_string())?;
+            println!("Aoede will listen on port {port} after: systemctl restart aoede");
+        }
+    }
+    Ok(())
+}
+
 fn library_waveforms(name: &str, on: bool) -> Result<()> {
     let cfg = Config::from_env()?;
     let conn = open_db(&cfg)?;
@@ -216,11 +240,17 @@ async fn serve() -> Result<()> {
     if !cfg.addr.ip().is_loopback() && cfg.allow_from.is_empty() {
         tracing::warn!("listening on {} with AOEDE_ALLOW_FROM unset: anything that can reach this port can connect", cfg.addr);
     }
-    let addr = cfg.addr;
+    // A port changed from the page (Settings → Network) wins over the file's.
+    let mut addr = cfg.addr;
+    if let Some(port) = db::setting(&conn, "net.port")?.and_then(|p| p.parse::<u16>().ok()) {
+        addr.set_port(port);
+    }
     let state = App::new(cfg, conn);
-    let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("listening on {addr}"))?;
-    tracing::info!("Aoede {} listening on http://{addr}", env!("CARGO_PKG_VERSION"));
-    aoede::serve::run(listener, aoede::router(state), aoede::serve::Limits::default(), shutdown()).await;
+    state.net.set_router(aoede::router(state.clone()));
+    state.net.open(addr).await?;
+    tracing::info!("Aoede {} started", env!("CARGO_PKG_VERSION"));
+    shutdown().await;
+    state.net.shut_down().await;
     tracing::info!("stopped");
     Ok(())
 }
