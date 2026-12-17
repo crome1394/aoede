@@ -1528,6 +1528,50 @@ await sleep(300);
 check("turned off, I shows the details first", !(await p.$("#info-details form.info-edit")) && !(await p.$eval("#info-edit", (b) => (b as HTMLElement).hidden)));
 await p.keyboard.press("Escape");
 
+// Settings › Smart playlists: Mixes is built in, Unfinished keeps to it;
+// Show takes one out of the sidebar; Edit rules… and Back to the default.
+const smartSidebar = () => p.$$eval("#playlists li .name", (ns) => ns.map((n) => n.textContent));
+check("Mixes is in the sidebar", (await smartSidebar()).includes("Mixes"), await smartSidebar());
+await p.click("#settings-button");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="smartlists"]') as HTMLElement).click());
+await p.waitForSelector("#smartlists tbody tr");
+const smartRows = await p.$$eval("#smartlists tbody tr", (rs) => rs.map((r) => r.children[0].textContent));
+check("the tab lists the smart playlists", ["Mixes", "Unfinished", "Loved"].every((n) => smartRows.includes(n)), smartRows);
+const unf = await p.evaluate(async () => (await (await fetch("api/playlists")).json()).find((x: any) => x.starter === "unfinished"));
+const mix = await p.evaluate(async () => (await (await fetch("api/playlists")).json()).find((x: any) => x.starter === "mixes"));
+check("Unfinished keeps to Mixes", JSON.stringify(unf.rules).includes(`"field":"playlist","op":"is","value":${mix.id}`), unf.rules);
+const rowOf = (name: string) => p.evaluateHandle((n) => [...document.querySelectorAll("#smartlists tbody tr")].find((r) => r.children[0].textContent === n), name);
+await (await rowOf("Loved")).asElement()!.$eval("input[type=checkbox]", (b) => (b as HTMLInputElement).click());
+await p.waitForFunction(() => ![...document.querySelectorAll("#playlists li .name")].some((n) => n.textContent === "Loved"), { timeout: 5000 }).catch(() => {});
+check("unticking Show takes it out of the sidebar", !(await smartSidebar()).includes("Loved"), await smartSidebar());
+await shot("settings-smart");
+await p.waitForSelector("#smartlists tbody tr");
+await (await rowOf("Loved")).asElement()!.$eval("input[type=checkbox]", (b) => (b as HTMLInputElement).click());
+await p.waitForFunction(() => [...document.querySelectorAll("#playlists li .name")].some((n) => n.textContent === "Loved"), { timeout: 5000 }).catch(() => {});
+check("and ticking it puts it back", (await smartSidebar()).includes("Loved"));
+await p.waitForSelector("#smartlists tbody tr");
+await (await rowOf("Mixes")).asElement()!.$$eval("button", (bs) => (bs.find((b) => b.textContent === "Edit rules…") as HTMLElement).click());
+await p.waitForSelector("#smart[open]");
+const fieldsShown = await p.$$eval("#smart-rules .rule select[aria-label=Field]", (ss) => ss.map((s) => (s as HTMLSelectElement).value));
+check("Edit rules… opens Mixes' rules: a mixes library, the length, genres", fieldsShown[0] === "library_kind" && fieldsShown.includes("minutes") && fieldsShown.includes("genre"), fieldsShown);
+await p.$eval("#smart-rules .rule input[type=number]", (i) => { (i as HTMLInputElement).value = "45"; i.dispatchEvent(new Event("input", { bubbles: true })); });
+await p.click("#smart-save");
+await p.waitForFunction(() => !document.getElementById("smart")!.hasAttribute("open"), { timeout: 5000 }).catch(() => {});
+const mix2 = await p.evaluate(async () => (await (await fetch("api/playlists")).json()).find((x: any) => x.starter === "mixes"));
+check("the edited rules are kept", JSON.stringify(mix2.rules).includes('"value":45'), mix2.rules);
+if (!(await p.$("#settings[open]"))) {
+  await p.click("#settings-button");
+  await p.evaluate(() => (document.querySelector('#settings [data-tab="smartlists"]') as HTMLElement).click());
+}
+await p.waitForSelector("#smartlists tbody tr");
+await (await rowOf("Mixes")).asElement()!.$$eval("button", (bs) => (bs.find((b) => b.textContent === "Back to the default") as HTMLElement).click());
+await p.waitForSelector("#ask[open]");
+await p.click("#ask-ok");
+await p.waitForFunction(() => /usual rules again/.test(document.getElementById("smartlists-msg")!.textContent!), { timeout: 5000 }).catch(() => {});
+const mix3 = await p.evaluate(async () => (await (await fetch("api/playlists")).json()).find((x: any) => x.starter === "mixes"));
+check("Back to the default gives Mixes its rules back", JSON.stringify(mix3.rules).includes('"value":20') && !JSON.stringify(mix3.rules).includes('"value":45'), mix3.rules);
+await p.keyboard.press("Escape");
+
 // Dark mode.
 await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
 await p.evaluate(() => (document.querySelector('.side li') as HTMLElement).click());

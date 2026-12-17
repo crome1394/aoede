@@ -554,6 +554,25 @@ fn playlists_folders_smart_rules_and_m3u() {
     let never = all.iter().find(|p| p.name == "Never played").unwrap();
     assert_eq!((never.kind, never.count), (Kind::Smart, 4));
 
+    // Mixes and Unfinished are built in; Unfinished keeps to Mixes. A
+    // built-in playlist hides from the sidebar and gets its rules back.
+    let mixes = all.iter().find(|p| p.starter.as_deref() == Some("mixes")).unwrap();
+    assert_eq!((mixes.name.as_str(), mixes.count), ("Mixes", 0));
+    let unfinished = all.iter().find(|p| p.starter.as_deref() == Some("unfinished")).unwrap();
+    assert!(serde_json::to_string(&unfinished.rules).unwrap().contains(&format!("\"value\":{}", mixes.id)), "{:?}", unfinished.rules);
+    let five = all.iter().find(|p| p.name == "Five stars").unwrap();
+    let mine: playlists::Rules = serde_json::from_str(r#"{"rules": [{"field": "rating", "op": "gt", "value": 2}]}"#).unwrap();
+    let change = |rules, hidden| playlists::Change { name: None, parent: None, rules, hidden };
+    playlists::change(&conn, five.id, &change(Some(mine), Some(true))).unwrap();
+    let now = playlists::list(&conn, 1).unwrap().into_iter().find(|p| p.id == five.id).unwrap();
+    assert!(now.hidden);
+    assert!(serde_json::to_string(&now.rules).unwrap().contains("\"gt\""));
+    playlists::reset(&conn, five.id).unwrap();
+    let back = playlists::list(&conn, 1).unwrap().into_iter().find(|p| p.id == five.id).unwrap();
+    assert!(serde_json::to_string(&back.rules).unwrap().contains("\"value\":5") && back.hidden, "{:?}", back.rules);
+    playlists::change(&conn, five.id, &change(None, Some(false))).unwrap();
+    assert!(playlists::reset(&conn, playlists::create(&conn, 1, "Mine", Kind::Smart, None, None).unwrap()).is_err(), "only built-in ones go back");
+
     // What a view of a playlist shows, in its own order.
     let shown = |conn: &rusqlite::Connection, id: i64, sort: &str| {
         let filter = Filter {

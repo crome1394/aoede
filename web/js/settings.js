@@ -3,6 +3,7 @@
 
 import { api, count, el } from './api.js';
 import { confirmBox } from './playlists.js';
+import * as pl from './playlists.js';
 import { signOut } from './signin.js';
 import * as visual from './visual.js';
 import { tabs } from './tabs.js';
@@ -235,6 +236,46 @@ function mayText(u) {
 }
 
 // ---- Editing tab (whoever may fix the library; admins change it) -----------
+
+/// Every smart playlist: shown in the sidebar or not, its rules, and
+/// for the built-in ones their usual rules again.
+async function drawSmart() {
+  await pl.load();
+  const msg = $('smartlists-msg');
+  const act = async (work, done) => {
+    msg.textContent = '';
+    try {
+      await work();
+      if (done) msg.textContent = done;
+    } catch (e) { msg.textContent = e.message; }
+    drawSmart();
+  };
+  const rows = pl.everything().filter((p) => p.kind === 'smart').map((p) => {
+    const show = el('input', { type: 'checkbox', checked: !p.hidden, 'aria-label': `Show ${p.name} in the sidebar` });
+    show.addEventListener('change', () => act(() => api(`playlists/${p.id}`, { method: 'PUT', body: JSON.stringify({ hidden: !show.checked }) })));
+    const edit = el('button', { type: 'button', class: 'quiet', text: 'Edit rules…' });
+    edit.addEventListener('click', async () => {
+      await pl.editSmart(p.id);
+      $('smart').addEventListener('close', () => drawSmart(), { once: true });
+    });
+    const actions = el('td', { class: 'actions' }, edit);
+    if (p.starter) {
+      const back = el('button', { type: 'button', class: 'quiet', text: 'Back to the default', title: 'The rules it came with' });
+      back.addEventListener('click', async () => {
+        if (await confirmBox(`Give “${p.name}” its usual rules back?`, 'Back to the default', { danger: false, note: 'Your own rules for it are replaced.' })) {
+          act(() => api(`playlists/${p.id}/default`, { method: 'POST' }), `“${p.name}” has its usual rules again.`);
+        }
+      });
+      actions.append(back);
+    }
+    return el('tr', {},
+      el('td', { text: [...p.path, p.name].join(' › ') }),
+      el('td', { class: 'num', text: count(p.count, 'song') }),
+      el('td', { class: 'show' }, show),
+      actions);
+  });
+  $('smartlists').tBodies[0].replaceChildren(...rows);
+}
 
 async function drawEditing() {
   $('set-info-edits').checked = info.editFirst();
@@ -499,6 +540,7 @@ export function setup(hooks = {}) {
       if (tab === 'backups') drawBackups();
       if (tab === 'users') drawUsers();
       if (tab === 'editing') drawEditing();
+      if (tab === 'smartlists') drawSmart();
     },
   });
   $('users-add').addEventListener('submit', addUser);

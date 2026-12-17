@@ -217,6 +217,7 @@
     <button type="button" role="tab" data-tab="player">Player</button>
     <button type="button" role="tab" data-tab="network">Network</button>
     <button type="button" role="tab" data-tab="account">Account</button>
+    <button type="button" role="tab" data-tab="smartlists" title="Smart playlists">Playlists</button>
     <button type="button" role="tab" data-tab="editing" data-needs="fix_library">Editing</button>
     <button type="button" role="tab" data-tab="users" data-needs="admin">Users</button>
     <button type="button" role="tab" data-tab="backups" id="tab-backups">Backups</button>
@@ -320,6 +321,16 @@
     <label class="check"><input id="set-info-edits" type="checkbox"> The info window (I) opens in the editor</label>
     <p class="muted small">For whoever may edit details. Cancel shows a song's details as they are; this
       is for this browser only.</p>
+  </section>
+  <section data-panel="smartlists" hidden>
+    <p class="muted small">Your smart playlists fill themselves from their rules. Edit rules… changes
+      what each holds: for <b>Mixes</b>, what counts as a mix (a length, genres, libraries);
+      <b>Unfinished</b> holds the songs of Mixes you stopped part way. Show puts one in the sidebar.</p>
+    <table class="libraries" id="smartlists">
+      <thead><tr><th>Name</th><th class="num">Songs</th><th>Show</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="smartlists-msg" class="small" aria-live="polite"></p>
   </section>
   <section data-panel="users" hidden>
     <p class="muted small">Everyone has their own playlists, ratings, loved songs, play counts and

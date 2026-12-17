@@ -64,6 +64,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/playlists/{id}/remove", post(playlist_remove))
         .route("/playlists/{id}/move", post(playlist_move))
         .route("/playlists/{id}/m3u", get(playlist_m3u))
+        .route("/playlists/{id}/default", post(playlist_default))
         .merge(crate::adding::routes())
         .merge(crate::keeping::routes())
         .merge(crate::account::routes())
@@ -990,6 +991,18 @@ async fn playlist_change(AxState(state): AxState<State>, Extension(me): Extensio
         return no;
     }
     match playlists::change(&conn, id, &c) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+/// A built-in smart playlist's rules again.
+async fn playlist_default(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>) -> Response {
+    let conn = state.db.lock();
+    if let Err(no) = mine(&conn, id, &me) {
+        return no;
+    }
+    match playlists::reset(&conn, id) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => bad(&e),
     }

@@ -123,7 +123,8 @@ function draw() {
   const ul = $('playlists');
   const items = [];
   const walk = (parent, depth) => {
-    for (const p of all.filter((x) => (x.parent ?? null) === parent)) {
+    // Those hidden from the sidebar (Settings › Smart playlists) are left out.
+    for (const p of all.filter((x) => (x.parent ?? null) === parent && !x.hidden)) {
       items.push(item(p, depth));
       if (p.kind === 'folder' && openFolders.has(p.id)) walk(p.id, depth + 1);
     }
@@ -447,16 +448,18 @@ const FIELDS = [
   ['bitrate', 'Bit rate (kbit/s)', 'number'], ['size_mb', 'Size (MB)', 'number'],
   ['rating', 'Rating (stars)', 'number'], ['plays', 'Plays', 'number'], ['skips', 'Skips', 'number'],
   ['loved', 'Loved', 'bool'], ['compilation', 'Compilation', 'bool'],
-  ['unfinished', 'Stopped part way (mixes)', 'bool'], ['chapters', 'Chapters', 'number'],
+  ['unfinished', 'Stopped part way', 'bool'], ['chapters', 'Chapters', 'number'],
   ['added', 'Date added', 'date'], ['last_played', 'Last played', 'date'], ['loved_on', 'Date loved', 'date'],
-  ['library', 'Library', 'library'], ['playlist', 'Playlist', 'playlist'],
+  ['library', 'Library', 'library'], ['library_kind', 'Library kind', 'libkind'], ['playlist', 'Playlist', 'playlist'],
 ];
+const LIB_KINDS = [['music', 'music'], ['mixes', 'mixes'], ['audiobooks', 'audiobooks']];
 const OPS = {
   text: [['contains', 'contains'], ['not_contains', 'does not contain'], ['is', 'is'], ['is_not', 'is not'], ['starts', 'starts with'], ['ends', 'ends with']],
   number: [['is', 'is'], ['is_not', 'is not'], ['gt', 'is more than'], ['lt', 'is less than'], ['between', 'is between']],
   date: [['in_last', 'is in the last'], ['not_in_last', 'is not in the last'], ['before', 'is before'], ['after', 'is after'], ['ever', 'is set (ever)'], ['never', 'is not set (never)']],
   bool: [['is', 'is']],
   library: [['is', 'is'], ['is_not', 'is not']],
+  libkind: [['is', 'is'], ['is_not', 'is not']],
   playlist: [['is', 'is in'], ['is_not', 'is not in']],
 };
 const LIMIT_BY = [
@@ -490,6 +493,7 @@ function ruleRow(rule) {
     const opSel = choice(ops, op, 'Test');
     const values = [];
     if (kind === 'bool') values.push(choice([['true', 'yes'], ['false', 'no']], String(rule.value ?? true), 'Value'));
+    else if (kind === 'libkind') values.push(choice(LIB_KINDS, rule.value ?? 'mixes', 'Library kind'));
     else if (kind === 'library') values.push(choice(libraries.map((l) => [l.id, l.name]), rule.value ?? libraries[0]?.id, 'Library'));
     else if (kind === 'playlist') {
       values.push(choice(all.filter((p) => p.id !== editing?.id && p.kind !== 'folder').map((p) => [p.id, p.name]), rule.value, 'Playlist'));

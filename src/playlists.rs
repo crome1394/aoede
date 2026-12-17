@@ -57,6 +57,11 @@ pub struct Playlist {
     pub rules: Option<Rules>,
     pub count: i64,
     pub seconds: i64,
+    /// The built-in smart playlist it began as (see `STARTERS`), which
+    /// "Back to the default" goes back to.
+    pub starter: Option<String>,
+    /// Left out of the sidebar (still there everywhere else).
+    pub hidden: bool,
 }
 
 // ---- Rules --------------------------------------------------------------------
@@ -150,6 +155,7 @@ fn field(name: &str) -> Option<(FieldKind, &'static str)> {
         "chapters" => (Number, "(SELECT count(*) FROM chapters c WHERE c.track_id = t.id)"),
         "compilation" => (Bool, "(t.compilation != 0)"),
         "library" => (Library, "t.library_id"),
+        "library_kind" => (Text, "(SELECT l.kind FROM libraries l WHERE l.id = t.library_id)"),
         "playlist" => (Playlist, "t.id"),
         _ => return None,
     })
@@ -421,15 +427,15 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
 /// with how many playable songs each holds.
 /// Someone's playlists.
 pub fn list(conn: &Connection, owner: i64) -> Result<Vec<Playlist>> {
-    let rows: Vec<_> = conn
+    let rows: Vec<(Row, Option<String>, bool)> = conn
         .prepare(
-            "SELECT id, name, kind, parent, rules FROM playlists WHERE owner = ?1
+            "SELECT id, name, kind, parent, rules, starter, hidden FROM playlists WHERE owner = ?1
              ORDER BY CASE kind WHEN 'folder' THEN 0 WHEN 'smart' THEN 1 ELSE 2 END, name COLLATE NOCASE, id",
         )?
-        .query_map([owner], row)?
+        .query_map([owner], |r| Ok((row(r)?, r.get(5)?, r.get(6)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut out = Vec::with_capacity(rows.len());
-    for (id, name, kind, parent, rules) in rows {
+    for ((id, name, kind, parent, rules), starter, hidden) in rows {
         let (count, seconds) = match members(conn, id) {
             Ok((sql, args)) => conn.query_row(
                 &format!("SELECT count(*), coalesce(sum(t.duration_ms), 0) / 1000 FROM tracks t WHERE t.status = 'ok' AND t.id IN ({sql})"),
@@ -440,7 +446,7 @@ pub fn list(conn: &Connection, owner: i64) -> Result<Vec<Playlist>> {
             Err(_) => (0, 0),
         };
         let rules = rules.as_deref().and_then(|r| serde_json::from_str(r).ok());
-        out.push(Playlist { id, name, kind, parent, rules, count, seconds });
+        out.push(Playlist { id, name, kind, parent, rules, count, seconds, starter, hidden });
     }
     Ok(out)
 }
@@ -507,6 +513,8 @@ pub struct Change {
     #[serde(default, deserialize_with = "present")]
     pub parent: Option<Option<i64>>,
     pub rules: Option<Rules>,
+    /// Shown in the sidebar or not.
+    pub hidden: Option<bool>,
 }
 
 /// Tells a field sent as `null` (`Some(None)`) from one not sent (`None`).
@@ -526,6 +534,9 @@ pub fn change(conn: &Connection, id: i64, c: &Change) -> Result<()> {
             let owner = owner_of(conn, id)?.unwrap_or_default();
             check_parent(conn, owner, parent, Some(id))?;
             conn.execute("UPDATE playlists SET parent = ?2 WHERE id = ?1", params![id, parent])?;
+        }
+        if let Some(hidden) = c.hidden {
+            conn.execute("UPDATE playlists SET hidden = ?2 WHERE id = ?1", params![id, hidden])?;
         }
         if let Some(rules) = &c.rules {
             ensure!(kind == Kind::Smart, "only smart playlists have rules");
@@ -752,26 +763,109 @@ pub fn export_m3u(conn: &Connection, id: i64) -> Result<String> {
 
 /// Someone's starter smart playlists (each person has their own).
 pub fn add_starters(conn: &Connection, owner: i64) -> Result<()> {
-    let mut starters: Vec<(String, Value)> = serde_json::from_str(STARTERS)?;
-    starters.push(("Unfinished".into(), serde_json::from_str(UNFINISHED)?));
-    for (name, rules) in starters {
-        conn.execute(
-            "INSERT INTO playlists (name, kind, rules, created, changed, owner) VALUES (?1, 'smart', ?2, ?3, ?3, ?4)",
-            params![name, rules.to_string(), db::now(), owner],
+    let starters: Vec<(String, String, Value)> = serde_json::from_str(STARTERS)?;
+    for (key, name, rules) in starters {
+        add_starter(conn, owner, &key, &name, &rules)?;
+    }
+    let mixes = add_starter(conn, owner, "mixes", "Mixes", &serde_json::from_str(MIXES)?)?;
+    add_starter(conn, owner, "unfinished", "Unfinished", &unfinished(Some(mixes)))?;
+    Ok(())
+}
+
+fn add_starter(conn: &Connection, owner: i64, key: &str, name: &str, rules: &Value) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO playlists (name, kind, rules, created, changed, owner, starter) VALUES (?1, 'smart', ?2, ?3, ?3, ?4, ?5)",
+        params![name, rules.to_string(), db::now(), owner, key],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// The built-in playlists' own rules, for "Back to the default".
+pub fn starter_rules(conn: &Connection, owner: i64, key: &str) -> Result<Option<Value>> {
+    Ok(match key {
+        "mixes" => Some(serde_json::from_str(MIXES)?),
+        "unfinished" => Some(unfinished(starter_of(conn, owner, "mixes")?)),
+        _ => {
+            let starters: Vec<(String, String, Value)> = serde_json::from_str(STARTERS)?;
+            starters.into_iter().find(|s| s.0 == key).map(|s| s.2)
+        }
+    })
+}
+
+/// Someone's playlist that began as built-in `key`.
+fn starter_of(conn: &Connection, owner: i64, key: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT min(id) FROM playlists WHERE owner = ?1 AND starter = ?2", params![owner, key], |r| r.get(0))
+        .optional()?
+        .flatten())
+}
+
+/// Songs stopped partway: those in Mixes, when there is one.
+fn unfinished(mixes: Option<i64>) -> Value {
+    let mut rules = vec![serde_json::json!({"field": "unfinished", "op": "is", "value": true})];
+    if let Some(id) = mixes {
+        rules.push(serde_json::json!({"field": "playlist", "op": "is", "value": id}));
+    }
+    serde_json::json!({ "rules": rules })
+}
+
+/// A built-in playlist's rules again.
+pub fn reset(conn: &Connection, id: i64) -> Result<()> {
+    let (owner, starter): (i64, Option<String>) =
+        conn.query_row("SELECT owner, starter FROM playlists WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let Some(key) = starter else { bail!("this playlist was not built in") };
+    let Some(rules) = starter_rules(conn, owner, &key)? else { bail!("no such built-in playlist") };
+    change(conn, id, &Change { name: None, parent: None, rules: Some(serde_json::from_value(rules)?), hidden: None })
+}
+
+/// Schema 15: the built-in playlists are marked as such (by name: the
+/// first of each per person), everyone gets Mixes, and Unfinished, as
+/// it was made, keeps to Mixes.
+pub fn mark_starters(conn: &Connection) -> Result<()> {
+    let mut names: Vec<(String, String)> =
+        serde_json::from_str::<Vec<(String, String, Value)>>(STARTERS)?.into_iter().map(|s| (s.0, s.1)).collect();
+    names.push(("unfinished".into(), "Unfinished".into()));
+    names.push(("unfinished".into(), "Mixes I didn't finish".into()));
+    let owners: Vec<i64> = conn.prepare("SELECT id FROM users")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let old: Value = serde_json::from_str(UNFINISHED)?;
+    for owner in owners {
+        for (key, name) in &names {
+            conn.execute(
+                "UPDATE playlists SET starter = ?3 WHERE id = (SELECT min(id) FROM playlists WHERE owner = ?1 AND kind = 'smart' AND name = ?2 COLLATE NOCASE)
+                   AND NOT EXISTS (SELECT 1 FROM playlists WHERE owner = ?1 AND starter = ?3)",
+                params![owner, name, key],
+            )?;
+        }
+        let taken: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM playlists WHERE owner = ?1 AND name = 'Mixes' COLLATE NOCASE)",
+            [owner],
+            |r| r.get(0),
         )?;
+        let mixes = add_starter(conn, owner, "mixes", if taken { "Mixes (smart)" } else { "Mixes" }, &serde_json::from_str(MIXES)?)?;
+        if let Some(id) = starter_of(conn, owner, "unfinished")? {
+            let rules: Option<String> = conn.query_row("SELECT rules FROM playlists WHERE id = ?1", [id], |r| r.get(0))?;
+            if rules.and_then(|r| serde_json::from_str::<Value>(&r).ok()) == Some(old.clone()) {
+                conn.execute("UPDATE playlists SET rules = ?2 WHERE id = ?1", params![id, unfinished(Some(mixes)).to_string()])?;
+            }
+        }
     }
     Ok(())
 }
 
-/// The smart playlists a new library starts with.
-/// The starter added with schema 7.
+/// The starter added with schema 7 (before Mixes).
 pub const UNFINISHED: &str = r#"{"rules": [{"field": "unfinished", "op": "is", "value": true}]}"#;
 
+/// What a mix is, to begin with: in a mixes library, long, or called one
+/// by its genre.
+pub const MIXES: &str = r#"{"match": "any", "rules": [{"field": "library_kind", "op": "is", "value": "mixes"}, {"field": "minutes", "op": "gt", "value": 20}, {"field": "genre", "op": "is", "value": "Mixes"}, {"field": "genre", "op": "is", "value": "Mix"}, {"field": "genre", "op": "is", "value": "DJ Mix"}]}"#;
+
+/// The smart playlists everyone starts with (and Mixes, then Unfinished):
+/// key, name, rules.
 pub const STARTERS: &str = r#"[
-  ["Recently added", {"rules": [{"field": "added", "op": "in_last", "value": 30, "value2": "days"}], "limit": {"count": 250, "unit": "songs", "by": "most_recently_added"}}],
-  ["Recently played", {"rules": [{"field": "last_played", "op": "in_last", "value": 14, "value2": "days"}], "limit": {"count": 100, "unit": "songs", "by": "most_recently_played"}}],
-  ["Top 25 most played", {"rules": [{"field": "plays", "op": "gt", "value": 0}], "limit": {"count": 25, "unit": "songs", "by": "most_played"}}],
-  ["Never played", {"rules": [{"field": "plays", "op": "is", "value": 0}]}],
-  ["Loved", {"rules": [{"field": "loved", "op": "is", "value": true}]}],
-  ["Five stars", {"rules": [{"field": "rating", "op": "is", "value": 5}]}]
+  ["recently_added", "Recently added", {"rules": [{"field": "added", "op": "in_last", "value": 30, "value2": "days"}], "limit": {"count": 250, "unit": "songs", "by": "most_recently_added"}}],
+  ["recently_played", "Recently played", {"rules": [{"field": "last_played", "op": "in_last", "value": 14, "value2": "days"}], "limit": {"count": 100, "unit": "songs", "by": "most_recently_played"}}],
+  ["top_25", "Top 25 most played", {"rules": [{"field": "plays", "op": "gt", "value": 0}], "limit": {"count": 25, "unit": "songs", "by": "most_played"}}],
+  ["never_played", "Never played", {"rules": [{"field": "plays", "op": "is", "value": 0}]}],
+  ["loved", "Loved", {"rules": [{"field": "loved", "op": "is", "value": true}]}],
+  ["five_stars", "Five stars", {"rules": [{"field": "rating", "op": "is", "value": 5}]}]
 ]"#;

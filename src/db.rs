@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -91,8 +91,8 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 6 {
         atomic(conn, || -> Result<()> {
             conn.execute_batch(SCHEMA_6)?;
-            let starters: Vec<(String, serde_json::Value)> = serde_json::from_str(crate::playlists::STARTERS)?;
-            for (name, rules) in starters {
+            let starters: Vec<(String, String, serde_json::Value)> = serde_json::from_str(crate::playlists::STARTERS)?;
+            for (_, name, rules) in starters {
                 conn.execute(
                     "INSERT INTO playlists (name, kind, rules, created, changed) VALUES (?1, 'smart', ?2, ?3, ?3)",
                     rusqlite::params![name, rules.to_string(), now()],
@@ -134,6 +134,14 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 14 {
         conn.execute_batch(&format!("BEGIN;{SCHEMA_14}PRAGMA user_version = 14;COMMIT;"))?;
     }
+    if version < 15 {
+        atomic(conn, || -> Result<()> {
+            conn.execute_batch(SCHEMA_15)?;
+            crate::playlists::mark_starters(conn)?;
+            conn.execute_batch("PRAGMA user_version = 15;")?;
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 
@@ -150,6 +158,13 @@ const SCHEMA_14: &str = "
 UPDATE playlists SET name = 'Unfinished'
 WHERE name = 'Mixes I didn''t finish' AND kind = 'smart'
   AND NOT EXISTS (SELECT 1 FROM playlists o WHERE o.owner = playlists.owner AND o.name = 'Unfinished' COLLATE NOCASE);
+";
+
+/// Smart playlists to set up (after 0.1): which built-in one each began
+/// as, and whether the sidebar shows it (see `playlists::mark_starters`).
+const SCHEMA_15: &str = "
+ALTER TABLE playlists ADD COLUMN starter TEXT;
+ALTER TABLE playlists ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 ";
 
 /// MusicBrainz's answers, kept a week (see `lookup`).
