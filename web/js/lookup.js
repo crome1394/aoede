@@ -64,8 +64,8 @@ export async function open(t, done = () => {}) {
     $('lookup-msg').textContent = e.message;
     return;
   }
-  if ($('lookup-album').value.trim()) search();
-  else $('lookup-msg').textContent = 'Type the album’s name (and its artist, if you know it), then Search.';
+  if ($('lookup-album').value.trim() || $('lookup-artist').value.trim()) search();
+  else $('lookup-msg').textContent = 'Type the album’s name, or only its artist, then Search.';
 }
 
 function showList() {
@@ -101,20 +101,26 @@ function busy(text) {
 
 async function search() {
   const album = $('lookup-album').value.trim();
-  if (!album) return;
+  const artist = $('lookup-artist').value.trim();
+  if (!album && !artist) {
+    $('lookup-msg').textContent = 'Type the album’s name, or only its artist, then Search.';
+    return;
+  }
   const mine = ++searches;
   $('lookup-go').disabled = true;
   $('lookup-results').replaceChildren();
-  const stop = busy('Searching MusicBrainz…');
+  const stop = busy(album ? 'Searching MusicBrainz…' : `Searching MusicBrainz for these songs by ${artist}…`);
   try {
-    const r = await api('lookup/album', { method: 'POST', body: JSON.stringify({ tracks: ids, album, artist: $('lookup-artist').value.trim() }) });
+    const r = await api('lookup/album', { method: 'POST', body: JSON.stringify({ tracks: ids, album, artist }) });
     if (mine !== searches) return;
     stop();
     candidates = r.candidates;
     for (const c of candidates) for (const s of c.songs) titles.set(s.track, s.current.title || s.title);
     $('lookup-msg').textContent = candidates.length
       ? 'Choose the release you have. Those whose tracks all match your songs come first.'
-      : 'MusicBrainz knows no release by that name. Try the name without extras like "(Deluxe)", or another spelling of the artist.';
+      : album
+        ? 'MusicBrainz knows no release by that name. Try the name without extras like "(Deluxe)", another spelling, or leave the album empty to find it by its songs.'
+        : `MusicBrainz has none of these songs' titles by ${artist}. Try another spelling of the artist, or the album's name.`;
     $('lookup-results').replaceChildren(...candidates.map(row));
   } catch (e) {
     if (mine !== searches) return;

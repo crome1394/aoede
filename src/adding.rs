@@ -399,8 +399,8 @@ struct AlbumLookup {
 /// The releases on MusicBrainz that could be this album, closest first,
 /// each with the songs matched to its tracks. Nothing is written.
 async fn lookup_album(AxState(state): AxState<State>, Json(q): Json<AlbumLookup>) -> Response {
-    if q.album.trim().is_empty() || q.tracks.is_empty() {
-        return refuse(StatusCode::BAD_REQUEST, "give the album's name and its songs");
+    if (q.album.trim().is_empty() && q.artist.trim().is_empty()) || q.tracks.is_empty() {
+        return refuse(StatusCode::BAD_REQUEST, "give the album's name or its artist, and the songs");
     }
     let found = tokio::task::spawn_blocking(move || {
         let songs = {

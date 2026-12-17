@@ -1317,8 +1317,9 @@ fn an_album_is_looked_up_and_its_details_written() {
         "media": [{ "position": 1, "format": "CD", "tracks": [track(1, "Love Me Do"), track(2, "From Me to You"), track(3, "She Loves You")] }] });
     let asked = Arc::new(AtomicUsize::new(0));
     let searched = Arc::new(std::sync::Mutex::new(String::new()));
+    let titles_asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let app = {
-        let (a1, a2, s1) = (asked.clone(), asked.clone(), searched.clone());
+        let (a1, a2, s1, t1) = (asked.clone(), asked.clone(), searched.clone(), titles_asked.clone());
         let (right, wrong) = (right.clone(), wrong.clone());
         axum::Router::new()
             .route("/release", axum::routing::get(move |RawQuery(q): RawQuery| async move {
@@ -1331,6 +1332,19 @@ fn an_album_is_looked_up_and_its_details_written() {
             .route("/release/{id}", axum::routing::get(move |AxPath(id): AxPath<String>| async move {
                 a2.fetch_add(1, Ordering::SeqCst);
                 axum::Json(if id == RIGHT { right } else { wrong })
+            }))
+            // The artist's recordings by title: "From Me to You" is only on
+            // the right release; a recording by another name is passed by.
+            .route("/recording", axum::routing::get(move |RawQuery(q): RawQuery| async move {
+                let q = q.unwrap_or_default();
+                t1.lock().unwrap().push(q.clone());
+                let on = |id: &str| json!({ "id": id, "track-count": if id == RIGHT { 2 } else { 3 } });
+                axum::Json(if q.contains("From%20Me%20To%20You") {
+                    json!({ "recordings": [ { "title": "From Me to You", "releases": [on(RIGHT)] },
+                                            { "title": "Thank You Girl", "releases": [on(WRONG)] } ] })
+                } else {
+                    json!({ "recordings": [ { "title": "Love Me Do", "releases": [on(WRONG), on(RIGHT)] } ] })
+                })
             }))
     };
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1350,6 +1364,16 @@ fn an_album_is_looked_up_and_its_details_written() {
     assert_eq!(asked.load(Ordering::SeqCst), 3, "one search, each release once");
     lookup::album(&src, &songs, "Beatles, The", "1").unwrap();
     assert_eq!(asked.load(Ordering::SeqCst), 3, "asked again: answered from the cache");
+
+    // Only the artist: found by the songs' titles, the release holding
+    // both first; no release search.
+    let by_artist = lookup::album(&src, &songs, "Beatles, The", "").unwrap();
+    assert_eq!(by_artist.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [RIGHT, WRONG]);
+    let titles = titles_asked.lock().unwrap().clone();
+    assert_eq!(titles.len(), 2, "one search for each title: {titles:?}");
+    assert!(titles.iter().all(|q| q.contains("artist%3A%22The%20Beatles%22")), "{titles:?}");
+    assert_eq!(asked.load(Ordering::SeqCst), 3, "the releases from the cache, no release search");
+    assert!(lookup::album(&src, &songs, " ", "").is_err(), "neither album nor artist: refused");
 
     // Written as the page would (every field, the first year), checked as
     // any edit.

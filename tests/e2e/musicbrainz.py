@@ -6,6 +6,7 @@ import json
 import time
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import unquote
 
 VARIOUS = [{"name": "Various Artists", "joinphrase": "", "artist": {"id": "89ad4ac3-39f7-470e-963a-56509c546377"}}]
 RIGHT = "11111111-1985-4000-8000-000000000001"
@@ -39,6 +40,11 @@ class Handler(BaseHTTPRequestHandler):
             # Slow, as the real one often is, so the page's "Searching…" shows.
             time.sleep(1.5)
             body = {"releases": [{"id": WRONG, "score": 100, "track-count": 3}, {"id": RIGHT, "score": 95, "track-count": 2}]}
+        elif path == "/ws/2/recording":
+            # A song's title, by the artist: on both releases.
+            asked = unquote(self.path)
+            on = [{"id": RIGHT, "track-count": 2}, {"id": WRONG, "track-count": 3}]
+            body = {"recordings": [{"title": t["title"], "releases": on} for t in TRACKS if f'"{t["title"]}"' in asked]}
         elif path.startswith("/ws/2/release/") and path.rsplit("/", 1)[1] in RELEASES:
             body = RELEASES[path.rsplit("/", 1)[1]]
         else:

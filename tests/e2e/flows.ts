@@ -441,6 +441,14 @@ await p.waitForFunction(() => document.querySelectorAll("#lookup-results li").le
 const releases = await p.$$eval("#lookup-results li", (ls) => ls.map((l) => l.textContent!));
 check("the lookup lists the exact match first", releases.length === 2 && releases[0].includes("Hits of 1985 — Various Artists") && releases[0].includes("✓ All 2 tracks match") && releases[1].includes("Deluxe"), releases);
 await shot("lookup-results");
+// Only the artist: found by the songs' titles.
+await p.$eval("#lookup-album", (i) => { (i as HTMLInputElement).value = ""; });
+await p.click("#lookup-go");
+await p.waitForFunction(() => /these songs by Various Artists/.test(document.getElementById("lookup-msg")!.textContent!), { timeout: 3000 }).catch(() => {});
+check("searching by the artist alone says so", /Searching MusicBrainz for these songs by Various Artists/.test(await text("#lookup-msg")), await text("#lookup-msg"));
+await p.waitForFunction(() => document.querySelectorAll("#lookup-results li").length === 2, { timeout: 15000 }).catch(() => {});
+const byArtist = await p.$$eval("#lookup-results li", (ls) => ls.map((l) => l.textContent!));
+check("and finds the release holding the songs, closest first", byArtist.length === 2 && byArtist[0].includes("✓ All 2 tracks match"), byArtist);
 await p.click("#lookup-results li button");
 await p.waitForSelector("#lookup-compare:not([hidden])", { timeout: 5000 });
 const lookupRows = () => p.$$eval("#lookup-rows tr", (rs) => rs.map((r) => r.textContent!));

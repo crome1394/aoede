@@ -7,7 +7,7 @@
 //! naming the program; answers are kept for a week, so looking the same
 //! album up again asks nothing.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
@@ -318,32 +318,68 @@ pub struct SongMatch {
     pub length_diff_ms: Option<i64>,
 }
 
+/// How many of the songs' titles are looked for when only the artist is
+/// known (a second each).
+const TITLES_ASKED: usize = 3;
+
+/// With only the artist: the releases holding the songs. A few of their
+/// titles (the longest, which say the most) are looked for among the
+/// artist's recordings; releases are ranked by how many were found on them,
+/// then by score.
+fn by_titles(src: &Source<'_>, songs: &[Song], artist: &str) -> Result<Vec<(String, i64, i64)>> {
+    let mut titles: Vec<&str> = songs.iter().map(|s| s.title.trim()).filter(|t| norm(t).len() >= 3).collect();
+    titles.sort_by_key(|t| std::cmp::Reverse(norm(t).len()));
+    titles.dedup_by(|a, b| norm(a) == norm(b));
+    let mut tally: HashMap<String, (i64, i64)> = HashMap::new(); // id -> (titles found, track count)
+    for title in titles.into_iter().take(TITLES_ASKED) {
+        let query = format!("recording:{} AND artist:{}", phrase(base(title).trim()), phrase(&natural(artist)));
+        let found = src.get("recording", &[("query", &query), ("limit", "25")])?;
+        let mut seen: HashSet<String> = HashSet::new();
+        for rec in found["recordings"].as_array().into_iter().flatten() {
+            if !same_title(rec["title"].as_str().unwrap_or(""), title) {
+                continue;
+            }
+            for rel in rec["releases"].as_array().into_iter().flatten() {
+                let Some(id) = rel["id"].as_str() else { continue };
+                if seen.insert(id.to_string()) {
+                    let entry = tally.entry(id.to_string()).or_insert((0, rel["track-count"].as_i64().unwrap_or(0)));
+                    entry.0 += 1;
+                }
+            }
+        }
+    }
+    // Found on the most first; the score stands for that.
+    Ok(tally.into_iter().map(|(id, (hits, tracks))| (id, hits * 100 / i64::try_from(TITLES_ASKED).unwrap_or(1), tracks)).collect())
+}
+
 /// Finds the album: the releases already named in the songs' tags, then a
-/// search by album and artist. The closest come first.
+/// search by album and artist (by the songs' titles when only the artist is
+/// given). The closest come first.
 pub fn album(src: &Source<'_>, songs: &[Song], artist: &str, album: &str) -> Result<Vec<Candidate>> {
     if songs.is_empty() {
         bail!("no songs to look up");
     }
-    if album.trim().is_empty() {
-        bail!("give the album's name to look for");
+    let (album, artist) = (album.trim(), artist.trim());
+    if album.is_empty() && artist.is_empty() {
+        bail!("give the album's name or its artist to look for");
     }
     let mut ids: Vec<(String, i64)> = Vec::new();
     let known: HashSet<&str> = songs.iter().filter_map(|s| s.current.get("mb_album_id").and_then(Value::as_str)).collect();
     ids.extend(known.into_iter().map(|id| (id.to_string(), 100)));
-    let mut query = format!("release:{}", phrase(album.trim()));
-    if !artist.trim().is_empty() {
-        let _ = write!(query, " AND artist:{}", phrase(&natural(artist.trim())));
+    let mut listed = if album.is_empty() { by_titles(src, songs, artist)? } else { Vec::new() };
+    let by_hits = !listed.is_empty();
+    if listed.is_empty() {
+        let query = match (album.is_empty(), artist.is_empty()) {
+            (false, true) => format!("release:{}", phrase(album)),
+            (false, false) => format!("release:{} AND artist:{}", phrase(album), phrase(&natural(artist))),
+            _ => format!("artist:{}", phrase(&natural(artist))),
+        };
+        listed = releases(src, &query)?;
     }
-    let found = src.get("release", &[("query", &query), ("limit", "15")])?;
-    let mut listed: Vec<(String, i64, i64)> = found["releases"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| Some((r["id"].as_str()?.to_string(), r["score"].as_i64().unwrap_or(0), r["track-count"].as_i64().unwrap_or(0))))
-        .collect();
-    // Those with as many tracks as you have songs first.
+    // Found by the most titles, then with as many tracks as you have
+    // songs, first.
     let want = i64::try_from(songs.len()).unwrap_or(i64::MAX);
-    listed.sort_by_key(|(_, score, tracks)| ((tracks - want).abs(), -score));
+    listed.sort_by_key(|(_, score, tracks)| (if by_hits { -score } else { 0 }, (tracks - want).abs(), -score));
     for (id, score, _) in listed {
         if ids.len() >= DETAILED {
             break;
@@ -359,6 +395,17 @@ pub fn album(src: &Source<'_>, songs: &[Song], artist: &str, album: &str) -> Res
     }
     out.sort_by_key(|c| (!c.exact, std::cmp::Reverse(c.matched), std::cmp::Reverse(c.score)));
     Ok(out)
+}
+
+/// A release search: (id, score, track count) of each found.
+fn releases(src: &Source<'_>, query: &str) -> Result<Vec<(String, i64, i64)>> {
+    let found = src.get("release", &[("query", query), ("limit", "25")])?;
+    Ok(found["releases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| Some((r["id"].as_str()?.to_string(), r["score"].as_i64().unwrap_or(0), r["track-count"].as_i64().unwrap_or(0))))
+        .collect())
 }
 
 /// "Artist feat. Other": the names as credited, with their joins.
