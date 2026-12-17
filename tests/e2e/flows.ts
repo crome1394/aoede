@@ -328,6 +328,11 @@ const fileFields = await p.$$eval("#info-file .field", (fs) => Object.fromEntrie
 check("the file tab shows location, name and codec", fileFields["Location"]?.endsWith("/Long/01.mp3") && fileFields["File name"] === "01.mp3" && fileFields["Codec"]?.startsWith("mp3"), fileFields);
 await shot("info-file");
 check("the file's path shows along the bottom", (await text("#info-path")).endsWith("/Long/01.mp3"), await text("#info-path"));
+await p.browserContext().overridePermissions(new URL(p.url()).origin, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]).catch(() => {});
+await p.click("#info-path-copy");
+await sleep(200);
+const copied = await p.evaluate(() => navigator.clipboard.readText()).catch((e) => String(e));
+check("Copy beside it puts the path on the clipboard", copied === (await text("#info-path")) && (await text("#info-path-copy")) === "Copied", copied);
 // Moved by its heading; opened again, it stays where it was put.
 const infoBox = () => p.$eval("#info", (d) => { const r = d.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width) }; });
 const infoBefore = await infoBox();

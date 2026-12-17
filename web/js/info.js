@@ -293,6 +293,32 @@ function saved(plan, written) {
 
 /// Whether the info window opens in the editor (for whoever may edit);
 /// this browser's choice, on by default.
+/// Copies text: the clipboard where the browser allows it, else by
+/// selecting it in a hidden box.
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const box = el('textarea', { value: text });
+    box.style.position = 'fixed';
+    box.style.opacity = '0';
+    document.body.append(box);
+    box.select();
+    document.execCommand('copy');
+    box.remove();
+  }
+}
+
+/// The Copy button beside the file's path.
+function setupPathCopy() {
+  const b = $('info-path-copy');
+  b.addEventListener('click', async () => {
+    await copyText($('info-path').textContent);
+    b.textContent = 'Copied';
+    setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+  });
+}
+
 export const editFirst = () => localStorage.getItem('aoede.infoEdits') !== 'off';
 export const setEditFirst = (on) => localStorage.setItem('aoede.infoEdits', on ? 'on' : 'off');
 /// After saving, the window closes and the song is chosen in its list
@@ -353,6 +379,7 @@ export async function show(id, { view = false } = {}) {
   $('info-sorting').replaceChildren(...sorting(t));
   $('info-file').replaceChildren(...file(t, info.file));
   $('info-path').textContent = info.file.full_path ?? '';
+  $('info-path-copy').hidden = !info.file.full_path;
   $('info-art').replaceChildren(
     el('img', { src: `api/art/${id}?size=600`, alt: `Picture for ${title}`, onerror: (e) => e.target.replaceWith(el('p', { class: 'muted', text: 'No picture in the file or its folder.' })) }),
     el('p', { class: 'muted', text: t.has_art ? 'Embedded in the file.' : 'From the folder, if there is one.' }),
@@ -377,6 +404,7 @@ async function step(by) {
 
 export function setup(h = {}) {
   hooks = { ...hooks, ...h };
+  setupPathCopy();
   $('info-edit').addEventListener('click', startEditing);
   lookup.setup();
   $('info-lookup').addEventListener('click', () => {

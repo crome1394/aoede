@@ -280,7 +280,7 @@ dialog.tabbed { width: min(48rem, 94vw); height: min(42rem, 90vh); padding: 0; f
 dialog.tabbed[open] { display: flex; }
 dialog.info { width: min(56rem, 96vw); height: min(52.5rem, 96vh); }
 #settings { width: min(57.6rem, 96vw); height: min(50.4rem, 94vh); }
-.info-path { flex: none; padding: .45rem 1.4rem; border-top: 1px solid var(--line); font-family: ui-monospace, monospace; font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
+.info-path { flex: none; display: flex; align-items: center; gap: .6rem; padding: .45rem 1.4rem; border-top: 1px solid var(--line); font-family: ui-monospace, monospace; font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
 dialog .handle { cursor: move; user-select: none; }
 dialog .handle input, dialog .handle button { cursor: auto; }
 #goto { width: min(30rem, 92vw); }
@@ -539,3 +539,6 @@ html.glass dialog:has(> dialog.floating[open]) { backdrop-filter: none; }
 .trash-bin ul { margin: .3rem 0; padding-left: 1.2rem; }
 .trash-bin details summary { cursor: pointer; margin: .3rem 0; }
 .trash-bin table { width: 100%; }
+
+.info-path > span { flex: 1; min-width: 0; }
+.info-path button { font: 500 .8rem system-ui, sans-serif; font-style: normal; flex: none; padding: .15rem .6rem; }
