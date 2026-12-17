@@ -36,7 +36,7 @@ python3 tests/e2e/library.py --uploads "$DIR/uploads"
 cp "$DIR/music/Tron/CD1/01.mp3" "$DIR/uploads/copy of Overture.mp3"
 # Not music: listed by the health page.
 printf 'x' > "$DIR/music/Hits/Thumbs.db"
-mkdir -p "$DIR/big"
+mkdir -p "$DIR/big" "$DIR/extra"
 "$BIN" library add Music "$DIR/music" >/dev/null
 "$BIN" library add Big "$DIR/big" >/dev/null
 "$BIN" library add Sets "$DIR/sets" --kind mixes >/dev/null

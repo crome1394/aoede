@@ -39,7 +39,8 @@ p.on("console", (m) => {
   // Albums without a picture answer 404 by design.
   // 401s: the wrong code and password checks (others are logged below).
   // 409: a plan refused on purpose (a file would be overwritten).
-  if ((m.type() === "error" || m.type() === "warning") && !/40[149]/.test(m.text())) { console.log("CONSOLE:", m.text()); failed++; }
+  // 400: a library folder refused on purpose (inside another library).
+  if ((m.type() === "error" || m.type() === "warning") && !/40[0149]/.test(m.text())) { console.log("CONSOLE:", m.text()); failed++; }
 });
 p.on("response", (r) => { if (r.status() === 401 && !/\/api\/(login|setup)$/.test(r.url())) console.log("401:", r.url()); });
 const text = (sel: string) => p.$eval(sel, (e) => e.textContent || "");
@@ -931,6 +932,58 @@ const libs = await texts("#libraries tbody tr td:first-child");
 check("libraries page lists both", libs.includes("Music") && libs.includes("Big"), libs);
 await shot("libraries");
 
+// An admin adds a library by choosing its folder on the server, renames
+// it, leaves a folder out of scans and takes it back, then removes it.
+const libRow = (name: string) => p.evaluate((name) => [...document.querySelectorAll("#libraries tbody tr")].findIndex((tr) => tr.firstElementChild!.textContent === name), name);
+const libButton = (name: string, label: string) => p.evaluate((name, label) => {
+  const tr = [...document.querySelectorAll("#libraries tbody tr")].find((tr) => tr.firstElementChild!.textContent === name);
+  const b = [...tr!.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLElement;
+  b.click();
+}, name, label);
+const intoFolder = async (name: string) => {
+  await p.waitForFunction((name) => [...document.querySelectorAll("#lib-subs button")].some((b) => b.textContent === `📁 ${name}`), { timeout: 5000 }, name);
+  await p.evaluate((name) => ([...document.querySelectorAll("#lib-subs button")].find((b) => b.textContent === `📁 ${name}`) as HTMLElement).click(), name);
+  await p.waitForFunction((name) => document.getElementById("lib-here")!.textContent!.endsWith(`/${name}`), { timeout: 5000 }, name);
+};
+await p.click("#lib-new");
+await p.type("#lib-name", "Extra");
+await p.$eval("#lib-path", (e, dir) => { (e as HTMLInputElement).value = dir; e.dispatchEvent(new Event("change")); }, OUT);
+await intoFolder("extra");
+await p.click("#lib-use");
+check("the folder picker fills in the folder", (await p.$eval("#lib-path", (e) => (e as HTMLInputElement).value)).endsWith("/extra"));
+await shot("library-add");
+await p.click("#lib-save");
+const waitRow = (name: string, there = true) => p.waitForFunction((name, there) => [...document.querySelectorAll("#libraries tbody tr")].some((tr) => tr.firstElementChild!.textContent === name) === there, { timeout: 5000 }, name, there).catch(() => {});
+await waitRow("Extra");
+check("an admin adds a library from the page", (await libRow("Extra")) >= 0 && (await p.$eval("#lib-form", (e) => (e as HTMLElement).hidden)), await text("#progress"));
+await p.click("#lib-new");
+await p.type("#lib-name", "Again");
+await p.$eval("#lib-path", (e, dir) => { (e as HTMLInputElement).value = `${dir}/music/Hits`; }, OUT);
+await p.click("#lib-save");
+await p.waitForFunction(() => /overlaps/.test(document.getElementById("lib-msg")!.textContent!), { timeout: 5000 }).catch(() => {});
+check("a folder inside another library is refused", /overlaps library "Music"/.test(await text("#lib-msg")), await text("#lib-msg"));
+await p.click("#lib-cancel");
+await libButton("Extra", "Change…");
+await p.$eval("#lib-name", (e) => { (e as HTMLInputElement).value = "Extra two"; });
+await p.click("#lib-save");
+await waitRow("Extra two");
+check("a library is renamed", (await libRow("Extra two")) >= 0 && (await libRow("Extra")) < 0, await text("#progress"));
+await libButton("Music", "Change…");
+await intoFolder("Hits");
+await p.click("#lib-skip-here");
+await p.waitForFunction(() => document.getElementById("lib-skips")!.textContent!.includes("Hits"), { timeout: 5000 }).catch(() => {});
+check("a folder is left out of scans", (await text("#lib-skips")).includes("Hits"), await text("#lib-skips"));
+await shot("library-change");
+await p.evaluate(() => ([...document.querySelectorAll("#lib-skips button")].find((b) => b.textContent === "Scan it again") as HTMLElement).click());
+await p.waitForFunction(() => document.getElementById("lib-skips")!.textContent!.includes("Nothing"), { timeout: 5000 }).catch(() => {});
+check("and taken back in", (await text("#lib-skips")).includes("Nothing"), await text("#lib-skips"));
+await p.click("#lib-cancel");
+await libButton("Extra two", "Remove…");
+await p.waitForSelector("#ask[open]", { timeout: 5000 });
+await p.click("#ask-ok");
+await waitRow("Extra two", false);
+check("a library is removed", (await libRow("Extra two")) < 0, await text("#progress"));
+
 // People: the admin adds someone who may only listen; she signs in by
 // name, sees no Manage pages, and has her own playlists and ratings.
 await p.click("#settings-button");
@@ -971,9 +1024,10 @@ const hidden = await q.evaluate(() => ({
   inbox: (document.querySelector('[data-page="inbox"]') as HTMLElement).hidden,
   health: (document.querySelector('[data-page="health"]') as HTMLElement).hidden,
   libraries: (document.querySelector('[data-page="libraries"]') as HTMLElement).hidden,
+  addLibrary: (document.getElementById("lib-new") as HTMLElement).hidden,
   scan: document.getElementById("scan")!.offsetParent === null,
 }));
-check("a listener sees no Inbox, Library health or Scan", hidden.inbox && hidden.health && !hidden.libraries && hidden.scan, hidden);
+check("a listener sees no Inbox, Library health, Scan or Add a library", hidden.inbox && hidden.health && !hidden.libraries && hidden.scan && hidden.addLibrary, hidden);
 const refused = await q.evaluate(async () => {
   const h = { "x-aoede": "1", "content-type": "application/json" };
   return [

@@ -116,16 +116,42 @@
           <button id="scan" type="button" title="Look at folders that changed since the last scan">Scan</button>
           <button id="full" type="button" class="quiet" title="Check every file's size and time; catches tags edited elsewhere">Full scan</button>
           <button id="stop" type="button" class="quiet" hidden>Stop</button></span>
+        <button id="lib-new" type="button" class="quiet" data-needs="admin">Add a library…</button>
       </div>
       <p id="progress" class="muted" aria-live="polite"></p>
+      <form id="lib-form" class="lib-form" hidden autocomplete="off">
+        <h3 id="lib-form-title"></h3>
+        <div class="fields narrow">
+          <label class="field"><span>Name</span><input id="lib-name" type="text" maxlength="60" required spellcheck="false"></label>
+          <label class="field" id="lib-kind-row"><span>Kind</span><select id="lib-kind">
+            <option value="music">Music</option><option value="mixes">Mixes (long DJ sets)</option><option value="audiobooks">Audiobooks</option></select></label>
+          <label class="field"><span>Folder on the server</span><input id="lib-path" type="text" required spellcheck="false" placeholder="/mnt/music"></label>
+        </div>
+        <div class="picker" aria-label="Folders on the server">
+          <div class="row"><button id="lib-up" type="button" class="quiet" title="The folder this one is in">↑ Up</button>
+            <code id="lib-here"></code><span class="grow"></span>
+            <button id="lib-use" type="button" class="quiet">Use this folder</button>
+            <button id="lib-skip-here" type="button" class="quiet" hidden title="Its songs are left out of scans, and show as missing">Leave out of scans</button></div>
+          <ul id="lib-subs" class="subs"></ul>
+        </div>
+        <div id="lib-skips-box" hidden>
+          <h4>Left out of scans</h4>
+          <ul id="lib-skips" class="skips"></ul>
+          <p class="muted small">To leave a folder out, open it above and choose “Leave out of scans”.</p>
+        </div>
+        <p id="lib-note" class="muted small"></p>
+        <div class="row"><button type="submit" id="lib-save">Save</button>
+          <button type="button" id="lib-cancel" class="quiet">Cancel</button>
+          <span id="lib-msg" class="small" aria-live="polite"></span></div>
+      </form>
       <table id="libraries">
         <thead>
-          <tr><th>Name</th><th>Kind</th><th>Folder</th><th class="num">Tracks</th><th class="num">Hours</th><th class="num">Size</th><th class="num">Missing</th><th class="num">Unreadable</th><th>Last scan</th><th title="Scans work out seek-bar waveforms ahead of time">Waveforms</th></tr>
+          <tr><th>Name</th><th>Kind</th><th>Folder</th><th class="num">Tracks</th><th class="num">Hours</th><th class="num">Size</th><th class="num">Missing</th><th class="num">Unreadable</th><th>Last scan</th><th title="Scans work out seek-bar waveforms ahead of time">Waveforms</th><th data-needs="admin"></th></tr>
         </thead>
         <tbody></tbody>
       </table>
-      <p id="empty" class="muted" hidden>No libraries yet. On the server, add one with
-        <code>runuser -u aoede -- aoede library add &lt;name&gt; &lt;folder&gt;</code>.</p>
+      <p id="empty" class="muted" hidden>No libraries yet. An admin adds one with “Add a library…”, or on
+        the server with <code>runuser -u aoede -- aoede library add &lt;name&gt; &lt;folder&gt;</code>.</p>
     </section>
   </main>
   <aside id="queue" class="queue" hidden aria-label="Queue">

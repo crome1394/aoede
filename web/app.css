@@ -131,6 +131,18 @@ h2 { font-size: 1.05rem; margin: 0; }
 .libraries th { font-weight: 600; font-size: .85rem; color: var(--muted); }
 .libraries td.path { white-space: normal; word-break: break-all; color: var(--muted); }
 .libraries .num { text-align: right; }
+.libraries td.actions { text-align: right; white-space: nowrap; }
+.lib-form { background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; padding: .8rem 1rem; margin: .6rem 0; max-width: 46rem; }
+.lib-form h3 { margin: 0 0 .6rem; }
+.lib-form h4 { margin: .8rem 0 .3rem; font-size: .9rem; }
+.lib-form select { font: inherit; padding: .25rem .5rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); }
+.lib-form .picker { border: 1px solid var(--line); border-radius: .3rem; margin: .7rem 0; padding: .4rem; background: var(--bg); }
+.lib-form .picker code { word-break: break-all; }
+.lib-form .subs { list-style: none; margin: .3rem 0 0; padding: 0; max-height: 16rem; overflow: auto; }
+.lib-form .subs button { all: unset; display: block; width: 100%; box-sizing: border-box; padding: .25rem .5rem; border-radius: .25rem; cursor: pointer; }
+.lib-form .subs button:hover, .lib-form .subs button:focus-visible { background: var(--panel); outline: 1px solid var(--accent); }
+.lib-form .skips { margin: 0; padding-left: 1.2rem; }
+.lib-form .skips li { display: flex; gap: .6rem; align-items: center; }
 .inbox td.goes { width: 40%; }
 .inbox td.goes input { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; }
 .inbox td input.bad { border-color: #dc2626; }
