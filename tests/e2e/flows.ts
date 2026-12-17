@@ -61,6 +61,9 @@ const pick = async (level: string, label: string) => {
 
 await p.setViewport({ width: 1360, height: 860 });
 await p.goto(BASE, { waitUntil: "networkidle0" });
+// The info window opens on the details first in most checks below; the
+// editor-first way (the default) is tried on its own.
+await p.evaluate(() => localStorage.setItem("aoede.infoEdits", "off"));
 
 // No password yet: only the welcome screen, which needs a setup code.
 const PASSWORD = "a test password";
@@ -1417,6 +1420,37 @@ await eyeOf("Big");
 await p.evaluate(() => ([...document.querySelectorAll("#libs li")].find((li) => li.textContent === "All music") as HTMLElement).click());
 await sleep(1200);
 check("shown again, it is back in All music", (await songsNow()) === allBefore, await text("#count"));
+
+// I opens the editor (the default): Cancel shows the details, the next
+// song opens in the editor again; the setting turns it off.
+await p.evaluate(() => localStorage.removeItem("aoede.infoEdits"));
+await p.keyboard.press("Escape").catch(() => {});
+await p.evaluate(() => ([...document.querySelectorAll("#libs li")].find((li) => li.textContent === "Music") as HTMLElement).click());
+await sleep(1000);
+await p.click(".tl-row:not(.loading)");
+await p.keyboard.press("i");
+await p.waitForSelector("#info-details form.info-edit", { timeout: 5000 }).catch(() => {});
+check("I opens straight into the editor", !!(await p.$("#info-details form.info-edit")) && await p.$eval("#info-edit", (b) => (b as HTMLElement).hidden) && !(await p.$eval("#info-lookup", (b) => (b as HTMLElement).hidden)), await text("#info-details"));
+await shot("info-edit-first");
+await p.evaluate(() => ([...document.querySelectorAll("#info-details form.info-edit button")].find((b) => b.textContent === "Cancel") as HTMLElement).click());
+await p.waitForFunction(() => !document.querySelector("#info-details form.info-edit") && !(document.getElementById("info-edit") as HTMLElement).hidden, { timeout: 5000 }).catch(() => {});
+check("Cancel shows the details as they are", !(await p.$("#info-details form.info-edit")), await text("#info-details"));
+await p.keyboard.press("PageDown");
+await p.waitForSelector("#info-details form.info-edit", { timeout: 5000 }).catch(() => {});
+check("the next song opens in the editor again", !!(await p.$("#info-details form.info-edit")));
+await p.keyboard.press("Escape");
+await p.click("#settings-button");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="editing"]') as HTMLElement).click());
+await p.waitForSelector("#set-info-edits");
+check("the setting shows it on", await p.$eval("#set-info-edits", (b) => (b as HTMLInputElement).checked));
+await p.click("#set-info-edits");
+await p.keyboard.press("Escape");
+await p.click(".tl-row:not(.loading)");
+await p.keyboard.press("i");
+await p.waitForFunction(() => !document.getElementById("info")!.classList.contains("loading"), { timeout: 5000 }).catch(() => {});
+await sleep(300);
+check("turned off, I shows the details first", !(await p.$("#info-details form.info-edit")) && !(await p.$eval("#info-edit", (b) => (b as HTMLElement).hidden)));
+await p.keyboard.press("Escape");
 
 // Dark mode.
 await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);

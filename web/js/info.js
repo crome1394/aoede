@@ -224,7 +224,8 @@ function editForm(t) {
   } else {
     wholeLabel.hidden = true;
   }
-  cancel.addEventListener('click', () => show(t.id));
+  // Back to the details as they are, without editing (until the next song).
+  cancel.addEventListener('click', () => show(t.id, { view: true }).then(refocus));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const mine = {};
@@ -278,17 +279,26 @@ function saved(plan, written) {
   $('info-note').replaceChildren(`✓ Saved to ${count(written, 'file')}${written < plan.steps.length ? ` of ${plan.steps.length}` : ''}. `, undo);
 }
 
-function startEditing() {
+/// Whether the info window opens in the editor (for whoever may edit);
+/// this browser's choice, on by default.
+export const editFirst = () => localStorage.getItem('aoede.infoEdits') !== 'off';
+export const setEditFirst = (on) => localStorage.setItem('aoede.infoEdits', on ? 'on' : 'off');
+
+/// The details as a form. `own`: asked for (Edit details…), so the Details
+/// tab comes forward and the first box has the keys; drawn on opening, the
+/// tab shown stays and so does the focus.
+function startEditing(own = true) {
   if (!track) return;
-  $('info').querySelector('[role="tab"][data-tab="details"]')?.click();
+  if (own) $('info').querySelector('[role="tab"][data-tab="details"]')?.click();
   $('info-guessed').hidden = true;
   $('info-details').replaceChildren(editForm(track));
-  $('info-details').querySelector('input')?.focus();
+  if (own || !$('info-details').closest('[hidden]')) $('info-details').querySelector('input')?.focus();
   $('info-edit').hidden = true;
-  $('info-lookup').hidden = true;
 }
 
-export async function show(id) {
+/// `view`: the details as they are, even when the window opens in the
+/// editor (after Cancel).
+export async function show(id, { view = false } = {}) {
   if (id == null) return;
   showing = id;
   const mine = ++generation;
@@ -332,6 +342,7 @@ export async function show(id) {
   );
   $('info-prev').disabled = !nav;
   $('info-next').disabled = !nav;
+  if (!view && editFirst() && !$('info-edit').hidden) startEditing(false);
 }
 
 /// Opens the window for a song; `navigate(step)` gives the id of the song
@@ -379,7 +390,8 @@ export function setup(h = {}) {
   });
   $('info').addEventListener('close', () => { showing = null; });
   // A rating or love changed anywhere: draw the open song again.
-  marks.follow(() => showing, () => show(showing));
+  // (Not over what is being typed into the editor.)
+  marks.follow(() => showing, () => { if (!$('info-details').querySelector('form.info-edit')) show(showing); });
 }
 
 export const current = () => showing;

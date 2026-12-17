@@ -8,6 +8,7 @@ import * as visual from './visual.js';
 import { tabs } from './tabs.js';
 import * as player from './player.js';
 import * as who from './me.js';
+import * as info from './info.js';
 
 const $ = (id) => document.getElementById(id);
 const look = window.AoedeLook;
@@ -236,6 +237,7 @@ function mayText(u) {
 // ---- Editing tab (whoever may fix the library; admins change it) -----------
 
 async function drawEditing() {
+  $('set-info-edits').checked = info.editFirst();
   const box = $('set-keep-originals');
   box.disabled = !who.may('admin');
   try {
@@ -246,6 +248,7 @@ async function drawEditing() {
 }
 
 function setupEditing() {
+  $('set-info-edits').addEventListener('change', (e) => info.setEditFirst(e.target.checked));
   $('set-keep-originals').addEventListener('change', async (e) => {
     const on = e.target.checked;
     try {
