@@ -128,6 +128,52 @@ pub fn check(set: &Map<String, Value>) -> Result<Map<String, Value>> {
     Ok(out)
 }
 
+/// Fields shared by several songs when editing them together: for each, the
+/// value they all have, or `mixed` when they differ.
+pub const SHARED: &[&str] =
+    &["artist", "album_artist", "album", "composer", "genre", "comment", "year", "track_total", "disc_no", "disc_total", "compilation"];
+
+/// What the songs have in common, from the index (as the list shows them).
+pub fn summary(conn: &Connection, ids: &[i64]) -> Result<Value> {
+    let mut seen: Vec<Option<Value>> = vec![None; SHARED.len()];
+    let mut mixed = vec![false; SHARED.len()];
+    let mut stmt = conn.prepare(&format!("SELECT {} FROM tracks WHERE id = ?1 AND status = 'ok'", SHARED.join(", ")))?;
+    let mut n = 0;
+    for &id in ids {
+        let Some(values) = stmt
+            .query_row([id], |r| {
+                (0..SHARED.len())
+                    .map(|i| {
+                        Ok(match r.get_ref(i)? {
+                            rusqlite::types::ValueRef::Integer(v) if SHARED[i] == "compilation" => json!(v != 0),
+                            rusqlite::types::ValueRef::Integer(v) => json!(v),
+                            rusqlite::types::ValueRef::Text(t) => json!(String::from_utf8_lossy(t)),
+                            _ => Value::Null,
+                        })
+                    })
+                    .collect::<rusqlite::Result<Vec<Value>>>()
+            })
+            .optional()?
+        else {
+            continue;
+        };
+        n += 1;
+        for (i, v) in values.into_iter().enumerate() {
+            match &seen[i] {
+                None => seen[i] = Some(v),
+                Some(old) if *old != v => mixed[i] = true,
+                Some(_) => {}
+            }
+        }
+    }
+    let fields: Map<String, Value> = SHARED
+        .iter()
+        .enumerate()
+        .map(|(i, f)| ((*f).to_string(), if mixed[i] { json!({ "mixed": true }) } else { json!({ "value": seen[i].clone().unwrap_or(Value::Null) }) }))
+        .collect();
+    Ok(json!({ "songs": n, "fields": fields }))
+}
+
 /// A UUID as MusicBrainz writes them: 8-4-4-4-12 hex digits.
 fn is_uuid(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
@@ -182,23 +228,64 @@ fn open_tagged(path: &Path) -> Result<lofty::file::TaggedFile> {
 /// Plans writing tags: each song with what to set in it. A song whose file
 /// has those values already is left out. Nothing is written.
 pub fn plan(conn: &Connection, edits: &[(i64, Map<String, Value>)]) -> Result<std::result::Result<Plan, Vec<Problem>>> {
+    let found = gather(conn, edits)?;
+    match read_files(found)? {
+        Ok(read) => save(conn, read).map(Ok),
+        Err(problems) => Ok(Err(problems)),
+    }
+}
+
+/// As `plan`, holding the shared database only to look the songs up and to
+/// save the plan: reading thousands of files over the network takes a while,
+/// and everything else goes on meanwhile.
+pub fn plan_shared(db: &parking_lot::Mutex<Connection>, edits: &[(i64, Map<String, Value>)]) -> Result<std::result::Result<Plan, Vec<Problem>>> {
+    let found = gather(&db.lock(), edits)?;
+    match read_files(found)? {
+        Ok(read) => save(&db.lock(), read).map(Ok),
+        Err(problems) => Ok(Err(problems)),
+    }
+}
+
+/// A song to edit, looked up: its library, path and what to set.
+struct Wanted {
+    track: i64,
+    lib: Option<Library>,
+    path: String,
+    status: String,
+    set: Map<String, Value>,
+}
+
+fn gather(conn: &Connection, edits: &[(i64, Map<String, Value>)]) -> Result<Vec<Wanted>> {
     let libraries = library::list(conn)?;
-    let mut problems = Vec::new();
-    let mut warnings = Vec::new();
-    let mut steps: Vec<(i64, String, i64, i64, Value)> = Vec::new();
+    let mut stmt = conn.prepare("SELECT library_id, path, status FROM tracks WHERE id = ?1")?;
+    let mut out = Vec::new();
     for (track, set) in edits {
         let set = check(set)?;
-        let row: Option<(i64, String, String)> = conn
-            .query_row("SELECT library_id, path, status FROM tracks WHERE id = ?1", [track], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .optional()?;
+        let row: Option<(i64, String, String)> = stmt.query_row([track], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
         let Some((lib_id, path, status)) = row else { continue };
+        out.push(Wanted { track: *track, lib: libraries.iter().find(|l| l.id == lib_id).cloned(), path, status, set });
+    }
+    Ok(out)
+}
+
+/// The steps, from each file as it is now; or what stops them.
+struct Read {
+    steps: Vec<(i64, String, i64, i64, Value)>,
+    warnings: Vec<String>,
+}
+
+fn read_files(wanted: Vec<Wanted>) -> Result<std::result::Result<Read, Vec<Problem>>> {
+    let mut problems = Vec::new();
+    let mut warnings = Vec::new();
+    let mut steps = Vec::new();
+    for Wanted { track, lib, path, status, set } in wanted {
         let mut say = |p: String| problems.push(Problem { inbox_id: 0, name: path.clone(), problem: p });
         if status == "missing" {
             say("The file is gone.".into());
             continue;
         }
-        let Some(lib) = libraries.iter().find(|l| l.id == lib_id) else { continue };
-        let w = library::writable(lib);
+        let Some(lib) = lib else { continue };
+        let w = library::writable(&lib);
         if !w.ok {
             say(w.problem.unwrap_or_default());
             continue;
@@ -235,7 +322,7 @@ pub fn plan(conn: &Connection, edits: &[(i64, Map<String, Value>)]) -> Result<st
         }
         let size = i64::try_from(fs.len())?;
         let edit = json!({ "set": changed, "before": before, "size": size, "mtime": mtime_ns(&fs) });
-        steps.push((lib.id, path, size, *track, edit));
+        steps.push((lib.id, path, size, track, edit));
     }
     if !problems.is_empty() {
         return Ok(Err(problems));
@@ -243,6 +330,11 @@ pub fn plan(conn: &Connection, edits: &[(i64, Map<String, Value>)]) -> Result<st
     if steps.is_empty() {
         bail!("the files have these details already; nothing would change");
     }
+    Ok(Ok(Read { steps, warnings }))
+}
+
+fn save(conn: &Connection, read: Read) -> Result<Plan> {
+    let Read { steps, warnings } = read;
     let id = db::atomic(conn, || -> Result<i64> {
         conn.execute("INSERT INTO change_plans (created, status) VALUES (?1, 'planned')", [db::now()])?;
         let id = conn.last_insert_rowid();
@@ -257,11 +349,22 @@ pub fn plan(conn: &Connection, edits: &[(i64, Map<String, Value>)]) -> Result<st
     })?;
     let mut plan = changes::get(conn, id)?.context("the plan vanished")?;
     plan.warnings = warnings;
-    Ok(Ok(plan))
+    Ok(plan)
 }
 
 /// Plans undoing a plan's tag edits: what each file had, written back.
 pub fn plan_undo(conn: &Connection, plan_id: i64) -> Result<std::result::Result<Plan, Vec<Problem>>> {
+    plan(conn, &undo_edits(conn, plan_id)?)
+}
+
+/// As `plan_undo`, holding the shared database only briefly (see `plan_shared`).
+pub fn plan_undo_shared(db: &parking_lot::Mutex<Connection>, plan_id: i64) -> Result<std::result::Result<Plan, Vec<Problem>>> {
+    let edits = undo_edits(&db.lock(), plan_id)?;
+    plan_shared(db, &edits)
+}
+
+/// What each file had before a tag edit plan wrote it.
+fn undo_edits(conn: &Connection, plan_id: i64) -> Result<Vec<(i64, Map<String, Value>)>> {
     let mut stmt =
         conn.prepare("SELECT track_id, edit FROM change_steps WHERE plan_id = ?1 AND op = 'retag' AND status = 'done' ORDER BY n")?;
     let rows: Vec<(Option<i64>, Option<String>)> = stmt.query_map([plan_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
@@ -275,7 +378,7 @@ pub fn plan_undo(conn: &Connection, plan_id: i64) -> Result<std::result::Result<
     if edits.is_empty() {
         bail!("that plan wrote no tags");
     }
-    plan(conn, &edits)
+    Ok(edits)
 }
 
 /// Sets the fields in one tag of a file (`ID3v2`, `ID3v1`, Vorbis comments…);

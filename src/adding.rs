@@ -36,6 +36,7 @@ pub fn routes() -> Router<State> {
         .route("/health/trash", post(trash))
         .route("/tags", post(edit_tags))
         .route("/lookup/album", post(lookup_album))
+        .route("/tags/summary", post(tag_summary))
         .route("/plans/{id}/undo", post(undo))
         .route("/settings/tags", get(tag_settings).merge(put(tag_settings_set).layer(from_fn(crate::account::need_admin))))
         .layer(from_fn(need_fix_library));
@@ -344,19 +345,27 @@ struct TagEdits {
 
 /// Plans writing tags into files (Get Info); nothing is written until the
 /// plan is applied.
+/// Most songs edited at once.
+const MOST_EDITED: usize = 5000;
+
 async fn edit_tags(AxState(state): AxState<State>, Json(t): Json<TagEdits>) -> Response {
     let mut per_track: Vec<(i64, serde_json::Map<String, serde_json::Value>)> = Vec::new();
+    let mut at: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
     for e in t.edits {
-        for track in e.tracks.into_iter().take(5000) {
-            match per_track.iter_mut().find(|(id, _)| *id == track) {
-                Some((_, set)) => set.extend(e.set.clone()),
-                None => per_track.push((track, e.set.clone())),
+        for track in e.tracks {
+            if let Some(&i) = at.get(&track) {
+                per_track[i].1.extend(e.set.clone());
+            } else if per_track.len() >= MOST_EDITED {
+                return refuse(StatusCode::BAD_REQUEST, &format!("at most {MOST_EDITED} songs can be edited at once"));
+            } else {
+                at.insert(track, per_track.len());
+                per_track.push((track, e.set.clone()));
             }
         }
     }
     let state2 = state.clone();
     // Reading every file's tags over the network: off the async threads.
-    let planned = tokio::task::spawn_blocking(move || crate::retag::plan(&state2.db.lock(), &per_track)).await;
+    let planned = tokio::task::spawn_blocking(move || crate::retag::plan_shared(&state2.db, &per_track)).await;
     match planned {
         Ok(Ok(Ok(plan))) => (StatusCode::CREATED, Json(plan)).into_response(),
         Ok(Ok(Err(problems))) => (StatusCode::CONFLICT, Json(json!({ "error": "These cannot be edited.", "problems": problems }))).into_response(),
@@ -396,9 +405,25 @@ async fn lookup_album(AxState(state): AxState<State>, Json(q): Json<AlbumLookup>
     }
 }
 
+#[derive(Deserialize)]
+struct Songs {
+    tracks: Vec<i64>,
+}
+
+/// What songs edited together have in common.
+async fn tag_summary(AxState(state): AxState<State>, Json(q): Json<Songs>) -> Response {
+    if q.tracks.len() > MOST_EDITED {
+        return refuse(StatusCode::BAD_REQUEST, &format!("at most {MOST_EDITED} songs can be edited at once"));
+    }
+    match crate::retag::summary(&state.db.lock(), &q.tracks) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
 /// Plans putting back what a tag edit changed.
 async fn undo(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
-    let planned = tokio::task::spawn_blocking(move || crate::retag::plan_undo(&state.db.lock(), id)).await;
+    let planned = tokio::task::spawn_blocking(move || crate::retag::plan_undo_shared(&state.db, id)).await;
     match planned {
         Ok(Ok(Ok(plan))) => (StatusCode::CREATED, Json(plan)).into_response(),
         Ok(Ok(Err(problems))) => (StatusCode::CONFLICT, Json(json!({ "error": "These cannot be put back.", "problems": problems }))).into_response(),
