@@ -740,6 +740,9 @@ async function revealSong(t) {
   await settled();
   list.body.scrollTop = Math.max(0, i * list.rowHeight - list.body.clientHeight / 2);
   list.select(i, true);
+  // The plan's window, closing, would give the keys back to what had them
+  // before it opened (in the info window, gone): the list keeps them.
+  if ($('plan').open) $('plan').addEventListener('close', () => setTimeout(() => list.focus()), { once: true });
   list.focus();
 }
 
