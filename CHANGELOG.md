@@ -29,6 +29,12 @@ All notable changes to Aoede. The format follows
   and playlist places) or leaves folders out of scans; Remove… takes it out
   of Aoede without touching the files. Also `aoede library move`,
   `rename` and `remove`.
+- Editing song details (for those who may fix the library): a song's info
+  → Edit details…, for the song or for every song of its album. Shown as a
+  plan first; each file gets its new tags in a copy that replaces it only
+  once its audio is checked to be identical and the tags read back. The
+  originals are kept in the library's `.aoede-trash` (Settings → Editing
+  switches that off), and Undo writes the old details back.
 
 ### Changed
 
@@ -41,7 +47,7 @@ All notable changes to Aoede. The format follows
 - The activity log shows an admin everyone's sign-ins, with names; others
   see their own.
 - Library names are unique whatever their case.
-- Database schema 11.
+- Database schema 12.
 
 ### Fixed
 

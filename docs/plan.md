@@ -184,7 +184,9 @@ A page listing problems, each with a suggested fix that you approve:
 
 ### Lookups and editing (after 0.1)
 
-- Edit a track's or album's details by hand to fill in what is missing.
+- Edit a track's or album's details by hand to fill in what is missing
+  (done: written into the files through a plan, with the originals kept
+  in the trash and an undo).
 - Tags from **MusicBrainz** and cover art from the **Cover Art Archive**,
   per album or per track, shown side by side with what you have.
 - Requests are limited to one a second (MusicBrainz's rule) and cached.
@@ -265,7 +267,7 @@ Each step is usable on its own and ends with tests and a commit.
 | 9 | Gapless, ReplayGain analysis | Polished playback |
 | 10 | Export, backups | **Release 0.1** |
 
-**Later:** editing track details, lookups (MusicBrainz, Cover Art
+**Later:** lookups (MusicBrainz, Cover Art
 Archive), audiobook libraries with speed control, OpenSubsonic API (phone and desktop apps), an Aoede Android app,
 scrobbling to ListenBrainz or Last.fm, lyrics (embedded and `.lrc`),
 `/metrics` for Prometheus.
@@ -278,7 +280,7 @@ scrobbling to ListenBrainz or Last.fm, lyrics (embedded and `.lrc`),
 | Music share | NFS, writable; new files must keep the existing owner (see *Target system*) |
 | Scanning | Manual only |
 | Ratings | Nice to have, not required |
-| Editing tags | After 0.1 |
+| Editing tags | Done after 0.1: written into the files through a checked plan |
 | Audiobooks | After 0.1; skipped by the music library until then |
 | iTunes import | Not needed |
 

@@ -148,7 +148,7 @@ What each may do besides listening:
 | Permission | Allows |
 |---|---|
 | Add music | The inbox: upload, add files to a library, naming |
-| Fix the library | Scans; Library health: damage, duplicates, moving files to the trash |
+| Fix the library | Scans; Library health: damage, duplicates, moving files to the trash; editing song details |
 | Admin | Everything, plus people, backups and the server's port |
 
 With none, someone listens and keeps their own playlists, and nothing
@@ -231,6 +231,28 @@ page says which one is missing.
 Aoede only writes into a library through a plan you approve on the Inbox
 page; each file is checked after copying, nothing is ever overwritten, and
 every change is listed under "Changes made to files".
+
+### Editing song details
+
+With the share writable, someone allowed to fix the library can open a
+song's info (I) and choose **Edit details…**: title, artist, album artist,
+album, composer, genre, year, track and disc numbers, compilation and
+comment; ticking *every song of this album* sets the album's fields (◆) on
+all of them. The change is shown as a plan first. Approved, each file is
+copied, the copy gets the new details, and it replaces the original only
+when its audio is exactly the same (checked with ffmpeg) and the details
+read back right. MP3s get ID3v2.3 tags, which every player reads; WMA and
+a few other formats cannot be written and are refused.
+
+The original goes into the library's `.aoede-trash/plan-N` folder (`N` is
+the edit's number in "Changes made to files"). Once you are happy with an
+edit, delete that folder, or all of `.aoede-trash`. To keep no copies, an
+admin unticks **Settings → Editing → Keep each original**. Either way
+**Undo…** (in the info window after saving, and on each edit in "Changes
+made to files") writes back what the files had before.
+
+Plays, ratings and playlist places stay with the song. Editing tags with
+another program instead still needs a **Full scan**.
 
 ## 5. HTTPS through a reverse proxy
 
