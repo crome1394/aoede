@@ -23,6 +23,12 @@ All notable changes to Aoede. The format follows
   cannot be removed or demoted.
 - `aoede user list`, `aoede password <name>`; `AOEDE_USER=<name>` makes
   the playlist, export and import commands act for that person.
+- Libraries from the page (admins): Libraries & scans → Add a library…,
+  choosing the folder on the server; Change… renames one, points it at
+  another folder (the next scan finds its songs there, keeping their plays
+  and playlist places) or leaves folders out of scans; Remove… takes it out
+  of Aoede without touching the files. Also `aoede library move`,
+  `rename` and `remove`.
 
 ### Changed
 
@@ -34,6 +40,7 @@ All notable changes to Aoede. The format follows
   (everyone's) are for admins, so for others that tab is called Export.
 - The activity log shows an admin everyone's sign-ins, with names; others
   see their own.
+- Library names are unique whatever their case.
 - Database schema 11.
 
 ## [0.1.0] - 2026-12-16

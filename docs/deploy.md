@@ -157,7 +157,11 @@ person, signing in asks for a name.
 
 ## 4. Add your music
 
-On the server, as the service user:
+On the page, an admin opens **Libraries & scans → Add a library…**, names
+it and picks its folder on the server; **Change…** renames a library, points
+it at another folder, or leaves folders inside it out of scans, and
+**Remove…** takes it out of Aoede (the files are not touched). Or on the
+server, as the service user:
 
 ```sh
 runuser -u aoede -- aoede library add Music /mnt/music
@@ -165,6 +169,11 @@ runuser -u aoede -- aoede library add Mixes /mnt/mixes --kind mixes
 runuser -u aoede -- aoede library skip Music AudioBooks   # leave a folder out
 runuser -u aoede -- aoede scan                            # or Scan on the page
 ```
+
+Pointing a library at another folder (`aoede library move Music /mnt/music`)
+keeps its songs: the next scan finds each one where the same file now is
+(by size and content), with its plays, ratings and playlist places. Songs
+not found show as missing until Library health forgets them.
 
 Scans run only when you start them, and only read the music. Use
 **Full scan** (`aoede scan --full`) after editing tags with another
