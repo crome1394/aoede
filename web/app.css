@@ -264,6 +264,10 @@ dialog.info { width: min(56rem, 96vw); height: min(50rem, 94vh); }
 .dialog-head.handle { cursor: move; user-select: none; }
 .dialog-head.handle input, .dialog-head.handle button { cursor: auto; }
 #goto { width: min(30rem, 92vw); }
+#lookup-msg.busy { display: flex; align-items: center; gap: .5rem; }
+.spinner { width: 1rem; height: 1rem; flex: none; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 dialog.tabbed > section { flex: 1; min-height: 0; padding: 1rem 1.4rem; overflow: auto; }
 dialog.tabbed > .dialog-head, dialog.tabbed > .tabs, dialog.tabbed > .dialog-foot, dialog.tabbed > form { flex: none; }
 dialog.tabbed > form { padding: .6rem 1.4rem 1rem; border-top: 1px solid var(--line); }

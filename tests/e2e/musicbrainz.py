@@ -3,6 +3,7 @@ search finds the "Hits of 1985" compilation of tests/e2e/library.py, and
 a release with a track too many."""
 
 import json
+import time
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -35,6 +36,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0].rstrip("/")
         if path == "/ws/2/release":
+            # Slow, as the real one often is, so the page's "Searching…" shows.
+            time.sleep(1.5)
             body = {"releases": [{"id": WRONG, "score": 100, "track-count": 3}, {"id": RIGHT, "score": 95, "track-count": 2}]}
         elif path.startswith("/ws/2/release/") and path.rsplit("/", 1)[1] in RELEASES:
             body = RELEASES[path.rsplit("/", 1)[1]]

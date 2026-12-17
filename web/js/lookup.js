@@ -77,14 +77,39 @@ function showList() {
   $('lookup-summary').textContent = '';
 }
 
+let searches = 0; // the newest search; an older one's answer is dropped
+
+/// "Searching…" with a spinner and the seconds so far, until `stop()`.
+function busy(text) {
+  const started = Date.now();
+  const secs = el('span', { class: 'muted' });
+  const words = el('span', { text });
+  $('lookup-msg').replaceChildren(el('span', { class: 'spinner', 'aria-hidden': 'true' }), words, ' ', secs);
+  $('lookup-msg').classList.add('busy');
+  $('lookup-go').textContent = 'Searching…';
+  const tick = setInterval(() => {
+    const s = Math.round((Date.now() - started) / 1000);
+    secs.textContent = `${s} s`;
+    if (s >= 12) words.textContent = 'MusicBrainz is busy; still trying…';
+  }, 1000);
+  return () => {
+    clearInterval(tick);
+    $('lookup-msg').classList.remove('busy');
+    $('lookup-go').textContent = 'Search';
+  };
+}
+
 async function search() {
   const album = $('lookup-album').value.trim();
   if (!album) return;
+  const mine = ++searches;
   $('lookup-go').disabled = true;
   $('lookup-results').replaceChildren();
-  $('lookup-msg').textContent = 'Asking MusicBrainz… (it answers one question a second, so this can take a little while)';
+  const stop = busy('Searching MusicBrainz…');
   try {
     const r = await api('lookup/album', { method: 'POST', body: JSON.stringify({ tracks: ids, album, artist: $('lookup-artist').value.trim() }) });
+    if (mine !== searches) return;
+    stop();
     candidates = r.candidates;
     for (const c of candidates) for (const s of c.songs) titles.set(s.track, s.current.title || s.title);
     $('lookup-msg').textContent = candidates.length
@@ -92,9 +117,14 @@ async function search() {
       : 'MusicBrainz knows no release by that name. Try the name without extras like "(Deluxe)", or another spelling of the artist.';
     $('lookup-results').replaceChildren(...candidates.map(row));
   } catch (e) {
+    if (mine !== searches) return;
+    stop();
     $('lookup-msg').textContent = `Could not look it up: ${e.message}`;
   } finally {
-    $('lookup-go').disabled = false;
+    if (mine === searches) {
+      stop();
+      $('lookup-go').disabled = false;
+    }
   }
 }
 
