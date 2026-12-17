@@ -41,6 +41,8 @@ All notable changes to Aoede. The format follows
   MP3s are checked byte for byte between their tags; old rips with a cut
   short last frame, padding before the audio or lyrics with no language
   can be edited too.
+- Look up shows it is searching: a spinner, the seconds so far, and a note
+  when MusicBrainz is slow to answer.
 - **Go to** (Ctrl+K, ⌘K): type part of a name to jump to All music, a
   library, a playlist or a Manage page; the song list then has the keyboard.
 - Windows move: drag one by its heading; double-click the heading to put it
