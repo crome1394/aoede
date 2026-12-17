@@ -51,7 +51,8 @@ if [[ -f /var/lib/aoede/aoede.db ]]; then
     done
     echo "Database copied to $BACKUPS/before-upgrade-$STAMP.db"
   fi
-  ls -1t "$BACKUPS"/before-upgrade-*.db 2>/dev/null | tail -n +6 | while read -r old; do rm -f "$old" "${old%.db}.db-wal" "${old%.db}.db-shm"; done
+  # (With none left, ls fails: that must not stop the upgrade halfway.)
+  { ls -1t "$BACKUPS"/before-upgrade-*.db 2>/dev/null || true; } | tail -n +6 | while read -r old; do rm -f "$old" "${old%.db}.db-wal" "${old%.db}.db-shm"; done
 fi
 
 mv -f /usr/local/bin/aoede.new /usr/local/bin/aoede
