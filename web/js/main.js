@@ -34,6 +34,7 @@ const state = {
   q: '',
   view: 'songs',
   browser: true,
+  guessed: false,
   sort: 'artist',
   desc: false,
   columns: DEFAULT_COLUMNS,
@@ -88,7 +89,7 @@ who.set(await ready());
 
 const filter = () => ({
   library: state.library, genre: state.genre, artist: state.artist, album: state.album, q: state.q || null,
-  playlist: state.playlist,
+  playlist: state.playlist, guessed: state.guessed || null,
 });
 
 // ---- Songs -------------------------------------------------------------
@@ -112,7 +113,7 @@ const list = new TrackList($('songs'), {
   widths: state.widths,
   onWidths: (widths) => { state.widths = { ...widths }; save(); },
   onCount: (total, seconds) => {
-    if (state.view === 'songs') $('count').textContent = `${count(total, 'song')}, ${longDuration(seconds)}`;
+    if (state.view === 'songs') $('count').textContent = `${count(total, 'song')}${state.guessed ? ' with guessed names' : ''}, ${longDuration(seconds)}`;
   },
   onActivate: (row, index, how) => playFromList(row, index, how),
   onMark: (row, change) => markSongs([row.id], change),
@@ -429,6 +430,8 @@ function showView() {
   $('albums').hidden = state.view !== 'albums';
   $('browser').hidden = !state.browser;
   $('toggle-browser').classList.toggle('on', state.browser);
+  $('toggle-guessed').classList.toggle('on', state.guessed);
+  $('toggle-guessed').setAttribute('aria-pressed', state.guessed);
 }
 
 function focusMain() {
@@ -495,6 +498,15 @@ for (const b of document.querySelectorAll('.views button')) {
 }
 
 $('toggle-browser').addEventListener('click', () => toggleBrowser());
+$('toggle-guessed').addEventListener('click', () => toggleGuessed());
+/// Only songs with guessed names, or all of them again.
+function toggleGuessed() {
+  state.guessed = !state.guessed;
+  save();
+  showView();
+  refresh();
+}
+
 function toggleBrowser() {
   state.browser = !state.browser;
   save();
@@ -540,6 +552,8 @@ document.addEventListener('keydown', (e) => {
     $('help').showModal();
   } else if (e.key === 'b' || e.key === 'B') {
     toggleBrowser();
+  } else if (e.key === 'g' || e.key === 'G') {
+    toggleGuessed();
   } else if (e.key === '\\') {
     toggleSide();
   } else if (e.key === 'v' || e.key === 'V') {

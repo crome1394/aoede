@@ -220,6 +220,8 @@ struct ListQuery {
     /// Count the whole view too (the default); the song list asks only for
     /// its first page.
     count: Option<bool>,
+    /// Only songs with names guessed from their file names.
+    guessed: Option<bool>,
 }
 
 impl ListQuery {
@@ -239,6 +241,7 @@ impl ListQuery {
             artist: self.artist.clone(),
             album: self.album.clone(),
             q: self.q.clone(),
+            guessed: self.guessed.unwrap_or(false),
             members,
             list,
             user,

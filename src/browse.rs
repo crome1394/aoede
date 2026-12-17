@@ -18,6 +18,10 @@ pub struct Filter {
     /// Search text: every word must match the start of a word in the
     /// title, artist, album, composer, genre or file path.
     pub q: Option<String>,
+    /// Only songs with a name guessed from the file name: no title, or no
+    /// artist or album where one could be guessed. For filling them in.
+    #[serde(default)]
+    pub guessed: bool,
     /// Only the songs of a playlist: a subquery of track ids and its
     /// parameters (see `playlists::members`).
     #[serde(skip)]
@@ -30,6 +34,9 @@ pub struct Filter {
     #[serde(skip)]
     pub user: i64,
 }
+
+/// A song shown with a guessed name (the same test as the rows' `guessed`).
+const GUESSED: &str = "(t.title IS NULL OR (t.artist IS NULL AND t.guess_artist IS NOT NULL) OR (t.album IS NULL AND t.guess_album IS NOT NULL))";
 
 /// The search box's text as an FTS5 query, or `None` when it has no words.
 pub fn fts_query(q: &str) -> Option<String> {
@@ -71,6 +78,9 @@ impl Filter {
         if let Some((members, member_args)) = &self.members {
             sql.push(format!("t.id IN ({members})"));
             args.extend(member_args.iter().cloned());
+        }
+        if self.guessed {
+            sql.push(GUESSED.into());
         }
         if let Some(q) = self.q.as_deref().and_then(fts_query) {
             sql.push("t.id IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)".into());
@@ -357,7 +367,7 @@ mod tests {
     fn every_sort_is_valid_sql() {
         let conn = Connection::open_in_memory().unwrap();
         crate::db::migrate(&conn).unwrap();
-        let f = Filter { q: Some("x".into()), genre: Some(String::new()), ..Filter::default() };
+        let f = Filter { q: Some("x".into()), genre: Some(String::new()), guessed: true, ..Filter::default() };
         for sort in ["artist", "title", "album", "genre", "year", "time", "added", "format", "nonsense"] {
             tracks(&conn, &f, sort, true, 0, 10).unwrap();
         }

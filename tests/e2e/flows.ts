@@ -374,9 +374,19 @@ await p.evaluate(() => (document.querySelector('#info [data-tab="details"]') as 
 await shot("info-details");
 await p.keyboard.press("Escape");
 
+// Guessed: only the songs with names guessed from their file names.
+await pick("genre", "All");
+await p.click("#toggle-guessed");
+await p.waitForFunction(() => /with guessed names/.test(document.getElementById("count")!.textContent!), { timeout: 5000 }).catch(() => {});
+const guessedRows = await p.$$eval(".tl-row:not(.loading)", (rs) => rs.map((r) => r.querySelector(".guessed") != null));
+check("Guessed shows only songs with guessed names", /^2 songs with guessed names/.test(await text("#count")) && guessedRows.length === 2 && guessedRows.every(Boolean), `${await text("#count")} ${guessedRows}`);
+await shot("guessed-only");
+await p.keyboard.press("g");
+await p.waitForFunction(() => !/guessed/.test(document.getElementById("count")!.textContent!), { timeout: 5000 }).catch(() => {});
+check("G shows every song again", !/guessed/.test(await text("#count")) && !(await p.$eval("#toggle-guessed", (b) => b.classList.contains("on"))), await text("#count"));
+
 // A song without tags: the editor offers the names guessed from its file
 // name, marked, and leaves fields with no guess empty.
-await pick("genre", "All");
 await p.focus("#q");
 await p.keyboard.type("scorch");
 await p.waitForFunction(() => document.getElementById("count")!.textContent!.startsWith("1 song,"), { timeout: 5000 }).catch(() => {});
