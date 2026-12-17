@@ -488,6 +488,8 @@ section[data-panel="editing"] label.check { display: flex; gap: .5rem; align-ite
 
 /* Looking an album up on MusicBrainz. */
 dialog.lookup { width: min(60rem, 96vw); height: min(46rem, 92vh); }
+/* Over the info window without shutting it out. */
+dialog.lookup.floating { position: fixed; inset: 0; margin: auto; z-index: 20; box-shadow: 0 .8rem 2.4rem rgba(0, 0, 0, .35); }
 .lookup-search { gap: .8rem; align-items: end; flex-wrap: wrap; }
 .lookup-search label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; color: var(--muted); flex: 1; min-width: 12rem; }
 .lookup-search input { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); }
@@ -516,3 +518,5 @@ dialog.multi { width: min(44rem, 94vw); height: min(36rem, 90vh); }
 .genre-pick { display: flex; gap: .4rem; min-width: 0; }
 .genre-pick select { min-width: 0; flex: 1; }
 .genre-pick input { min-width: 0; flex: 1; }
+/* A blurred window would hold the Look up window inside it (and clip it). */
+html.glass dialog:has(> dialog.floating[open]) { backdrop-filter: none; }

@@ -445,6 +445,15 @@ await p.waitForFunction(() => document.querySelectorAll("#lookup-results li").le
 const releases = await p.$$eval("#lookup-results li", (ls) => ls.map((l) => l.textContent!));
 check("the lookup lists the exact match first", releases.length === 2 && releases[0].includes("Hits of 1985 — Various Artists") && releases[0].includes("✓ All 2 tracks match") && releases[1].includes("Deluxe"), releases);
 await shot("lookup-results");
+// The info window under it can still be used; Esc closes only Look up.
+await p.evaluate(() => (document.querySelector('#info [data-tab="file"]') as HTMLElement).click());
+check("the info window under Look up can still be used", await p.$eval('#info [data-tab="file"]', (t) => t.getAttribute("aria-selected") === "true") && await p.$eval("#lookup", (d) => (d as HTMLDialogElement).open), "");
+await p.evaluate(() => (document.querySelector('#info [data-tab="details"]') as HTMLElement).click());
+await p.focus("#lookup-album");
+await p.keyboard.press("Escape");
+check("Esc closes Look up, not the info window", !(await p.$eval("#lookup", (d) => (d as HTMLDialogElement).open)) && await p.$eval("#info", (d) => (d as HTMLDialogElement).open), "");
+await p.click("#info-lookup");
+await p.waitForFunction(() => document.querySelectorAll("#lookup-results li").length === 2, { timeout: 15000 }).catch(() => {});
 // Only the artist: found by the songs' titles.
 await p.$eval("#lookup-album", (i) => { (i as HTMLInputElement).value = ""; });
 await p.click("#lookup-go");

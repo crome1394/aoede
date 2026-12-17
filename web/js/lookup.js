@@ -56,7 +56,15 @@ export async function open(t, done = () => {}) {
   $('lookup-results').replaceChildren();
   $('lookup-msg').textContent = '';
   showList();
-  $('lookup').showModal();
+  // Not modal: the info window under it can still be used (moved, read,
+  // edited). It lives inside that window, which as a modal window would
+  // otherwise shut out everything else.
+  const host = $('info').open ? $('info') : document.body;
+  if ($('lookup').parentElement !== host) host.append($('lookup'));
+  $('lookup').classList.toggle('floating', host !== document.body);
+  if (host === document.body) $('lookup').showModal();
+  else $('lookup').show();
+  $('lookup-album').focus();
   try {
     const start = await api(`lookup/start?${query({ track: t.id })}`);
     ids = start.tracks.length ? start.tracks : [t.id];
@@ -275,6 +283,17 @@ function write() {
 
 export function setup() {
   reset();
+  // Its keys are its own: Esc closes it, not the info window around it;
+  // the info window's keys (ratings, Page Down) are not pressed through it.
+  $('lookup').addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape' && !$('lookup').matches(':modal')) {
+      e.preventDefault();
+      $('lookup').close();
+    }
+  });
+  // The info window closing takes it along.
+  $('info').addEventListener('close', () => { if ($('lookup').open) $('lookup').close(); });
   $('lookup-form').addEventListener('submit', (e) => { e.preventDefault(); showList(); search(); });
   $('lookup-back').addEventListener('click', () => { showList(); $('lookup-msg').textContent = ''; });
   $('lookup-write').addEventListener('click', write);
