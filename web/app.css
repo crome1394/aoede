@@ -259,6 +259,8 @@ html.glass dialog, html.glass .columns-menu { backdrop-filter: blur(24px) satura
    to a comfortable reading size; a tab with more in it scrolls inside. */
 dialog.tabbed { width: min(48rem, 94vw); height: min(42rem, 90vh); padding: 0; flex-direction: column; }
 dialog.tabbed[open] { display: flex; }
+dialog.info { width: min(56rem, 96vw); height: min(50rem, 94vh); }
+.info-path { flex: none; padding: .45rem 1.4rem; border-top: 1px solid var(--line); font-family: ui-monospace, monospace; font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
 dialog.tabbed > section { flex: 1; min-height: 0; padding: 1rem 1.4rem; overflow: auto; }
 dialog.tabbed > .dialog-head, dialog.tabbed > .tabs, dialog.tabbed > .dialog-foot, dialog.tabbed > form { flex: none; }
 dialog.tabbed > form { padding: .6rem 1.4rem 1rem; border-top: 1px solid var(--line); }

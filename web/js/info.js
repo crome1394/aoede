@@ -312,6 +312,7 @@ export async function show(id) {
   $('info-details').replaceChildren(...yours(id, stats), ...details(t));
   $('info-sorting').replaceChildren(...sorting(t));
   $('info-file').replaceChildren(...file(t, info.file));
+  $('info-path').textContent = info.file.full_path ?? '';
   $('info-art').replaceChildren(
     el('img', { src: `api/art/${id}?size=600`, alt: `Picture for ${title}`, onerror: (e) => e.target.replaceWith(el('p', { class: 'muted', text: 'No picture in the file or its folder.' })) }),
     el('p', { class: 'muted', text: t.has_art ? 'Embedded in the file.' : 'From the folder, if there is one.' }),
