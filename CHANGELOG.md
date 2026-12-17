@@ -52,6 +52,10 @@ All notable changes to Aoede. The format follows
 - Look up fills in the genre: MusicBrainz's most-voted for the release or
   its album (written as tags have them, "Pop Rock"), or another of its top
   five. Like every field, by default only where a song has none.
+- Song list columns move: drag a heading onto another, or use ◂ ▸ in the
+  right-click menu; "Usual order" there puts them back.
+- Libraries & scans ends with a row adding up tracks, hours, size, missing
+  and unreadable.
 - After saving a song's details the info window closes and the song is
   chosen in the list, in the middle, to check it (in All music when the list
   it was in no longer holds it); Undo is on the note in the play bar.
