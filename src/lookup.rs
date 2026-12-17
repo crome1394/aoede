@@ -357,23 +357,57 @@ fn by_titles(src: &Source<'_>, songs: &[Song], artist: &str) -> Result<Vec<(Stri
     Ok(tally.into_iter().map(|(id, (hits, tracks))| (id, hits * 100 / i64::try_from(TITLES_ASKED).unwrap_or(1), tracks)).collect())
 }
 
+/// The releases holding a song of this title (by this artist, on this
+/// album, when given), each counted once.
+fn by_title(src: &Source<'_>, title: &str, artist: &str, album: &str) -> Result<Vec<(String, i64, i64)>> {
+    let mut query = format!("recording:{}", phrase(base(title).trim()));
+    if !artist.is_empty() {
+        let _ = write!(query, " AND artist:{}", phrase(&natural(artist)));
+    }
+    if !album.is_empty() {
+        let _ = write!(query, " AND release:{}", phrase(album));
+    }
+    let found = src.get("recording", &[("query", &query), ("limit", "25")])?;
+    let mut out: Vec<(String, i64, i64)> = Vec::new();
+    for rec in found["recordings"].as_array().into_iter().flatten() {
+        if !same_title(rec["title"].as_str().unwrap_or(""), title) {
+            continue;
+        }
+        let score = rec["score"].as_i64().unwrap_or(0);
+        for rel in rec["releases"].as_array().into_iter().flatten() {
+            let Some(id) = rel["id"].as_str() else { continue };
+            if !out.iter().any(|(i, _, _)| i == id) {
+                out.push((id.to_string(), score, rel["track-count"].as_i64().unwrap_or(0)));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Finds the album: the releases already named in the songs' tags, then a
-/// search by album and artist (by the songs' titles when only the artist is
-/// given). The closest come first.
-pub fn album(src: &Source<'_>, songs: &[Song], artist: &str, album: &str) -> Result<Vec<Candidate>> {
+/// search: by a song's title when one is given; else by album and artist
+/// (by the songs' own titles when only the artist is given). The closest
+/// come first.
+pub fn album(src: &Source<'_>, songs: &[Song], artist: &str, album: &str, title: &str) -> Result<Vec<Candidate>> {
     if songs.is_empty() {
         bail!("no songs to look up");
     }
-    let (album, artist) = (album.trim(), artist.trim());
-    if album.is_empty() && artist.is_empty() {
-        bail!("give the album's name or its artist to look for");
+    let (album, artist, title) = (album.trim(), artist.trim(), title.trim());
+    if album.is_empty() && artist.is_empty() && title.is_empty() {
+        bail!("give a song's title, the album's name or its artist to look for");
     }
     let mut ids: Vec<(String, i64)> = Vec::new();
     let known: HashSet<&str> = songs.iter().filter_map(|s| s.current.get("mb_album_id").and_then(Value::as_str)).collect();
     ids.extend(known.into_iter().map(|id| (id.to_string(), 100)));
-    let mut listed = if album.is_empty() { by_titles(src, songs, artist)? } else { Vec::new() };
-    let by_hits = !listed.is_empty();
-    if listed.is_empty() {
+    let mut listed = if !title.is_empty() {
+        by_title(src, title, artist, album)?
+    } else if album.is_empty() {
+        by_titles(src, songs, artist)?
+    } else {
+        Vec::new()
+    };
+    let by_hits = !listed.is_empty() && title.is_empty();
+    if listed.is_empty() && (!album.is_empty() || !artist.is_empty()) {
         let query = match (album.is_empty(), artist.is_empty()) {
             (false, true) => format!("release:{}", phrase(album)),
             (false, false) => format!("release:{} AND artist:{}", phrase(album), phrase(&natural(artist))),

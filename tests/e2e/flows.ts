@@ -450,6 +450,15 @@ check("searching by the artist alone says so", /Searching MusicBrainz for these 
 await p.waitForFunction(() => document.querySelectorAll("#lookup-results li").length === 2, { timeout: 15000 }).catch(() => {});
 const byArtist = await p.$$eval("#lookup-results li", (ls) => ls.map((l) => l.textContent!));
 check("and finds the release holding the songs, closest first", byArtist.length === 2 && byArtist[0].includes("✓ All 2 tracks match"), byArtist);
+// By a song's title alone.
+await p.$eval("#lookup-artist", (i) => { (i as HTMLInputElement).value = ""; });
+await p.type("#lookup-song", "Crazy for You");
+await p.click("#lookup-go");
+await p.waitForFunction(() => /Searching MusicBrainz for “Crazy for You”/.test(document.getElementById("lookup-msg")!.textContent!), { timeout: 3000 }).catch(() => {});
+check("searching by a song's title says so", /for “Crazy for You”/.test(await text("#lookup-msg")), await text("#lookup-msg"));
+await p.waitForFunction(() => document.querySelectorAll("#lookup-results li").length === 2, { timeout: 15000 }).catch(() => {});
+const bySong = await p.$$eval("#lookup-results li", (ls) => ls.map((l) => l.textContent!));
+check("and lists the releases it is on, the matching one first", bySong.length === 2 && bySong[0].includes("✓ All 2 tracks match"), bySong);
 await p.click("#lookup-results li button");
 await p.waitForSelector("#lookup-compare:not([hidden])", { timeout: 5000 });
 const lookupRows = () => p.$$eval("#lookup-rows tr", (rs) => rs.map((r) => r.textContent!));

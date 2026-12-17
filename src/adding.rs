@@ -393,14 +393,18 @@ struct AlbumLookup {
     tracks: Vec<i64>,
     #[serde(default)]
     artist: String,
+    #[serde(default)]
     album: String,
+    /// A song's title, to find the releases it is on.
+    #[serde(default)]
+    title: String,
 }
 
 /// The releases on MusicBrainz that could be this album, closest first,
 /// each with the songs matched to its tracks. Nothing is written.
 async fn lookup_album(AxState(state): AxState<State>, Json(q): Json<AlbumLookup>) -> Response {
-    if (q.album.trim().is_empty() && q.artist.trim().is_empty()) || q.tracks.is_empty() {
-        return refuse(StatusCode::BAD_REQUEST, "give the album's name or its artist, and the songs");
+    if [&q.album, &q.artist, &q.title].iter().all(|s| s.trim().is_empty()) || q.tracks.is_empty() {
+        return refuse(StatusCode::BAD_REQUEST, "give a song's title, the album's name or its artist, and the songs");
     }
     let found = tokio::task::spawn_blocking(move || {
         let songs = {
@@ -409,7 +413,7 @@ async fn lookup_album(AxState(state): AxState<State>, Json(q): Json<AlbumLookup>
             crate::lookup::songs(&conn, &q.tracks.iter().copied().take(500).collect::<Vec<_>>())?
         };
         let src = crate::lookup::Source { base: &state.cfg.musicbrainz, db: &state.db };
-        crate::lookup::album(&src, &songs, &q.artist, &q.album)
+        crate::lookup::album(&src, &songs, &q.artist, &q.album, &q.title)
     })
     .await;
     match found {

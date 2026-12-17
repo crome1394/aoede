@@ -1355,25 +1355,34 @@ fn an_album_is_looked_up_and_its_details_written() {
     let shared = parking_lot::Mutex::new(db::open(&lab.db()).unwrap());
     let src = lookup::Source { base: &base, db: &shared };
     let songs = lookup::songs(&conn, &ids).unwrap();
-    let found = lookup::album(&src, &songs, "Beatles, The", "1").unwrap();
+    let found = lookup::album(&src, &songs, "Beatles, The", "1", "").unwrap();
     assert_eq!(found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [RIGHT, WRONG], "the exact match first");
     assert!(found[0].exact && !found[1].exact);
     assert_eq!((found[0].year, found[0].original_year), (Some(2011), Some(2000)));
     let q = searched.lock().unwrap().clone();
     assert!(q.contains("artist%3A%22The%20Beatles%22"), "searched by the name as said: {q}");
     assert_eq!(asked.load(Ordering::SeqCst), 3, "one search, each release once");
-    lookup::album(&src, &songs, "Beatles, The", "1").unwrap();
+    lookup::album(&src, &songs, "Beatles, The", "1", "").unwrap();
     assert_eq!(asked.load(Ordering::SeqCst), 3, "asked again: answered from the cache");
 
     // Only the artist: found by the songs' titles, the release holding
     // both first; no release search.
-    let by_artist = lookup::album(&src, &songs, "Beatles, The", "").unwrap();
+    let by_artist = lookup::album(&src, &songs, "Beatles, The", "", "").unwrap();
     assert_eq!(by_artist.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [RIGHT, WRONG]);
     let titles = titles_asked.lock().unwrap().clone();
     assert_eq!(titles.len(), 2, "one search for each title: {titles:?}");
     assert!(titles.iter().all(|q| q.contains("artist%3A%22The%20Beatles%22")), "{titles:?}");
     assert_eq!(asked.load(Ordering::SeqCst), 3, "the releases from the cache, no release search");
-    assert!(lookup::album(&src, &songs, " ", "").is_err(), "neither album nor artist: refused");
+    assert!(lookup::album(&src, &songs, " ", "", "").is_err(), "neither album nor artist: refused");
+
+    // By a song's title alone: the releases it is on, the one with as many
+    // tracks as there are songs first.
+    titles_asked.lock().unwrap().clear();
+    let by_title = lookup::album(&src, &songs, "", "", "From Me To You").unwrap();
+    assert_eq!(by_title.first().map(|c| c.id.as_str()), Some(RIGHT));
+    let asked_now = titles_asked.lock().unwrap().clone();
+    assert_eq!(asked_now.len(), 1, "one search: {asked_now:?}");
+    assert!(asked_now[0].contains("recording%3A%22From%20Me%20To%20You%22") && !asked_now[0].contains("artist"), "{asked_now:?}");
 
     assert_eq!(found[0].genres, ["Pop Rock", "Rock"], "the album's genres, most votes first");
     // Written as the page would (every field, the first year, the genre
