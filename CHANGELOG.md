@@ -6,6 +6,11 @@ All notable changes to Aoede. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16
+
+The first release: a self-hosted music library and player for the
+browser, for one person's own collection, on a small Linux container.
+
 ### Added
 
 - Backups (Settings → Backups, `aoede backup`): a checked copy of the
@@ -176,3 +181,5 @@ All notable changes to Aoede. The format follows
 - Songs started from the list on a phone did not play: the audio routing
   for volume levelling now starts on the first tap or key press.
 
+[Unreleased]: https://github.com/crome1394/aoede/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/crome1394/aoede/releases/tag/v0.1.0
