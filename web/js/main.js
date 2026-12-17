@@ -12,6 +12,8 @@ import * as inbox from './inbox.js';
 import * as health from './health.js';
 import * as player from './player.js';
 import * as info from './info.js';
+import * as multi from './multiedit.js';
+import { confirmBox } from './playlists.js';
 import * as settings from './settings.js';
 import * as touch from './touch.js';
 
@@ -104,6 +106,7 @@ const list = new TrackList($('songs'), {
   sort: state.sort,
   desc: state.desc,
   fetchPage: (offset, limit, { signal, count }) => api(`tracks?${query({ ...filter(), sort: state.sort, desc: state.desc, offset, limit, count })}`, { signal }),
+  fetchIds: () => api(`tracks/ids?${query({ ...filter(), sort: state.sort, desc: state.desc })}`),
   onSort: (sort, desc) => {
     Object.assign(state, { sort, desc });
     state.sorts[sortContext()] = { sort, desc };
@@ -118,7 +121,11 @@ const list = new TrackList($('songs'), {
   onActivate: (row, index, how) => playFromList(row, index, how),
   onMark: (row, change) => markSongs([row.id], change),
   onMenu: (row, index, x, y) => menu(x, y, songItems(row, index)),
-  onRemove: (row) => { if (inList()) removeFromList(row); },
+  onRemove: (row, index) => {
+    if (!inList()) return;
+    if (several(index)) removeChosen();
+    else removeFromList(row);
+  },
   // Dragging and Alt+arrows reorder only a whole playlist in its own order.
   canReorder: () => inList() && list.sort === 'position' && !list.desc && !state.q && state.genre == null && state.artist == null && state.album == null,
   onReorder: (ids, to, step) => reorder(ids, to, step),
@@ -185,8 +192,46 @@ async function removeFromList(row) {
   pl.load().then(() => pl.header(state.playlist));
 }
 
+/// Several songs are chosen in the list, this one among them.
+const several = (index) => state.page === 'music' && state.view === 'songs' && list.chosen > 1 && (index == null || list.isSel(index));
+
+/// Takes the chosen songs out of the playlist shown.
+async function removeChosen() {
+  const name = pl.byId(state.playlist)?.name;
+  const ids = await list.selectedIds();
+  if (!await confirmBox(`Take ${count(ids.length, 'song')} out of “${name}”? The songs stay in the library.`, 'Take out')) return;
+  try {
+    await api(`playlists/${state.playlist}/remove`, { method: 'POST', body: JSON.stringify({ ids }) });
+  } catch (e) {
+    return player.toast(e.message);
+  }
+  player.toast(`Took ${count(ids.length, 'song')} out of “${name}”`);
+  const at = list.ranges[0]?.[0] ?? 0;
+  list.reload();
+  list.select(Math.min(at, Math.max(0, list.total - ids.length - 1)));
+  pl.load().then(() => pl.header(state.playlist));
+}
+
+/// What can be done with several chosen songs at once.
+function chosenItems() {
+  const n = list.chosen;
+  const label = count(n, 'song');
+  const withIds = (f) => async () => f(await list.selectedIds());
+  return [
+    { label: `Play ${label} next`, action: withIds((ids) => player.playNext(ids)) },
+    { label: `Add ${label} to the queue`, action: withIds((ids) => player.add(ids)) },
+    '-',
+    { label: `Add ${label} to a playlist…`, action: withIds((ids) => pl.addTo(ids, label)) },
+    inList() && { label: `Take ${label} out of this playlist`, action: () => removeChosen() },
+    '-',
+    { label: `Love ${label}`, action: withIds((ids) => markMany(ids, { starred: true })) },
+    who.may('fix_library') && { label: `Edit details of ${label}…`, action: () => showInfo() },
+  ];
+}
+
 /// Everything that can be done with a song in the list.
 function songItems(row, index) {
+  if (several(index)) return chosenItems();
   return [
     { label: 'Play', action: () => playFromList(row, index, 'play') },
     { label: 'Play next', action: () => player.playNext([row.id]) },
@@ -234,8 +279,18 @@ player.onCounted((id) => {
   recount();
 });
 
+/// Rates or loves songs, asking first when there are many.
+async function markMany(ids, change) {
+  if (ids.length > 100) {
+    const what = 'starred' in change ? (change.starred ? 'Love' : 'Stop loving') : change.rating ? `Rate ${change.rating} ${change.rating === 1 ? 'star' : 'stars'}:` : 'Take the rating off';
+    if (!await confirmBox(`${what} ${count(ids.length, 'song')}?`, 'Yes', { danger: false })) return;
+  }
+  markSongs(ids, change);
+}
+
 /// P: the selected song, or album (album view), or the one playing.
 async function addToPlaylist() {
+  if (several()) return pl.addTo(await list.selectedIds(), count(list.chosen, 'song'));
   if (state.page === 'music' && state.view === 'albums' && albumAt >= 0) {
     const a = albumCards[albumAt].album;
     return pl.addTo(await albumIds(a), a.album || 'this album');
@@ -270,6 +325,10 @@ player.onPlaying((on) => list.showPaused(!on));
 /// Info for the selected song, stepping through the list with Previous and
 /// Next; or for the song playing, when no song is selected.
 function showInfo() {
+  if (several() && who.may('fix_library')) {
+    if (list.chosen > 5000) return player.toast('At most 5,000 songs can be edited at once.');
+    return list.selectedIds().then((ids) => multi.open(ids, () => { showSidebar(); pl.load(); showBrowser(); list.reload(); }));
+  }
   const row = state.page === 'music' && state.view === 'songs' && list.selected >= 0 ? list.row(list.selected) : null;
   if (!row) return info.open(player.currentId(), null);
   info.open(row.id, async (by) => {
@@ -583,6 +642,11 @@ document.addEventListener('keydown', (e) => {
     showInfo();
   } else if (e.key === ',') {
     settings.open();
+  } else if (/^[0-5]$/.test(e.key) && several()) {
+    list.selectedIds().then((ids) => markMany(ids, { rating: Number(e.key) }));
+  } else if ((e.key === 'l' || e.key === 'L') && several()) {
+    const on = !list.row(list.selected)?.starred;
+    list.selectedIds().then((ids) => markMany(ids, { starred: on }));
   } else if (/^[0-5]$/.test(e.key) && markTarget()) {
     markSongs([markTarget().id], { rating: Number(e.key) });
   } else if ((e.key === 'l' || e.key === 'L') && markTarget()) {
@@ -602,6 +666,7 @@ document.addEventListener('keydown', (e) => {
 libraries.setup(() => { showSidebar(); refresh(); pl.load(); });
 player.setup();
 player.setInfo((id) => info.open(id, null));
+multi.setup();
 info.setup({ changed: () => { showSidebar(); pl.load(); if (state.view === 'songs') { showBrowser(); list.reload(); } else refresh(); } });
 settings.setup({ changed: () => { pl.load(); refresh(); } });
 showView();

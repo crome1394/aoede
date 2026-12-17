@@ -451,6 +451,50 @@ await p.focus("#q");
 await p.keyboard.press("Escape");
 await sleep(600);
 
+// Choosing several songs: Shift-click a run, Ctrl-click one more, and
+// edit them together (only the changed field, into every one).
+await pick("genre", "All");
+await p.focus("#q");
+await p.keyboard.type("tron");
+await p.waitForFunction(() => document.getElementById("count")!.textContent!.startsWith("2 songs,"), { timeout: 5000 }).catch(() => {});
+await p.keyboard.press("Escape");
+const rowsNow = () => p.$$eval(".tl-row:not(.loading)", (rs) => rs.map((r) => ({ sel: r.classList.contains("sel"), text: r.textContent! })));
+await p.click(".tl-row:not(.loading):nth-child(1)");
+await p.keyboard.down("Shift");
+await p.click(".tl-row:not(.loading):nth-child(2)");
+await p.keyboard.up("Shift");
+let chosenRows = await rowsNow();
+check("Shift-click chooses a run of songs", chosenRows.length === 2 && chosenRows.every((r) => r.sel), chosenRows);
+await p.keyboard.down("Control");
+await p.click(".tl-row:not(.loading):nth-child(2)");
+await p.keyboard.up("Control");
+chosenRows = await rowsNow();
+check("Ctrl-click takes one out again", chosenRows[0].sel && !chosenRows[1].sel, chosenRows);
+await p.keyboard.down("Shift");
+await p.keyboard.press("ArrowUp");
+await p.keyboard.up("Shift");
+chosenRows = await rowsNow();
+check("Shift+↑ chooses the run again", chosenRows.every((r) => r.sel), chosenRows);
+await p.keyboard.press("i");
+await p.waitForSelector("#multi[open]", { timeout: 5000 });
+await p.waitForSelector('#multi-form [data-field="artist"]', { timeout: 5000 });
+const multiFields = await p.$$eval("#multi-form input[data-field]", (is) => Object.fromEntries(is.map((i) => [(i as HTMLInputElement).dataset.field, (i as HTMLInputElement).value || (i as HTMLInputElement).placeholder])));
+check("I with two chosen edits them together, showing what they share", (await text("#multi-title")) === "Edit 2 songs" && multiFields.artist === "Daft Punk" && multiFields.year === "2010" && multiFields.disc_no === "Mixed", multiFields);
+await shot("multi-edit");
+await p.click('#multi-form [data-field="composer"]');
+await p.keyboard.type("Joseph Trapanese");
+await p.click("#multi-save");
+await p.waitForSelector("#plan[open]", { timeout: 5000 });
+await p.waitForFunction(() => document.querySelectorAll("#plan-steps li").length === 2, { timeout: 5000 }).catch(() => {});
+const multiSteps = await p.$$eval("#plan-steps li", (ls) => ls.map((l) => l.textContent!));
+check("only the changed field goes into both songs", multiSteps.length === 2 && multiSteps.every((l) => /Composer: \(none\) → “Joseph Trapanese”$/.test(l)), multiSteps);
+await p.click("#plan-cancel");
+await p.keyboard.press("Escape");
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await sleep(600);
+await p.click(".tl-row:not(.loading)");
+
 // Guessed: only the songs with names guessed from their file names.
 await pick("genre", "All");
 await p.click("#toggle-guessed");

@@ -4,6 +4,7 @@
 
 import { api, count, el, longDuration } from './api.js';
 import { menu, at } from './menu.js';
+import { dragging } from './tracklist.js';
 
 const $ = (id) => document.getElementById(id);
 const TRACKS = 'application/x-aoede-tracks';
@@ -167,7 +168,12 @@ function item(p, depth) {
   li.addEventListener('drop', (e) => {
     li.classList.remove('drop');
     e.preventDefault();
-    if (e.dataTransfer.types.includes(TRACKS)) addSongs(p.id, JSON.parse(e.dataTransfer.getData(TRACKS)));
+    if (e.dataTransfer.types.includes(TRACKS)) {
+      const ids = JSON.parse(e.dataTransfer.getData(TRACKS));
+      // Many songs, not all loaded: their ids come once asked for.
+      if (ids === 'selection') dragging.ids?.then((all) => addSongs(p.id, all));
+      else addSongs(p.id, ids);
+    }
     else moveTo(Number(e.dataTransfer.getData(PLAYLIST)), p.id);
   });
   return li;

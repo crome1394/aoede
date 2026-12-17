@@ -396,6 +396,19 @@
   </div>
 </dialog>
 <div id="drop" class="drop" hidden><div>Drop to upload to the inbox</div></div>
+<dialog id="multi" class="tabbed multi" aria-label="Edit several songs">
+  <div class="dialog-head"><h2 id="multi-title">Edit songs</h2><span id="multi-sub" class="muted"></span></div>
+  <section>
+    <p class="muted small">Only the fields you change are written, into every one of these songs; each keeps its own title and
+      track number. <i>Mixed</i> means the songs differ: leave it to keep each song’s own. An emptied field is taken out of the files.</p>
+    <form id="multi-form" class="fields info-edit" autocomplete="off"></form>
+  </section>
+  <div class="dialog-foot">
+    <span id="multi-msg" class="small grow" aria-live="polite"></span>
+    <button id="multi-save" type="button">Save…</button>
+    <form method="dialog"><button class="quiet">Cancel</button></form>
+  </div>
+</dialog>
 <dialog id="lookup" class="tabbed lookup" aria-label="Look up an album">
   <div class="dialog-head"><h2 id="lookup-title">Look up</h2><span id="lookup-sub" class="muted"></span></div>
   <section>
@@ -469,6 +482,9 @@
     <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Between the browser's columns and the song list</td></tr>
     <tr><td><kbd>Enter</kbd></td><td>Play the songs shown, from the selected one; open the selected album or browser entry</td></tr>
     <tr><td><kbd>Shift</kbd> <kbd>Enter</kbd></td><td>Play the selected song (or album) next</td></tr>
+    <tr><td><kbd>Shift</kbd>-click, <kbd>Shift</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>Choose a run of songs</td></tr>
+    <tr><td><kbd>Ctrl</kbd>-click (<kbd>⌘</kbd> on a Mac)</td><td>Choose a song too, or not</td></tr>
+    <tr><td><kbd>Ctrl</kbd> <kbd>A</kbd></td><td>Choose every song in the list</td></tr>
     <tr><td><kbd>+</kbd></td><td>Add the selected song (or album) to the end of the queue</td></tr>
     <tr><td><kbd>Space</kbd></td><td>Play or pause</td></tr>
     <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Previous and next song (in a mix with chapters: chapter)</td></tr>
@@ -477,7 +493,7 @@
     <tr><td><kbd>S</kbd> <kbd>R</kbd></td><td>Shuffle; repeat (off, queue, song)</td></tr>
     <tr><td><kbd>1</kbd>–<kbd>5</kbd> <kbd>0</kbd></td><td>Rate the selected song (or the one playing); <kbd>0</kbd> clears</td></tr>
     <tr><td><kbd>L</kbd></td><td>Love the selected song (or the one playing), or stop loving it</td></tr>
-    <tr><td><kbd>I</kbd></td><td>About the selected song (or the one playing); <kbd>PgUp</kbd> <kbd>PgDn</kbd> step through</td></tr>
+    <tr><td><kbd>I</kbd></td><td>About the selected song (or the one playing); <kbd>PgUp</kbd> <kbd>PgDn</kbd> step through; with several chosen, edit them together</td></tr>
     <tr><td><kbd>,</kbd></td><td>Settings</td></tr>
     <tr><td><kbd>Q</kbd></td><td>Show the queue; there <kbd>Enter</kbd> plays, <kbd>Delete</kbd> removes</td></tr>
     <tr><td><kbd>P</kbd></td><td>Add the selected song (or album) to a playlist</td></tr>

@@ -18,6 +18,10 @@ const RETRY = 1500;
 
 const TRACKS = 'application/x-aoede-tracks';
 
+/// Songs being dragged when not all of them are loaded: the drag carries
+/// "selection" and a drop asks this for their ids.
+export const dragging = { ids: null };
+
 export const COLUMNS = [
   // Only in a plain playlist's view: its order.
   { key: 'position', label: '№', width: '3.2rem', sort: 'position', num: true, auto: true, title: "The playlist's order", show: (r, i, list) => (list.sort === 'position' ? i + 1 : '') },
@@ -59,8 +63,14 @@ export const NEW_COLUMNS = { 2: ['starred', 'rating', 'plays'] };
 export class TrackList {
   // fetchPage(offset, limit, { signal, count }) → { total, seconds, rows };
   // total and seconds come only when count is true.
-  constructor(root, { fetchPage, columns, widths, sort, desc, onSort, onColumns, onWidths, onCount, onActivate, onMark, onMenu, onRemove, canReorder, onReorder }) {
+  constructor(root, { fetchPage, fetchIds, columns, widths, sort, desc, onSort, onColumns, onWidths, onCount, onActivate, onMark, onMenu, onRemove, canReorder, onReorder }) {
     this.fetchPage = fetchPage;
+    // Every song's id, in the list's order: for selections not all loaded.
+    this.fetchIds = fetchIds;
+    // The songs chosen: sorted, separate [first, last] index ranges.
+    // `selected` is the one the keys move from (and acts alone).
+    this.ranges = [];
+    this.anchor = -1;
     Object.assign(this, { onSort, onColumns, onWidths, onCount, onActivate, onMark, onMenu, onRemove, canReorder, onReorder });
     this.widths = { ...(widths ?? {}) }; // column key → pixels, for columns dragged to a size
     this.columns = columns;
@@ -83,13 +93,20 @@ export class TrackList {
       this.click(e);
       if (twice) this.activateOnce();
     });
-    this.rowsEl.addEventListener('click', (e) => this.mark(e));
+    this.rowsEl.addEventListener('click', (e) => {
+      // A plain click on one of several chosen songs, not a drag: just it.
+      if (this.pendingOnly != null && !e.shiftKey && !e.ctrlKey && !e.metaKey) this.select(this.pendingOnly, false);
+      this.pendingOnly = null;
+      this.mark(e);
+    });
     this.rowsEl.addEventListener('contextmenu', (e) => {
       const row = e.target.closest('.tl-row');
       if (!row || !this.onMenu) return;
       e.preventDefault();
-      this.select(Number(row.dataset.i), false);
-      this.onMenu(this.row(this.selected), this.selected, e.clientX, e.clientY);
+      const i = Number(row.dataset.i);
+      if (!this.isSel(i)) this.select(i, false);
+      else this.selected = i;
+      this.onMenu(this.row(i), i, e.clientX, e.clientY);
     });
     this.dragging();
     // The browser's own double-click is lost when the first click redraws
@@ -106,6 +123,8 @@ export class TrackList {
     this.forget();
     this.total = null;
     this.selected = -1;
+    this.ranges = [];
+    this.anchor = -1;
     this.body.scrollTop = 0;
     this.load(0);
   }
@@ -305,7 +324,7 @@ export class TrackList {
     const rows = [];
     for (let i = first; i < last; i++) {
       const r = this.row(i);
-      const div = el('div', { class: `tl-row${r ? '' : ' loading'}${i === this.selected ? ' sel' : ''}${r && r.id === this.playing ? ' playing' : ''}`, role: 'row' });
+      const div = el('div', { class: `tl-row${r ? '' : ' loading'}${this.isSel(i) ? ' sel' : ''}${i === this.selected ? ' cur' : ''}${r && r.id === this.playing ? ' playing' : ''}`, role: 'row' });
       div.dataset.i = i;
       div.draggable = !!r;
       div.style.gridTemplateColumns = template;
@@ -334,9 +353,76 @@ export class TrackList {
     this.rowsEl.replaceChildren(...rows);
   }
 
-  select(i, reveal = true) {
+  /// Whether the song at `i` is chosen.
+  isSel(i) {
+    return this.ranges.some(([a, b]) => i >= a && i <= b);
+  }
+
+  /// How many songs are chosen.
+  get chosen() {
+    return this.ranges.reduce((n, [a, b]) => n + b - a + 1, 0);
+  }
+
+  setRanges(ranges) {
+    const sorted = ranges.filter(([a, b]) => a <= b).sort((x, y) => x[0] - y[0]);
+    const out = [];
+    for (const [a, b] of sorted) {
+      const last = out[out.length - 1];
+      if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
+      else out.push([a, b]);
+    }
+    this.ranges = out;
+  }
+
+  /// Every song in the list chosen (Ctrl+A).
+  selectAll() {
     if (!this.total) return;
-    this.selected = Math.max(0, Math.min(this.total - 1, i));
+    this.setRanges([[0, this.total - 1]]);
+    if (this.selected < 0) this.selected = 0;
+    this.render(true);
+  }
+
+  /// The chosen songs' ids, in the list's order; asks for every id when
+  /// some of them are not loaded.
+  async selectedIds() {
+    const ids = [];
+    for (const [a, b] of this.ranges) {
+      for (let i = a; i <= b; i++) {
+        const r = this.row(i);
+        if (!r) {
+          const all = await this.fetchIds();
+          return this.ranges.flatMap(([x, y]) => all.slice(x, y + 1));
+        }
+        ids.push(r.id);
+      }
+    }
+    return ids;
+  }
+
+  /// The chosen songs that are loaded (all of them, unless many).
+  selectedRows() {
+    const out = [];
+    for (const [a, b] of this.ranges) for (let i = a; i <= b; i++) if (this.row(i)) out.push(this.row(i));
+    return out;
+  }
+
+  /// `how`: 'only' this song; 'extend' from the anchor to it (Shift);
+  /// 'toggle' it in or out (Ctrl or ⌘).
+  select(i, reveal = true, how = 'only') {
+    if (!this.total) return;
+    i = Math.max(0, Math.min(this.total - 1, i));
+    if (how === 'extend') {
+      if (this.anchor < 0) this.anchor = this.selected < 0 ? i : this.selected;
+      this.setRanges([[Math.min(this.anchor, i), Math.max(this.anchor, i)]]);
+    } else if (how === 'toggle') {
+      if (this.isSel(i)) this.setRanges(this.ranges.flatMap(([a, b]) => (i < a || i > b ? [[a, b]] : [[a, i - 1], [i + 1, b]])));
+      else this.setRanges([...this.ranges, [i, i]]);
+      this.anchor = i;
+    } else {
+      this.ranges = [[i, i]];
+      this.anchor = i;
+    }
+    this.selected = i;
     if (reveal) {
       const h = this.rowHeight;
       const top = this.selected * h;
@@ -348,7 +434,22 @@ export class TrackList {
 
   click(e) {
     const row = e.target.closest('.tl-row');
-    if (row) this.select(Number(row.dataset.i), false);
+    this.pendingOnly = null;
+    if (!row) return;
+    const i = Number(row.dataset.i);
+    if (e.button === 2 && this.isSel(i)) return;
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      // Not the browser's text selection; the list keeps the keys.
+      e.preventDefault();
+      this.body.focus();
+      this.select(i, false, e.shiftKey ? 'extend' : 'toggle');
+    } else if (this.isSel(i) && this.chosen > 1) {
+      // Kept for dragging them all; a click without a drag chooses it alone.
+      this.pendingOnly = i;
+      this.selected = i;
+    } else {
+      this.select(i, false);
+    }
   }
 
   /// A click on a heart or a star.
@@ -426,14 +527,16 @@ export class TrackList {
     const moves = {
       ArrowDown: 1, j: 1, ArrowUp: -1, k: -1, PageDown: page, PageUp: -page,
     };
-    if (e.key in moves) this.select((this.selected < 0 ? -1 : this.selected) + moves[e.key]);
-    else if (e.key === 'Home') this.select(0);
-    else if (e.key === 'End') this.select(this.total - 1);
+    const how = e.shiftKey ? 'extend' : 'only';
+    if (e.key in moves) this.select((this.selected < 0 ? -1 : this.selected) + moves[e.key], true, how);
+    else if (e.key === 'Home') this.select(0, true, how);
+    else if (e.key === 'End') this.select(this.total - 1, true, how);
+    else if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) this.selectAll();
     else if (e.key === 'Enter') this.activate(e.shiftKey ? 'next' : 'play');
     else if (e.key === '+') this.activate('add');
     else if (e.key === 'Delete' && this.onRemove && this.row(this.selected)) this.onRemove(this.row(this.selected), this.selected);
     else if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && this.onMenu && this.row(this.selected)) {
-      const row = this.rowsEl.querySelector('.tl-row.sel');
+      const row = this.rowsEl.querySelector('.tl-row.cur');
       const box = (row ?? this.body).getBoundingClientRect();
       this.onMenu(this.row(this.selected), this.selected, box.left + 40, box.bottom);
     } else return;
@@ -454,8 +557,18 @@ export class TrackList {
       if (!r) return;
       // Already selected on mouse-down; drawing the rows again now would
       // take away the row being dragged, which ends the drag.
-      e.dataTransfer.setData(TRACKS, JSON.stringify([r.id]));
-      e.dataTransfer.setData('text/plain', `${r.artist ? `${r.artist} - ` : ''}${r.title}`);
+      this.pendingOnly = null;
+      const i = Number(row.dataset.i);
+      const many = this.isSel(i) && this.chosen > 1;
+      const loaded = many ? this.selectedRows() : [r];
+      if (loaded.length === (many ? this.chosen : 1)) {
+        dragging.ids = null;
+        e.dataTransfer.setData(TRACKS, JSON.stringify(loaded.map((x) => x.id)));
+      } else {
+        dragging.ids = this.selectedIds();
+        e.dataTransfer.setData(TRACKS, '"selection"');
+      }
+      e.dataTransfer.setData('text/plain', many ? `${this.chosen} songs` : `${r.artist ? `${r.artist} - ` : ''}${r.title}`);
       e.dataTransfer.effectAllowed = 'copyMove';
     });
     this.rowsEl.addEventListener('dragover', (e) => {
@@ -475,7 +588,9 @@ export class TrackList {
       e.preventDefault();
       const to = Number(over.dataset.i) + (over.classList.contains('drop-after') ? 1 : 0);
       clear();
-      this.onReorder?.(JSON.parse(e.dataTransfer.getData(TRACKS)), to);
+      const ids = JSON.parse(e.dataTransfer.getData(TRACKS));
+      if (ids === 'selection') dragging.ids?.then((all) => this.onReorder?.(all, to));
+      else this.onReorder?.(ids, to);
     });
     this.rowsEl.addEventListener('dragend', clear);
   }
