@@ -30,27 +30,58 @@ use crate::{db, library, names};
 
 // ---- The damage check -----------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Verdict {
     pub ok: bool,
     pub problem: Option<String>,
     /// Where the damage starts, when it can be told.
     pub damage_ms: Option<i64>,
+    /// Integrated loudness (EBU R128, LUFS) and true peak (linear, 1.0 =
+    /// full scale), measured in the same pass, for volume levelling.
+    pub loudness: Option<f64>,
+    pub peak: Option<f64>,
 }
 
 impl Verdict {
     const fn fine() -> Self {
-        Self { ok: true, problem: None, damage_ms: None }
+        Self { ok: true, problem: None, damage_ms: None, loudness: None, peak: None }
     }
     fn bad(problem: String, damage_ms: Option<i64>) -> Self {
-        Self { ok: false, problem: Some(problem), damage_ms }
+        Self { ok: false, problem: Some(problem), damage_ms, loudness: None, peak: None }
     }
 }
 
-/// ffmpeg's message without its `[mp3float @ 0x…]` prefixes, first line.
+/// The `I:` (integrated loudness) and `Peak:` (true peak, dBFS) of the
+/// ebur128 filter's summary; silence measures as `-inf` or `-70`.
+fn loudness_of(stderr: &str) -> (Option<f64>, Option<f64>) {
+    let mut summary = false;
+    let (mut loud, mut peak) = (None, None);
+    for line in stderr.lines() {
+        if line.contains("Summary:") {
+            summary = true;
+            continue;
+        }
+        if !summary {
+            continue;
+        }
+        let line = line.trim();
+        let number = |rest: &str| rest.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+        if let Some(rest) = line.strip_prefix("I:") {
+            loud = loud.or_else(|| number(rest).filter(|v| *v > -70.0));
+        } else if let Some(rest) = line.strip_prefix("Peak:") {
+            peak = peak.or_else(|| number(rest).map(|db| 10f64.powf(db / 20.0)));
+        }
+    }
+    (loud, peak)
+}
+
+/// ffmpeg's first error, without its `[mp3float @ 0x…] [error]` prefixes.
+/// With `-loglevel level+…` only lines marked as errors count.
 fn first_error(stderr: &str) -> String {
+    let marked = stderr.contains("[error]") || stderr.contains("[fatal]");
     stderr
         .lines()
+        .filter(|l| !marked || l.contains("[error]") || l.contains("[fatal]"))
         .map(|l| {
             let mut l = l.trim();
             while let Some(rest) = l.strip_prefix('[').and_then(|r| r.split_once("] ")).map(|(_, r)| r) {
@@ -75,10 +106,11 @@ pub fn check_file(path: &Path, expected_ms: Option<i64>) -> Result<Verdict> {
         return Ok(Verdict::bad("The file is empty.".into(), Some(0)));
     }
     let out = Command::new("nice")
-        .args(["-n", "19", "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i"])
+        .args(["-n", "19", "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "level+info", "-xerror", "-i"])
         .arg(path)
-        .args(["-map", "0:a:0", "-f", "null", "-", "-progress", "pipe:1"])
+        .args(["-map", "0:a:0", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-", "-progress", "pipe:1"])
         .output()?;
+    let (loudness, peak) = loudness_of(&String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
     let decoded_ms = stdout
         .lines()
@@ -93,11 +125,16 @@ pub fn check_file(path: &Path, expected_ms: Option<i64>) -> Result<Verdict> {
             _ => Verdict::bad(format!("Cannot be decoded: {why}"), Some(0)),
         });
     }
+    let measured = |mut v: Verdict| {
+        v.loudness = loudness;
+        v.peak = peak;
+        v
+    };
     // Decoded without a fault, but shorter than its header says: cut off.
     if let (Some(expected), Some(decoded)) = (expected_ms, decoded_ms)
         && decoded < expected - (expected / 50).max(2000)
     {
-        return Ok(Verdict::bad(format!("Ends early: {} of {} plays", at(decoded), at(expected)), Some(decoded)));
+        return Ok(measured(Verdict::bad(format!("Ends early: {} of {} plays", at(decoded), at(expected)), Some(decoded))));
     }
     let flac = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("flac"));
     if flac && Command::new("flac").arg("--version").output().is_ok() {
@@ -106,10 +143,10 @@ pub fn check_file(path: &Path, expected_ms: Option<i64>) -> Result<Verdict> {
         if !out.status.success() || err.contains("***") || err.contains("MD5") {
             let line = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("the flac test failed").trim();
             let line = line.split_once(": ").map_or(line, |(_, r)| r);
-            return Ok(Verdict::bad(format!("Fails the FLAC check: {line}"), None));
+            return Ok(measured(Verdict::bad(format!("Fails the FLAC check: {line}"), None)));
         }
     }
-    Ok(Verdict::fine())
+    Ok(measured(Verdict::fine()))
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -160,7 +197,8 @@ impl Checker {
             for lib in &libs {
                 let mut stmt = conn.prepare(
                     "SELECT t.id, t.path, t.mtime, t.duration_ms FROM tracks t LEFT JOIN track_checks c ON c.track_id = t.id
-                     WHERE t.library_id = ?1 AND t.status != 'missing' AND (?2 OR c.track_id IS NULL OR c.mtime != t.mtime)
+                     WHERE t.library_id = ?1 AND t.status != 'missing'
+                       AND (?2 OR c.track_id IS NULL OR c.mtime != t.mtime OR (c.ok AND c.loudness IS NULL AND NOT c.silent))
                      ORDER BY t.path",
                 )?;
                 let rows: Vec<(i64, String, i64, Option<i64>)> =
@@ -187,10 +225,12 @@ impl Checker {
                     }
                 };
                 conn.execute(
-                    "INSERT INTO track_checks (track_id, mtime, checked, ok, problem, damage_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    "INSERT INTO track_checks (track_id, mtime, checked, ok, problem, damage_ms, loudness, peak, silent)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                      ON CONFLICT (track_id) DO UPDATE SET mtime = excluded.mtime, checked = excluded.checked, ok = excluded.ok,
-                       problem = excluded.problem, damage_ms = excluded.damage_ms",
-                    params![id, mtime, db::now(), verdict.ok, verdict.problem, verdict.damage_ms],
+                       problem = excluded.problem, damage_ms = excluded.damage_ms, loudness = excluded.loudness, peak = excluded.peak,
+                       silent = excluded.silent",
+                    params![id, mtime, db::now(), verdict.ok, verdict.problem, verdict.damage_ms, verdict.loudness, verdict.peak, verdict.loudness.is_none()],
                 )?;
                 let mut p = self.progress.lock();
                 p.done += 1;
@@ -639,7 +679,17 @@ mod tests {
     }
 
     #[test]
+    fn loudness_summary() {
+        let log = "[Parsed_ebur128_0 @ 0x1] [info] Summary:\n\n  Integrated loudness:\n    I:         -22.2 LUFS\n    Threshold: -32.2 LUFS\n\n  Loudness range:\n    LRA:         0.0 LU\n\n  True peak:\n    Peak:      -18.5 dBFS";
+        let (loud, peak) = loudness_of(log);
+        assert_eq!(loud, Some(-22.2));
+        assert!((peak.unwrap() - 0.1189).abs() < 0.001);
+        assert_eq!(loudness_of("    I:  -inf LUFS\n"), (None, None), "outside the summary, or silence");
+    }
+
+    #[test]
     fn ffmpeg_prefixes_go() {
+        assert_eq!(first_error("[ebur128 @ 0x1] [info] fine\n[mp3float @ 0x2] [error] Header missing"), "Header missing");
         assert_eq!(first_error("[mp3float @ 0x55] Header missing\nmore"), "Header missing");
         assert_eq!(first_error("[aist#0:0/mp3 @ 0x1] [dec:mp3float @ 0x2] Error submitting packet"), "Error submitting packet");
     }

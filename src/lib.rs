@@ -15,6 +15,7 @@ pub mod guess;
 pub mod health;
 pub mod guard;
 pub mod inbox;
+pub mod levels;
 pub mod library;
 pub mod names;
 pub mod playlists;

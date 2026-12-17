@@ -877,6 +877,23 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
     assert!(damaged.contains(&"cut.flac"), "{damaged:?}");
     assert_eq!(damaged.len(), 2, "{:?}", r.damaged.items);
     assert_eq!(r.checked, r.songs);
+    // The same pass measured loudness, for volume levelling.
+    let one = aoede::levels::of(&conn, lab.id_of("A/1.mp3").unwrap()).unwrap();
+    assert_eq!(one.source, Some("measured"));
+    let (gain, peak) = (one.track.unwrap(), one.track_peak.unwrap());
+    assert!(gain > 0.0 && gain < 40.0 && peak > 0.0 && peak <= 1.2, "a quiet tone is turned up: {one:?}");
+    assert!(one.album.is_some(), "every song of the album was measured");
+    // ReplayGain tags win over measuring.
+    let tagged = lab.music.join("Tagged.mp3");
+    assert!(Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=500:duration=3",
+        "-metadata", "REPLAYGAIN_TRACK_GAIN=-6.50 dB", "-metadata", "REPLAYGAIN_TRACK_PEAK=0.9"]).arg(&tagged).status().unwrap().success());
+    drop(conn);
+    lab.scan(false);
+    let conn = db::open(&lab.db()).unwrap();
+    let g = aoede::levels::of(&conn, lab.id_of("Tagged.mp3").unwrap()).unwrap();
+    assert_eq!((g.source, g.track, g.track_peak), (Some("tags"), Some(-6.5), Some(0.9)), "{g:?}");
+    assert!(checker.claim());
+    checker.run(&lab.db(), &[], false);
     // Checked once: nothing to do the next time.
     assert!(checker.claim());
     checker.run(&lab.db(), &[], false);

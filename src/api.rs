@@ -318,7 +318,7 @@ async fn tracks_by_id(AxState(state): AxState<State>, Query(q): Query<IdsQuery>)
 /// it from, and whether that stream is converted (then seeking asks for a
 /// new stream with `?start=` instead of jumping within it).
 async fn play(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): Query<StreamQuery>) -> Response {
-    let (row, source, chapters, resumes, resume_ms) = {
+    let (row, source, chapters, resumes, resume_ms, gain) = {
         let conn = state.db.lock();
         let (row, source) = match (browse::by_ids(&conn, &[track]), stream::locate(&conn, track)) {
             (Ok(mut rows), Ok(Some(src))) if !rows.is_empty() => (rows.remove(0), src),
@@ -328,10 +328,10 @@ async fn play(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): 
         let extra = (|| -> anyhow::Result<_> {
             let resumes = stats::resumes(&conn, track)?;
             let point = if resumes { stats::resume_point(&conn, track)? } else { None };
-            Ok((crate::chapters::of(&conn, track)?, resumes, point))
+            Ok((crate::chapters::of(&conn, track)?, resumes, point, crate::levels::of(&conn, track)?))
         })();
         match extra {
-            Ok((c, r, p)) => (row, source, c, r, p),
+            Ok((chapters, resumes, point, gain)) => (row, source, chapters, resumes, point, gain),
             Err(e) => return failed(&e),
         }
     };
@@ -339,7 +339,7 @@ async fn play(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): 
     let url = if q.saver() { format!("api/stream/{track}?quality=saver") } else { format!("api/stream/{track}") };
     Json(json!({
         "track": row, "delivery": delivery, "converted": delivery.converted(), "url": url,
-        "chapters": chapters, "resumes": resumes, "resume_ms": resume_ms,
+        "chapters": chapters, "resumes": resumes, "resume_ms": resume_ms, "gain": gain,
     }))
     .into_response()
 }

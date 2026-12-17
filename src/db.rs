@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -119,8 +119,19 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 9 {
         conn.execute_batch(&format!("BEGIN;{SCHEMA_9}PRAGMA user_version = 9;COMMIT;"))?;
     }
+    if version < 10 {
+        conn.execute_batch(&format!("BEGIN;{SCHEMA_10}PRAGMA user_version = 10;COMMIT;"))?;
+    }
     Ok(())
 }
+
+/// Volume levelling (step 9): loudness measured by the file check, for songs
+/// without ReplayGain tags. `silent`: measured, but nothing to measure.
+const SCHEMA_10: &str = "
+ALTER TABLE track_checks ADD COLUMN loudness REAL;          -- LUFS (EBU R128)
+ALTER TABLE track_checks ADD COLUMN peak REAL;              -- true peak, linear
+ALTER TABLE track_checks ADD COLUMN silent INTEGER NOT NULL DEFAULT 0;
+";
 
 /// Library health (step 8): the damage check's findings, files beside the
 /// music that are not music, and trash steps in change plans.
