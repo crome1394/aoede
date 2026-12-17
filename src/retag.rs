@@ -38,6 +38,10 @@ pub const TEXT: &[&str] = &["title", "artist", "album_artist", "album", "compose
 pub const NUMBERS: &[(&str, i64, i64)] =
     &[("year", 1000, 2999), ("track_no", 1, 9999), ("track_total", 1, 9999), ("disc_no", 1, 999), ("disc_total", 1, 999)];
 
+/// MusicBrainz identifiers, as written by a lookup (not offered in the
+/// editor): each a UUID.
+pub const IDS: &[&str] = &["mb_recording_id", "mb_track_id", "mb_album_id", "mb_artist_id", "mb_album_artist_id"];
+
 const KEEP: &str = "tags.keep_originals";
 
 /// Whether editing keeps each original in the trash (the default).
@@ -64,6 +68,11 @@ fn label(field: &str) -> &str {
         "comment" => "Comment",
         "year" => "Year",
         "compilation" => "Compilation",
+        "mb_recording_id" => "MusicBrainz recording",
+        "mb_track_id" => "MusicBrainz track",
+        "mb_album_id" => "MusicBrainz release",
+        "mb_artist_id" => "MusicBrainz artist",
+        "mb_album_artist_id" => "MusicBrainz album artist",
         other => other,
     }
 }
@@ -98,6 +107,13 @@ pub fn check(set: &Map<String, Value>) -> Result<Map<String, Value>> {
                 bail!("{} must be from {lo} to {hi}", label(k));
             }
             n.map_or(Value::Null, |n| json!(n))
+        } else if IDS.contains(&k.as_str()) {
+            match v {
+                Value::Null => Value::Null,
+                Value::String(s) if s.trim().is_empty() => Value::Null,
+                Value::String(s) if is_uuid(s.trim()) => json!(s.trim().to_ascii_lowercase()),
+                _ => bail!("{} must be a MusicBrainz identifier", label(k)),
+            }
         } else if k == "compilation" {
             match v {
                 Value::Bool(b) => json!(b),
@@ -110,6 +126,12 @@ pub fn check(set: &Map<String, Value>) -> Result<Map<String, Value>> {
         out.insert(k.clone(), v);
     }
     Ok(out)
+}
+
+/// A UUID as MusicBrainz writes them: 8-4-4-4-12 hex digits.
+fn is_uuid(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12]) && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// A field's value in a file's tags, in an edit's terms.
@@ -128,6 +150,11 @@ fn value_of(m: &Meta, field: &str) -> Value {
         "disc_no" => json!(m.disc_no),
         "disc_total" => json!(m.disc_total),
         "compilation" => json!(m.compilation),
+        "mb_recording_id" => json!(m.mb_recording_id),
+        "mb_track_id" => json!(m.mb_track_id),
+        "mb_album_id" => json!(m.mb_album_id),
+        "mb_artist_id" => json!(m.mb_artist_id),
+        "mb_album_artist_id" => json!(m.mb_album_artist_id),
         _ => Value::Null,
     }
 }
@@ -270,6 +297,11 @@ fn apply_to(tag: &mut Tag, set: &Map<String, Value>) {
             "composer" => put(tag, ItemKey::Composer, v),
             "genre" => put(tag, ItemKey::Genre, v),
             "comment" => put(tag, ItemKey::Comment, v),
+            "mb_recording_id" => put(tag, ItemKey::MusicBrainzRecordingId, v),
+            "mb_track_id" => put(tag, ItemKey::MusicBrainzTrackId, v),
+            "mb_album_id" => put(tag, ItemKey::MusicBrainzReleaseId, v),
+            "mb_artist_id" => put(tag, ItemKey::MusicBrainzArtistId, v),
+            "mb_album_artist_id" => put(tag, ItemKey::MusicBrainzReleaseArtistId, v),
             "year" => {
                 tag.remove_key(ItemKey::Year);
                 tag.remove_key(ItemKey::RecordingDate);
@@ -556,6 +588,9 @@ mod tests {
         assert!(check(&m(json!({ "track_no": "three" }))).is_err());
         assert!(check(&m(json!({ "path": "/etc/passwd" }))).is_err());
         assert!(check(&Map::new()).is_err());
+        let id = check(&m(json!({ "mb_album_id": "B10BBBFC-cf9e-42e0-be17-e2c3e1d2600d" }))).unwrap();
+        assert_eq!(id["mb_album_id"], "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d");
+        assert!(check(&m(json!({ "mb_album_id": "not-an-id" }))).is_err());
         let d = describe(&json!({ "set": { "year": 1999, "genre": "Rock" }, "before": { "year": 1998, "genre": null } }));
         assert_eq!(d, "Genre: (none) → “Rock”; Year: 1998 → 1999");
     }
