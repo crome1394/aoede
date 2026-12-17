@@ -145,9 +145,27 @@
           <button type="button" id="lib-cancel" class="quiet">Cancel</button>
           <span id="lib-msg" class="small" aria-live="polite"></span></div>
       </form>
+      <form id="rescan-form" class="lib-form" hidden autocomplete="off">
+        <h3 id="rescan-title"></h3>
+        <p class="muted small">Choose a folder: everything in it, and in the folders inside it, is read again.</p>
+        <div class="picker" aria-label="Folders of the library">
+          <div class="row"><button id="rescan-up" type="button" class="quiet" title="The folder this one is in">↑ Up</button>
+            <code id="rescan-here"></code></div>
+          <ul id="rescan-subs" class="subs"></ul>
+        </div>
+        <p id="rescan-counts" class="small"></p>
+        <div class="row">
+          <button type="button" id="rescan-read" title="Every file read again; songs keep their plays, ratings and playlist places">Read again</button>
+          <button type="button" id="rescan-forget" class="quiet" title="Its songs leave Aoede first, then come back as new">Forget and read again…</button>
+          <button type="button" id="rescan-cancel" class="quiet">Cancel</button>
+          <span id="rescan-msg" class="small" aria-live="polite"></span></div>
+        <p class="muted small"><b>Read again</b> keeps each song as it is in Aoede: its plays, ratings, loved mark and playlist
+          places stay. <b>Forget and read again</b> takes the folder’s songs out of Aoede first, with all of those, so they come
+          back as new. Neither changes, moves or deletes a file.</p>
+      </form>
       <table id="libraries">
         <thead>
-          <tr><th>Name</th><th>Kind</th><th>Folder</th><th class="num">Tracks</th><th class="num">Hours</th><th class="num">Size</th><th class="num">Missing</th><th class="num">Unreadable</th><th>Last scan</th><th title="Scans work out seek-bar waveforms ahead of time">Waveforms</th><th data-needs="admin"></th></tr>
+          <tr><th>Name</th><th>Kind</th><th>Folder</th><th class="num">Tracks</th><th class="num">Hours</th><th class="num">Size</th><th class="num">Missing</th><th class="num">Unreadable</th><th>Last scan</th><th title="Scans work out seek-bar waveforms ahead of time">Waveforms</th><th data-needs="fix_library"></th></tr>
         </thead>
         <tbody></tbody>
       </table>

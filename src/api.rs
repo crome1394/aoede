@@ -28,6 +28,9 @@ pub fn routes(state: State) -> Router<State> {
         // Anyone sees a scan's progress; starting one is fixing the library.
         .route("/scan", get(scan_status).merge(post(scan_start).layer(from_fn(need_fix_library))))
         .route("/scan/stop", post(scan_stop).layer(from_fn(need_fix_library)))
+        .route("/libraries/{id}/rescan", post(rescan_folder).layer(from_fn(need_fix_library)))
+        .route("/libraries/{id}/counts", get(folder_counts).layer(from_fn(need_fix_library)))
+        .route("/libraries/{id}/subfolders", get(library_subfolders).layer(from_fn(need_fix_library)))
         .route("/tracks", get(tracks))
         .route("/browse", get(columns))
         .route("/albums", get(albums))
@@ -194,6 +197,75 @@ async fn scan_start(AxState(state): AxState<State>, Json(req): Json<ScanRequest>
         }
     });
     (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct FolderRescan {
+    /// The folder, relative to the library ("" for all of it).
+    #[serde(default)]
+    path: String,
+    /// Take its songs out of Aoede first, so they come back as new.
+    #[serde(default)]
+    forget: bool,
+}
+
+/// Reads one folder again (see `Scanner::run_folder`); the scan's progress
+/// shows on the page as any scan's.
+async fn rescan_folder(AxState(state): AxState<State>, Path(id): Path<i64>, Json(req): Json<FolderRescan>) -> Response {
+    if let Some(no) = busy(&state) {
+        return no;
+    }
+    if req.path.split('/').any(|part| part == "..") {
+        return refuse(StatusCode::BAD_REQUEST, "that is not a folder of the library");
+    }
+    if !matches!(library::get(&state.db.lock(), id), Ok(Some(_))) {
+        return refuse(StatusCode::NOT_FOUND, "no such library");
+    }
+    let scanner = state.scanner.clone();
+    let (db_path, data) = (state.cfg.db_path(), state.cfg.data.clone());
+    scanner.progress.lock().running = true;
+    std::thread::spawn(move || {
+        if let Err(e) = scanner.run_folder(&db_path, &data, id, &req.path, req.forget) {
+            tracing::warn!("folder scan ended: {e:#}");
+        }
+    });
+    (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct InLibrary {
+    #[serde(default)]
+    path: String,
+}
+
+/// How many songs a folder holds, and how many of them carry plays,
+/// ratings or playlist places (what forgetting them would lose).
+async fn folder_counts(AxState(state): AxState<State>, Path(id): Path<i64>, Query(q): Query<InLibrary>) -> Response {
+    match crate::scan::folder_counts(&state.db.lock(), id, &q.path) {
+        Ok((songs, marked, listed)) => Json(json!({ "songs": songs, "marked": marked, "listed": listed })).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+/// The folders inside a folder of a library (never outside it), for
+/// choosing one to scan again.
+async fn library_subfolders(AxState(state): AxState<State>, Path(id): Path<i64>, Query(q): Query<InLibrary>) -> Response {
+    let rel = q.path.trim_matches('/').to_string();
+    if rel.split('/').any(|part| part == ".." || part == ".") {
+        return refuse(StatusCode::BAD_REQUEST, "that is not a folder of the library");
+    }
+    let Ok(Some(lib)) = library::get(&state.db.lock(), id) else {
+        return refuse(StatusCode::NOT_FOUND, "no such library");
+    };
+    let abs = lib.path.join(&rel);
+    match tokio::task::spawn_blocking(move || library::subfolders(&abs)).await {
+        Ok(Ok(folders)) => {
+            let parent = (!rel.is_empty()).then(|| rel.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_string()));
+            Json(json!({ "path": rel, "parent": parent, "folders": folders })).into_response()
+        }
+        Ok(Err(e)) => refuse(StatusCode::NOT_FOUND, &format!("{e:#}")),
+        Err(e) => failed(&anyhow::anyhow!("{e}")),
+    }
 }
 
 async fn scan_stop(AxState(state): AxState<State>) -> StatusCode {

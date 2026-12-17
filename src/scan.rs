@@ -30,6 +30,11 @@ use crate::db;
 pub struct Progress {
     pub running: bool,
     pub full: bool,
+    /// The one folder being scanned again (or forgotten and scanned again);
+    /// empty for a whole scan.
+    pub scope: String,
+    /// Songs forgotten before the folder was scanned again.
+    pub forgotten: u64,
     pub library: String,
     pub started: Option<i64>,
     pub finished: Option<i64>,
@@ -57,6 +62,73 @@ pub struct Progress {
     /// Songs whose chapters were looked for, and those that have some.
     pub chapters_checked: u64,
     pub with_chapters: u64,
+}
+
+/// Whether a folder is `scope` or inside it ("" is the whole library).
+fn within(folder: &str, scope: &str) -> bool {
+    scope.is_empty() || folder == scope || folder.strip_prefix(scope).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// SQL for "this folder or one inside it", given ?2 = the folder and
+/// ?3 = the folder with a slash (no LIKE: names may hold % or _).
+const WITHIN: &str = "(?2 = '' OR folder = ?2 OR substr(folder, 1, length(?3)) = ?3)";
+
+/// Marks the folder's songs and folders as changed, so the next look reads
+/// every file again.
+fn stale(conn: &Connection, library_id: i64, folder: &str) -> Result<()> {
+    let slash = format!("{folder}/");
+    db::atomic(conn, || -> Result<()> {
+        conn.execute(&format!("UPDATE tracks SET mtime = -1 WHERE library_id = ?1 AND {WITHIN}"), params![library_id, folder, slash])?;
+        conn.execute(
+            &format!("UPDATE folders SET mtime = -1 WHERE library_id = ?1 AND {}", WITHIN.replace("folder", "path")),
+            params![library_id, folder, slash],
+        )?;
+        Ok(())
+    })
+}
+
+/// How many songs are in a folder of a library (and its folders), and how
+/// many of those someone rated, loved, played or put in a playlist.
+pub fn folder_counts(conn: &Connection, library_id: i64, folder: &str) -> Result<(i64, i64, i64)> {
+    let folder = folder.trim_matches('/');
+    let slash = format!("{folder}/");
+    let songs = conn.query_row(&format!("SELECT count(*) FROM tracks WHERE library_id = ?1 AND {WITHIN}"), params![library_id, folder, slash], |r| {
+        r.get(0)
+    })?;
+    let marked = conn.query_row(
+        &format!(
+            "SELECT count(DISTINCT t.id) FROM tracks t JOIN user_tracks u ON u.track_id = t.id
+             WHERE t.library_id = ?1 AND {} AND (u.rating > 0 OR u.starred IS NOT NULL OR u.plays > 0)",
+            WITHIN.replace("folder", "t.folder")
+        ),
+        params![library_id, folder, slash],
+        |r| r.get(0),
+    )?;
+    let listed = conn.query_row(
+        &format!(
+            "SELECT count(DISTINCT t.id) FROM tracks t JOIN playlist_items i ON i.track_id = t.id WHERE t.library_id = ?1 AND {}",
+            WITHIN.replace("folder", "t.folder")
+        ),
+        params![library_id, folder, slash],
+        |r| r.get(0),
+    )?;
+    Ok((songs, marked, listed))
+}
+
+/// Takes a folder's songs (and its folders') out of Aoede: their plays,
+/// ratings and playlist places go with them. The files are not touched.
+pub fn forget_folder(conn: &Connection, library_id: i64, folder: &str) -> Result<usize> {
+    let folder = folder.trim_matches('/');
+    let slash = format!("{folder}/");
+    db::atomic(conn, || -> Result<usize> {
+        let n = conn.execute(&format!("DELETE FROM tracks WHERE library_id = ?1 AND {WITHIN}"), params![library_id, folder, slash])?;
+        conn.execute(&format!("DELETE FROM leftovers WHERE library_id = ?1 AND {WITHIN}"), params![library_id, folder, slash])?;
+        conn.execute(
+            &format!("DELETE FROM folders WHERE library_id = ?1 AND {}", WITHIN.replace("folder", "path")),
+            params![library_id, folder, slash],
+        )?;
+        Ok(n)
+    })
 }
 
 /// One scanner at a time, across the server and the command line.
@@ -119,6 +191,61 @@ impl Scanner {
                 }
                 self.update(|p| p.library.clone_from(&lib.name));
                 self.waveforms(&conn, lib)?;
+            }
+            Ok(())
+        })();
+        let stopped = self.stopping();
+        self.update(|p| {
+            p.running = false;
+            p.finished = Some(db::now());
+            p.current.clear();
+            p.stopped = stopped;
+            p.error = result.as_ref().err().map(|e| format!("{e:#}"));
+        });
+        result
+    }
+
+    /// Reads every file in one folder of a library (and its folders) again,
+    /// whatever its size and time, as a scan would: songs keep who they are,
+    /// with their plays, ratings and playlist places. With `forget`, the
+    /// folder's songs are first taken out of Aoede (their plays, ratings and
+    /// playlist places with them), so they come back as new. The files are
+    /// only read.
+    pub fn run_folder(&self, db_path: &Path, data: &Path, library_id: i64, folder: &str, forget: bool) -> Result<()> {
+        let folder = folder.trim_matches('/').to_string();
+        let _lock = match lock(data) {
+            Ok(l) => l,
+            Err(e) => {
+                self.update(|p| {
+                    p.running = false;
+                    p.error = Some(format!("{e:#}"));
+                });
+                return Err(e);
+            }
+        };
+        self.stop.store(false, Ordering::Relaxed);
+        *self.progress.lock() =
+            Progress { running: true, full: true, scope: folder.clone(), started: Some(db::now()), ..Progress::default() };
+        let result = (|| {
+            let conn = db::open(db_path)?;
+            let lib = library::get(&conn, library_id)?.context("no such library")?;
+            self.update(|p| p.library.clone_from(&lib.name));
+            let abs = lib.path.join(&folder);
+            if !abs.is_dir() {
+                bail!("{} is not a folder of {}; nothing was changed", if folder.is_empty() { "its root" } else { &folder }, lib.name);
+            }
+            if forget {
+                let n = forget_folder(&conn, lib.id, &folder)?;
+                self.update(|p| p.forgotten = n as u64);
+            } else {
+                stale(&conn, lib.id, &folder)?;
+            }
+            self.walk(&conn, &lib, false, &folder)?;
+            if !self.stopping() {
+                self.chapters(&conn, &lib, false)?;
+            }
+            if lib.waveforms && !self.stopping() {
+                self.waveforms(&conn, &lib)?;
             }
             Ok(())
         })();
@@ -207,6 +334,11 @@ impl Scanner {
     }
 
     fn library(&self, conn: &Connection, lib: &Library, full: bool) -> Result<()> {
+        self.walk(conn, lib, full, "")
+    }
+
+    /// Scans a library, or only `scope` (a folder in it, and its folders).
+    fn walk(&self, conn: &Connection, lib: &Library, full: bool, scope: &str) -> Result<()> {
         let root = &lib.path;
         // A share that is not mounted looks like an empty folder. Never take
         // that as "every file was deleted".
@@ -225,7 +357,7 @@ impl Scanner {
             stmt.query_map([lib.id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
         };
         let mut seen: HashSet<String> = HashSet::new();
-        let mut stack = vec![String::new()];
+        let mut stack = vec![scope.to_string()];
         while let Some(rel) = stack.pop() {
             if self.stopping() {
                 return Ok(());
@@ -275,7 +407,7 @@ impl Scanner {
             seen.insert(rel);
         }
         // Folders that are gone (or now skipped): their tracks are missing.
-        let gone: Vec<String> = folders.keys().filter(|f| !seen.contains(*f)).cloned().collect();
+        let gone: Vec<String> = folders.keys().filter(|f| within(f, scope) && !seen.contains(*f)).cloned().collect();
         for folder in gone {
             db::atomic(conn, || -> Result<()> {
                 let n = conn.execute(
@@ -289,7 +421,9 @@ impl Scanner {
                 Ok(())
             })?;
         }
-        conn.execute("UPDATE libraries SET last_scan = ?1 WHERE id = ?2", params![db::now(), lib.id])?;
+        if scope.is_empty() {
+            conn.execute("UPDATE libraries SET last_scan = ?1 WHERE id = ?2", params![db::now(), lib.id])?;
+        }
         Ok(())
     }
 

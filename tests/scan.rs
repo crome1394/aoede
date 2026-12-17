@@ -1370,3 +1370,47 @@ fn an_album_is_looked_up_and_its_details_written() {
     assert_eq!((m.mb_album_id.as_deref(), m.mb_recording_id.as_deref()), (Some(RIGHT), Some("bbbbbbbb-0000-0000-0000-000000000002")));
     assert_eq!(lab.field(ids[1], "mb_album_id"), RIGHT, "indexed with its MusicBrainz ids");
 }
+
+#[test]
+fn one_folder_is_read_again_or_forgotten_and_read_again() {
+    use aoede::{scan, stats};
+    let Some(lab) = Lab::new("folder") else { return };
+    lab.make("Rock/A/01.mp3", 440, &[("title", "One")]);
+    lab.make("Rock/A/CD 2/01.mp3", 460, &[("title", "One, Disc Two")]);
+    lab.make("Rock/AB/01.mp3", 480, &[("title", "Not inside Rock/A")]);
+    lab.make("Pop/B/01.mp3", 550, &[("title", "Two")]);
+    let conn = db::open(&lab.db()).unwrap();
+    let lib = library::add(&conn, "Music", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let (one, deep, ab, two) = (lab.id_of("Rock/A/01.mp3").unwrap(), lab.id_of("Rock/A/CD 2/01.mp3").unwrap(), lab.id_of("Rock/AB/01.mp3").unwrap(), lab.id_of("Pop/B/01.mp3").unwrap());
+    stats::rate(&conn, 1, &[one], 5).unwrap();
+    assert_eq!(scan::folder_counts(&conn, lib.id, "Rock/A").unwrap(), (2, 1, 0), "Rock/A and its CD 2; not Rock/AB");
+    // The index out of step with the files, as after an edit elsewhere
+    // that kept the size and time.
+    for id in [one, deep, ab, two] {
+        conn.execute("UPDATE tracks SET title = 'stale' WHERE id = ?1", [id]).unwrap();
+    }
+    let scanner = Scanner::default();
+    scanner.run_folder(&lab.db(), &lab.dir, lib.id, "Rock/A", false).unwrap();
+    assert_eq!((lab.field(one, "title"), lab.field(deep, "title")), ("One".into(), "One, Disc Two".into()), "every file in the folder read again");
+    assert_eq!((lab.field(ab, "title"), lab.field(two, "title")), ("stale".into(), "stale".into()), "nothing outside it");
+    assert_eq!(lab.id_of("Rock/A/01.mp3"), Some(one), "the same song");
+    let rating: i64 = conn.query_row("SELECT rating FROM user_tracks WHERE track_id = ?1", [one], |r| r.get(0)).unwrap();
+    assert_eq!(rating, 5, "with its rating");
+    assert_eq!(scanner.progress.lock().scope, "Rock/A");
+
+    // Forgotten, then read again: new songs, the rating gone, the files there.
+    scanner.run_folder(&lab.db(), &lab.dir, lib.id, "Rock/A", true).unwrap();
+    assert_eq!(scanner.progress.lock().forgotten, 2);
+    let again = lab.id_of("Rock/A/01.mp3").unwrap();
+    assert_ne!(again, one, "a new song");
+    let rated: i64 = conn.query_row("SELECT count(*) FROM user_tracks WHERE track_id = ?1 AND rating > 0", [again], |r| r.get(0)).unwrap();
+    assert_eq!(rated, 0);
+    assert!(lab.music.join("Rock/A/01.mp3").exists() && lab.music.join("Rock/A/CD 2/01.mp3").exists(), "the files are not touched");
+    assert_eq!(lab.id_of("Pop/B/01.mp3"), Some(two));
+    assert_eq!(lab.id_of("Rock/AB/01.mp3"), Some(ab));
+
+    // A folder that is not there: refused, nothing forgotten.
+    assert!(scanner.run_folder(&lab.db(), &lab.dir, lib.id, "Rock/Nope", true).is_err());
+    assert_eq!(scan::folder_counts(&conn, lib.id, "").unwrap().0, 4);
+}

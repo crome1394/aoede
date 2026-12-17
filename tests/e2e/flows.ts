@@ -1257,6 +1257,35 @@ await q.keyboard.press("Escape");
 await q.screenshot({ path: `${OUT}/listener.png` });
 await other.close();
 
+// One folder read again, then forgotten and read again; the files stay.
+await p.keyboard.press("Escape").catch(() => {});
+await p.evaluate(() => (document.querySelector('[data-page="libraries"]') as HTMLElement).click());
+await sleep(600);
+await libButton("Music", "Scan a folder…");
+const intoRescan = async (name: string) => {
+  await p.waitForFunction((name) => [...document.querySelectorAll("#rescan-subs button")].some((b) => b.textContent === `📁 ${name}`), { timeout: 5000 }, name);
+  await p.evaluate((name) => ([...document.querySelectorAll("#rescan-subs button")].find((b) => b.textContent === `📁 ${name}`) as HTMLElement).click(), name);
+  await p.waitForFunction((name) => document.getElementById("rescan-here")!.textContent!.endsWith(`/${name}`), { timeout: 5000 }, name);
+};
+await intoRescan("Tron");
+await p.waitForFunction(() => /2 songs here/.test(document.getElementById("rescan-counts")!.textContent!), { timeout: 5000 }).catch(() => {});
+check("Scan a folder… says what is in it", /2 songs here/.test(await text("#rescan-counts")), await text("#rescan-counts"));
+await shot("rescan");
+await p.click("#rescan-read");
+await p.waitForFunction(() => /Last scan, of “Tron”/.test(document.getElementById("progress")!.textContent!), { timeout: 15000 }).catch(() => {});
+check("the folder is read again", /Last scan, of “Tron” in Music/.test(await text("#progress")) && /2 read/.test(await text("#progress")), await text("#progress"));
+await libButton("Music", "Scan a folder…");
+await intoRescan("Tron");
+await intoRescan("CD2");
+await p.waitForFunction(() => /1 song here/.test(document.getElementById("rescan-counts")!.textContent!), { timeout: 5000 }).catch(() => {});
+await p.click("#rescan-forget");
+await p.waitForSelector("#ask[open]", { timeout: 5000 });
+check("forgetting asks first, saying the files stay", /Forget the 1 song in “Tron\/CD2”/.test(await text("#ask")) && /files are not touched/.test(await text("#ask")), await text("#ask"));
+await p.click("#ask-ok");
+await p.waitForFunction(() => /forgot 1 song/.test(document.getElementById("progress")!.textContent!) && /Last scan/.test(document.getElementById("progress")!.textContent!), { timeout: 15000 }).catch(() => {});
+check("forgotten and read again, as new", /forgot 1 song, then .*1 new/.test(await text("#progress")), await text("#progress"));
+await shot("rescan-done");
+
 // Dark mode.
 await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
 await p.evaluate(() => (document.querySelector('.side li') as HTMLElement).click());

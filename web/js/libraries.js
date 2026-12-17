@@ -1,7 +1,7 @@
 // The Libraries & scans page.
 
 import * as who from './me.js';
-import { api, el, n } from './api.js';
+import { api, count, el, n } from './api.js';
 import { confirmBox } from './playlists.js';
 
 const $ = (id) => document.getElementById(id);
@@ -46,6 +46,9 @@ let editing = null; // the library being changed; null when adding one
 let here = '/';     // the folder the picker shows
 
 function actions(l) {
+  const again = el('button', { type: 'button', class: 'quiet', text: 'Scan a folder…', title: 'Read one folder of this library again, or forget it and read it again' });
+  again.addEventListener('click', () => openRescan(l));
+  if (!who.may('admin')) return el('td', { class: 'actions' }, again);
   const change = el('button', { type: 'button', class: 'quiet', text: 'Change…' });
   change.addEventListener('click', () => openForm(l));
   const remove = el('button', { type: 'button', class: 'quiet', text: 'Remove…' });
@@ -65,7 +68,70 @@ function actions(l) {
     await showLibraries();
     afterScan();
   });
-  return el('td', { class: 'actions' }, change, remove);
+  return el('td', { class: 'actions' }, again, change, remove);
+}
+
+// ---- Scanning one folder again (whoever may fix the library) ---------------
+
+let rescanning = null; // { library, path }
+
+async function rescanBrowse(path) {
+  const l = rescanning.library;
+  try {
+    const got = await api(`libraries/${l.id}/subfolders?path=${encodeURIComponent(path)}`);
+    rescanning.path = got.path;
+    $('rescan-here').textContent = `${l.path.replace(/\/$/, '')}${got.path ? `/${got.path}` : ''}`;
+    $('rescan-up').disabled = got.parent == null;
+    $('rescan-up').onclick = () => got.parent != null && rescanBrowse(got.parent);
+    $('rescan-subs').replaceChildren(...got.folders.map((name) => {
+      const b = el('button', { type: 'button', text: `📁 ${name}` });
+      b.addEventListener('click', () => rescanBrowse(got.path ? `${got.path}/${name}` : name));
+      return el('li', {}, b);
+    }));
+    if (!got.folders.length) $('rescan-subs').append(el('li', { class: 'muted small', text: 'No folders in here.' }));
+    $('rescan-msg').textContent = '';
+    const c = await api(`libraries/${l.id}/counts?path=${encodeURIComponent(got.path)}`);
+    if (rescanning?.path !== got.path) return;
+    rescanning.counts = c;
+    $('rescan-counts').textContent = `${count(c.songs, 'song')} here`
+      + (c.songs ? `; ${n(c.marked)} rated, loved or played; ${n(c.listed)} in playlists.` : '.');
+  } catch (e) {
+    $('rescan-msg').textContent = e.message;
+  }
+}
+
+function openRescan(l) {
+  closeForm();
+  rescanning = { library: l, path: '' };
+  $('rescan-title').textContent = `Scan a folder of ${l.name}`;
+  $('rescan-form').hidden = false;
+  rescanBrowse('');
+  $('rescan-form').scrollIntoView({ block: 'nearest' });
+}
+
+function closeRescan() {
+  $('rescan-form').hidden = true;
+  rescanning = null;
+}
+
+async function rescan(forget) {
+  const { library: l, path, counts } = rescanning;
+  const where = path ? `“${path}”` : `all of ${l.name}`;
+  if (forget) {
+    const ok = await confirmBox(`Forget the ${count(counts?.songs ?? 0, 'song')} in ${where}, then read them again?`, 'Forget and read again', {
+      note: `${counts?.marked ? `${n(counts.marked)} of them have plays, ratings or loved marks, and ${n(counts.listed)} are in playlists: those go, for everyone. ` : ''}The files are not touched; the songs come back as new.`,
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  try {
+    await api(`libraries/${l.id}/rescan`, { method: 'POST', body: JSON.stringify({ path, forget }) });
+  } catch (e) {
+    $('rescan-msg').textContent = e.message;
+    return;
+  }
+  closeRescan();
+  watchScan();
 }
 
 const inside = (path, root) => path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`);
@@ -175,7 +241,7 @@ async function showLibraries() {
       cell(when(l.last_scan)),
       waveSwitch(l),
     );
-    if (who.may('admin')) tr.append(actions(l));
+    if (who.may('fix_library')) tr.append(actions(l));
     return tr;
   }));
   $('libraries').hidden = list.length === 0;
@@ -191,10 +257,12 @@ function describe(p) {
     ? `; waveforms ${n(p.waves_done)} of ${n(p.waves_total)}${p.waves_failed ? ` (${n(p.waves_failed)} could not be measured)` : ''}`
     : '';
   if (p.running && p.waves_total) return `Waveforms for ${p.library}: ${n(p.waves_done)} of ${n(p.waves_total)}${p.current ? ` (${p.current})` : ''}`;
-  if (p.running) return `${p.full ? 'Full scan' : 'Scanning'} ${p.library}… ${counts}${p.current ? ` (${p.current})` : ''}`;
+  const what = p.scope ? `“${p.scope}” in ${p.library}` : p.library;
+  const forgot = p.forgotten ? `forgot ${count(p.forgotten, 'song')}, then ` : '';
+  if (p.running) return `${p.scope ? 'Reading again' : p.full ? 'Full scan' : 'Scanning'} ${what}… ${forgot}${counts}${p.current ? ` (${p.current})` : ''}`;
   if (p.error) return `The scan stopped: ${p.error}`;
   if (!p.finished) return '';
-  return `${p.stopped ? 'Scan stopped' : 'Last scan'} (${when(p.finished)}, ${p.finished - p.started} s): ${counts}${waves}`;
+  return `${p.stopped ? 'Scan stopped' : p.scope ? `Last scan, of ${what}` : 'Last scan'} (${when(p.finished)}, ${p.finished - p.started} s): ${forgot}${counts}${waves}`;
 }
 
 let polling = false;
@@ -237,7 +305,10 @@ export function setup(onScanned) {
   $('scan').addEventListener('click', () => start(false));
   $('full').addEventListener('click', () => start(true));
   $('stop').addEventListener('click', () => api('scan/stop', { method: 'POST' }));
-  $('lib-new').addEventListener('click', () => openForm(null));
+  $('lib-new').addEventListener('click', () => { closeRescan(); openForm(null); });
+  $('rescan-read').addEventListener('click', () => rescan(false));
+  $('rescan-forget').addEventListener('click', () => rescan(true));
+  $('rescan-cancel').addEventListener('click', closeRescan);
   $('lib-cancel').addEventListener('click', closeForm);
   $('lib-form').addEventListener('submit', save);
   $('lib-use').addEventListener('click', () => { $('lib-path').value = here; browse(here); });
