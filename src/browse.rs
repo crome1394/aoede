@@ -2,6 +2,8 @@
 //! (genres, artists, albums) and search. Only playable tracks (status
 //! `ok`) are shown; missing and unreadable ones belong to library health.
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, params_from_iter};
@@ -296,6 +298,28 @@ pub struct Columns {
     pub genres: Vec<Entry>,
     pub artists: Vec<Entry>,
     pub albums: Vec<Album>,
+}
+
+/// Every genre in the libraries, each once: spellings that differ only in
+/// case ("rock", "Rock") are one, under the spelling most songs have. For
+/// choosing a genre while editing, so the same one is used again.
+pub fn genres(conn: &Connection) -> Result<Vec<Entry>> {
+    let mut stmt = conn.prepare(
+        "SELECT trim(genre), count(*) FROM tracks WHERE status = 'ok' AND trim(coalesce(genre, '')) != '' GROUP BY trim(genre)",
+    )?;
+    let mut by_key: HashMap<String, (String, i64, i64)> = HashMap::new(); // key -> (spelling, its songs, all songs)
+    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        let (name, n) = row?;
+        let e = by_key.entry(name.to_lowercase()).or_insert_with(|| (name.clone(), 0, 0));
+        if n > e.1 {
+            e.0 = name;
+            e.1 = n;
+        }
+        e.2 += n;
+    }
+    let mut out: Vec<Entry> = by_key.into_values().map(|(name, _, tracks)| Entry { name, tracks, guessed: false }).collect();
+    out.sort_by_key(|e| e.name.to_lowercase());
+    Ok(out)
 }
 
 /// The column browser: genres (filtered by search), artists (by genre too)

@@ -34,6 +34,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/libraries/{id}/subfolders", get(library_subfolders).layer(from_fn(need_fix_library)))
         .route("/tracks", get(tracks))
         .route("/browse", get(columns))
+        .route("/genres", get(genres))
         .route("/albums", get(albums))
         .route("/art/{track}", get(art))
         .route("/tracks/ids", get(track_ids))
@@ -162,6 +163,14 @@ fn failed(e: &anyhow::Error) -> Response {
 async fn health(AxState(state): AxState<State>) -> Json<Value> {
     let schema = db::schema_version(&state.db.lock()).unwrap_or(-1);
     Json(json!({ "name": "aoede", "version": env!("CARGO_PKG_VERSION"), "schema": schema }))
+}
+
+/// Every genre, once each, for the genre box when editing.
+async fn genres(AxState(state): AxState<State>) -> Response {
+    match browse::genres(&state.db.lock()) {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => failed(&e),
+    }
 }
 
 /// Every library, each saying whether the one asking has hidden it.
