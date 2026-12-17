@@ -4,6 +4,7 @@
 
 import { api, count, el } from './api.js';
 import { runPlan } from './inbox.js';
+import * as genre from './genre.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -26,11 +27,13 @@ let fields = {};
 let touched = new Set();
 let after = () => {};
 
-function input(f) {
+async function input(f) {
   const info = fields[f.key] ?? { value: null };
   const mixed = !!info.mixed;
   let i;
-  if (f.check) {
+  if (f.key === 'genre') {
+    i = await genre.picker(mixed ? '' : info.value, { mixed });
+  } else if (f.check) {
     i = el('input', { type: 'checkbox', checked: !mixed && !!info.value });
     i.indeterminate = mixed;
   } else {
@@ -39,7 +42,7 @@ function input(f) {
   i.dataset.field = f.key;
   i.addEventListener(f.check ? 'change' : 'input', () => {
     // Emptying a Mixed field again: left as each song has it.
-    if (!f.check && mixed && i.value.trim() === '') touched.delete(f.key);
+    if (!f.check && mixed && (i.keep ?? i.value.trim() === '')) touched.delete(f.key);
     else touched.add(f.key);
     i.closest('.field').classList.toggle('changed', touched.has(f.key));
     $('multi-msg').textContent = touched.size ? `${count(touched.size, 'field')} to change` : '';
@@ -60,7 +63,7 @@ export async function open(songIds, done = () => {}) {
   try {
     const s = await api('tags/summary', { method: 'POST', body: JSON.stringify({ tracks: ids }) });
     fields = s.fields;
-    $('multi-form').replaceChildren(...FIELDS.map(input));
+    $('multi-form').replaceChildren(...await Promise.all(FIELDS.map(input)));
     $('multi-form').querySelector('input')?.focus();
   } catch (e) {
     $('multi-msg').textContent = `Could not read them: ${e.message}`;
@@ -87,6 +90,7 @@ function save() {
     done: (k) => `Wrote the new details into ${count(k, 'file')}.`,
     after: (plan, last) => {
       if (last?.steps.some((st) => st.status === 'done')) {
+        genre.forget();
         $('multi').close();
         after(plan, last);
       }

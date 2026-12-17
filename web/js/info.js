@@ -7,6 +7,7 @@ import { api, count, duration, el, query } from './api.js';
 import * as who from './me.js';
 import { runPlan, undoEdit } from './inbox.js';
 import * as lookup from './lookup.js';
+import * as genre from './genre.js';
 import { tabs } from './tabs.js';
 import * as marks from './marks.js';
 import * as player from './player.js';
@@ -183,6 +184,17 @@ function editForm(t) {
       i.addEventListener('input', () => { i.classList.remove('guessed'); i.removeAttribute('title'); }, { once: true });
     }
     inputs[f.key] = i;
+    // The genre: a box of the library's genres, once they are known (the
+    // text box stands in until then).
+    if (f.key === 'genre') {
+      genre.picker(t.genre).then((box) => {
+        if (!i.isConnected || touched.has('genre')) return;
+        box.dataset.field = f.key;
+        box.addEventListener('input', () => touched.add(f.key));
+        i.replaceWith(box);
+        inputs[f.key] = box;
+      });
+    }
     return i;
   };
   const row = (f) => el('label', { class: `field${f.wide ? ' wide' : ''}` }, el('span', { text: f.label }), input(f));
@@ -260,6 +272,7 @@ function refocus() {
 
 /// After an edit: a note in the window's foot, with Undo.
 function saved(plan, written) {
+  genre.forget();
   const undo = el('button', { type: 'button', class: 'quiet', text: 'Undo…' });
   undo.addEventListener('click', () => undoEdit(plan.id, () => { hooks.changed(); if (showing != null) show(showing).then(refocus); }));
   $('info-note').replaceChildren(`✓ Saved to ${count(written, 'file')}${written < plan.steps.length ? ` of ${plan.steps.length}` : ''}. `, undo);

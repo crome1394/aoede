@@ -513,3 +513,6 @@ dialog.multi { width: min(44rem, 94vw); height: min(36rem, 90vh); }
 .info-edit input::placeholder { font-style: italic; }
 .info-edit .field.changed > span::after { content: " ●"; color: var(--accent); }
 .tl-body:focus .tl-row.cur:not(.sel) { outline: 1px dashed var(--accent); outline-offset: -1px; }
+.genre-pick { display: flex; gap: .4rem; min-width: 0; }
+.genre-pick select { min-width: 0; flex: 1; }
+.genre-pick input { min-width: 0; flex: 1; }

@@ -519,6 +519,8 @@ await p.waitForSelector('#multi-form [data-field="artist"]', { timeout: 5000 });
 const multiFields = await p.$$eval("#multi-form input[data-field]", (is) => Object.fromEntries(is.map((i) => [(i as HTMLInputElement).dataset.field, (i as HTMLInputElement).value || (i as HTMLInputElement).placeholder])));
 check("I with two chosen edits them together, showing what they share", (await text("#multi-title")) === "Edit 2 songs" && multiFields.artist === "Daft Punk" && multiFields.year === "2010" && multiFields.disc_no === "Mixed", multiFields);
 await shot("multi-edit");
+const multiGenre = await p.$eval('#multi-form [data-field="genre"] select', (s) => ({ value: (s as HTMLSelectElement).selectedOptions[0].textContent, all: [...(s as HTMLSelectElement).options].map((o) => o.textContent) }));
+check("the genre is a box of the library's genres, each once", multiGenre.value === "Soundtrack" && multiGenre.all.includes("Pop") && multiGenre.all.includes("Rock") && multiGenre.all.at(-1) === "New genre…" && new Set(multiGenre.all).size === multiGenre.all.length, multiGenre);
 await p.click('#multi-form [data-field="composer"]');
 await p.keyboard.type("Joseph Trapanese");
 await p.click("#multi-save");
@@ -556,8 +558,16 @@ await p.waitForFunction(() => !document.getElementById("info")!.classList.contai
 await p.click("#info-edit");
 await p.waitForSelector("#info-details form.info-edit", { timeout: 5000 });
 const guessedInputs = await p.$$eval("#info-details form.info-edit input[data-field]", (is) => Object.fromEntries(is.map((i) => [(i as HTMLInputElement).dataset.field, `${(i as HTMLInputElement).value}${i.classList.contains("guessed") ? " (guessed)" : ""}`])));
-check("the editor offers guessed names for empty tags", guessedInputs.title === "The best of Forever Hardcore part 1 (guessed)" && guessedInputs.artist === "DJ Scorch (guessed)" && guessedInputs.composer === "" && guessedInputs.genre === "", guessedInputs);
+check("the editor offers guessed names for empty tags", guessedInputs.title === "The best of Forever Hardcore part 1 (guessed)" && guessedInputs.artist === "DJ Scorch (guessed)" && guessedInputs.composer === "" && (guessedInputs.genre ?? "") === "", guessedInputs);
 await shot("edit-guessed");
+// A new genre typed in another case is the library's own spelling.
+await p.waitForSelector('#info-details [data-field="genre"] select', { timeout: 5000 });
+await p.select('#info-details [data-field="genre"] select', "\u0000new");
+await p.waitForFunction(() => document.activeElement?.matches('#info-details [data-field="genre"] input'), { timeout: 2000 }).catch(() => {});
+await p.keyboard.type("pop");
+const typedGenre = await p.$eval('#info-details [data-field="genre"]', (b) => (b as unknown as { value: string }).value);
+check("New genre… typed as “pop” is saved as the library's “Pop”", typedGenre === "Pop", typedGenre);
+await shot("edit-genre");
 await p.keyboard.press("Escape");
 await p.focus("#q");
 await p.keyboard.press("Escape");
