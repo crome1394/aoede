@@ -17,6 +17,23 @@ const browser = await puppeteer.launch({
   args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
 });
 const p = await browser.newPage();
+// Notes when each audio element ends and starts playing, to time the gap
+// between songs (the player's elements are not in the page).
+await p.evaluateOnNewDocument(() => {
+  const w = window as any;
+  w.__sound = [];
+  const seen = new WeakSet();
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () {
+    if (!seen.has(this)) {
+      seen.add(this);
+      for (const type of ["ended", "playing"]) {
+        this.addEventListener(type, () => w.__sound.push({ type, at: performance.now(), src: this.currentSrc }));
+      }
+    }
+    return play.call(this);
+  };
+});
 p.on("pageerror", (e) => { console.log("PAGEERROR:", e.message); failed++; });
 p.on("console", (m) => {
   // Albums without a picture answer 404 by design.
@@ -189,6 +206,22 @@ check("the view is queued in order", queued.length === 3 && queued[0] === np.tit
 await p.keyboard.press("]");
 await sleep(1500);
 check("] plays the next song", (await playing()).title === queued[1], await playing());
+// Gapless: near its end the next song is ready, and starts as this one ends.
+await p.evaluate(() => { (window as any).__sound.length = 0; });
+const songBefore = (await playing()).title;
+await p.evaluate(() => {
+  const s = document.getElementById("np-seek") as HTMLInputElement;
+  s.value = String(Number(s.max) - 3);
+  s.dispatchEvent(new Event("change"));
+});
+await p.waitForFunction((t) => document.getElementById("np-title")!.textContent !== t, { timeout: 10000 }, songBefore).catch(() => {});
+await sleep(500);
+const handover = await p.evaluate(() => (window as any).__sound as { type: string; at: number; src: string }[]);
+const ended = handover.find((e) => e.type === "ended");
+const started = ended && handover.find((e) => e.type === "playing" && e.at >= ended.at - 50 && e.src !== ended.src);
+const gap = ended && started ? Math.round(started.at - ended.at) : null;
+console.log(`     (gap between songs: ${gap} ms)`);
+check("the next song starts as the last ends (gapless)", (await playing()).title === queued[2] && gap != null && gap < 60, [await playing(), handover]);
 await p.keyboard.press("]");
 await sleep(1500);
 await p.keyboard.down("Shift");

@@ -6,15 +6,20 @@
 // stream cannot be jumped about in, so seeking asks for a new stream that
 // starts at the chosen time (`?start=`), and `offset` remembers where
 // that stream began.
+//
+// Gapless: near the end of a song the next one is fetched into a second
+// audio element (sound.js) and starts the moment this one ends; the two
+// then swap roles. Volume levelling sets each element's gain from the
+// song's ReplayGain (from its tags or Aoede's own measuring).
 
 import { api, duration, el, reveal } from './api.js';
 import * as marks from './marks.js';
 import * as visual from './visual.js';
 import { menu, at as menuAt } from './menu.js';
+import * as sound from './sound.js';
 
 const $ = (id) => document.getElementById(id);
-const audio = new Audio();
-audio.preload = 'auto';
+let [audio, spare] = sound.elements; // playing, and getting the next song ready
 
 const prefs = JSON.parse(localStorage.getItem('aoede.player') || '{}');
 const savePrefs = () => localStorage.setItem('aoede.player', JSON.stringify(prefs));
@@ -27,8 +32,8 @@ prefs.muted ??= false;
 prefs.visual ??= 'off'; // see visual.STYLES
 prefs.visualPlace ??= 'behind';
 prefs.timeLeft ??= false; // the right-hand time: the length, or what is left
-audio.muted = prefs.muted;  // every song as 128 kbit/s Opus, for slow or metered connections
-audio.volume = prefs.volume;
+prefs.level ??= 'auto'; // volume levelling: auto | album | track | off
+sound.setVolume(prefs.volume, prefs.muted);
 
 let queue = [];        // track ids, in play order
 let unshuffled = null; // the order before shuffling, while shuffle is on
@@ -58,7 +63,49 @@ export const visualizer = () => ({ style: prefs.visual, place: prefs.visualPlace
 export function setVisualizer(style, place = prefs.visualPlace) {
   Object.assign(prefs, { visual: style, visualPlace: place });
   savePrefs();
+  if (style !== 'off' && loaded) {
+    sound.connect();
+    sound.resume();
+  }
   visual.set(style, place);
+}
+
+// ---- Volume levelling ----------------------------------------------------
+
+export const LEVELLING = [['auto', 'Automatic'], ['album', 'Album'], ['track', 'Song'], ['off', 'Off']];
+export const levelling = () => prefs.level;
+export function setLevelling(mode) {
+  prefs.level = mode;
+  savePrefs();
+  if (mode !== 'off' && loaded) {
+    sound.connect();
+    sound.resume();
+  }
+  if (track) sound.setLevel(audio, factor(track.gain));
+  if (ready) sound.setLevel(spare, factor(ready.info.gain));
+}
+
+/// How much to turn a song up or down: its album's gain (keeping an
+/// album's quiet songs quiet) or its own; Automatic uses the album's
+/// unless shuffling. Never so far up that its loudest moment clips.
+function factor(gain) {
+  if (!gain || prefs.level === 'off') return 1;
+  const album = prefs.level === 'album' || (prefs.level === 'auto' && !prefs.shuffle);
+  const db = album ? (gain.album ?? gain.track) : gain.track;
+  const peak = album ? (gain.album_peak ?? gain.track_peak) : gain.track_peak;
+  if (db == null) return 1;
+  let f = 10 ** (db / 20);
+  if (f > 1 && peak > 0) f = Math.max(1, Math.min(f, 1 / peak));
+  return Math.min(f, 4);
+}
+
+/// Something to say about the current song's level, for the info window.
+export function levelNote() {
+  if (!track?.gain?.source) return 'Not measured yet (Library health → Check for damage measures it)';
+  const f = factor(track.gain);
+  const db = 20 * Math.log10(f);
+  const how = track.gain.source === 'tags' ? 'from its ReplayGain tags' : 'measured by Aoede';
+  return prefs.level === 'off' ? `Off (${how})` : `${db >= 0 ? '+' : '−'}${Math.abs(db).toFixed(1)} dB, ${how}`;
 }
 
 function toggleTimeLeft() {
@@ -75,22 +122,24 @@ export function setSeekbar(kind) {
 }
 
 export function toggleMute() {
-  audio.muted = prefs.muted = !prefs.muted;
+  prefs.muted = !prefs.muted;
+  sound.setVolume(prefs.volume, prefs.muted);
   savePrefs();
   drawVolume();
 }
 
 function drawVolume() {
-  const v = Math.round(audio.volume * 100);
-  $('np-volume').value = audio.volume;
-  $('np-volume').title = audio.muted ? `Muted (volume ${v}%)` : `Volume ${v}%`;
-  $('np-mute').textContent = audio.muted || v === 0 ? '🔇' : v < 50 ? '🔉' : '🔊';
-  $('np-mute').title = audio.muted ? 'Unmute (M)' : 'Mute (M)';
+  const v = Math.round(prefs.volume * 100);
+  $('np-volume').value = prefs.volume;
+  $('np-volume').title = prefs.muted ? `Muted (volume ${v}%)` : `Volume ${v}%`;
+  $('np-mute').textContent = prefs.muted || v === 0 ? '🔇' : v < 50 ? '🔉' : '🔊';
+  $('np-mute').title = prefs.muted ? 'Unmute (M)' : 'Mute (M)';
 }
 
 function setVolume(v) {
-  audio.volume = prefs.volume = Math.round(Math.max(0, Math.min(1, v)) * 100) / 100;
-  if (audio.muted && v > 0) audio.muted = prefs.muted = false;
+  prefs.volume = Math.round(Math.max(0, Math.min(1, v)) * 100) / 100;
+  if (prefs.muted && v > 0) prefs.muted = false;
+  sound.setVolume(prefs.volume, prefs.muted);
   savePrefs();
   drawVolume();
 }
@@ -239,15 +288,19 @@ function endListen(skipped, keepalive = false) {
   listen = null;
 }
 
-async function load(index, startAt, play) {
+/// `prepared`: the song's details, when it was got ready ahead and is
+/// already playing (gapless).
+async function load(index, startAt, play, prepared = null) {
   const id = queue[index];
   if (id == null) return;
-  if (track?.resumes && loaded) remember(now());
-  endListen(true);
+  if (!prepared) {
+    if (track?.resumes && loaded) remember(now());
+    endListen(true);
+  }
   at = index;
-  let info;
+  let info = prepared;
   try {
-    info = await api(`play/${id}${prefs.saver ? '?quality=saver' : ''}`);
+    info ??= await api(`play/${id}${prefs.saver ? '?quality=saver' : ''}`);
   } catch (e) {
     const message = `This song is no longer in the library (${e.message}).`;
     // After a reload nothing plays by itself, not even the next song.
@@ -256,13 +309,14 @@ async function load(index, startAt, play) {
   if (queue[at] !== id) return; // something else was chosen meanwhile
   track = info.track;
   track.resumes = info.resumes;
+  track.gain = info.gain;
   converted = info.converted;
   url = info.url;
   chapters = info.chapters ?? [];
   chapterAt = null;
   loaded = false;
   // A mix starts where you stopped it, on whichever device.
-  const resumed = !startAt && info.resume_ms ? info.resume_ms / 1000 : 0;
+  const resumed = !startAt && !prepared && info.resume_ms ? info.resume_ms / 1000 : 0;
   if (resumed) {
     startAt = resumed;
     if (play) toast(`Carrying on from ${duration(info.resume_ms)}`, 'Start over', () => seek(0));
@@ -272,7 +326,8 @@ async function load(index, startAt, play) {
   drawQueue();
   loadWave(track.id);
   for (const f of listeners) f(track.id);
-  if (play) begin(startAt);
+  if (prepared) begin(0, true);
+  else if (play) begin(startAt);
   else {
     audio.removeAttribute('src');
     audio.load();
@@ -280,18 +335,27 @@ async function load(index, startAt, play) {
   }
 }
 
-/// Points the audio element at the song, from `t` seconds.
-function begin(t) {
+/// Points the audio element at the song, from `t` seconds; `started`:
+/// it is already playing (handed over from the spare element).
+function begin(t, started = false) {
   loaded = true;
   if (listen?.id !== track.id) listen = { id: track.id, play: null, heard: 0, last: null, told: 0, counted: false };
   listen.last = null;
+  if (prefs.level !== 'off' || prefs.visual !== 'off') sound.connect();
+  sound.resume();
+  sound.setLevel(audio, factor(track.gain));
+  if (started) {
+    offset = 0;
+    return;
+  }
   if (converted) {
     offset = t;
     audio.src = t > 0 ? `${url}${url.includes('?') ? '&' : '?'}start=${t.toFixed(3)}` : url;
   } else {
     offset = 0;
     audio.src = url;
-    if (t > 0) audio.addEventListener('loadedmetadata', () => { audio.currentTime = t; }, { once: true });
+    const a = audio;
+    if (t > 0) a.addEventListener('loadedmetadata', () => { a.currentTime = t; }, { once: true });
   }
   audio.play().catch((e) => { if (e.name !== 'AbortError') console.error(e); });
 }
@@ -329,9 +393,9 @@ export function next(auto = false) {
     const i = chapterIndex(place());
     if (i + 1 < chapters.length) return seek(chapters[i + 1].start_ms / 1000);
   }
-  if (auto && prefs.repeat === 'one') return load(at, 0, true);
-  if (at + 1 < queue.length) return load(at + 1, 0, true);
-  if (prefs.repeat === 'all' && queue.length) return load(0, 0, true);
+  const i = upcoming(auto);
+  if (i != null && handOver(i, !auto)) return;
+  if (i != null) return load(i, 0, true);
   if (auto) {
     // The end of the queue: stop on the last song, ready to play it again.
     audio.pause();
@@ -355,6 +419,56 @@ export function previous() {
   load(at - 1, 0, true);
 }
 
+/// The song that plays after this one: `auto`, when this one ends.
+function upcoming(auto = true) {
+  if (auto && prefs.repeat === 'one') return at;
+  if (at + 1 < queue.length) return at + 1;
+  if (prefs.repeat === 'all' && queue.length) return 0;
+  return null;
+}
+
+// ---- Gapless -------------------------------------------------------------
+
+let ready = null;     // { id, saver, info } once the spare element holds the next song
+let preparing = null; // the id being got ready
+
+/// Near the end of a song, gets the next one ready in the spare element.
+async function prepare() {
+  const i = upcoming();
+  const id = i == null ? null : queue[i];
+  if (id == null || !loaded || length() - now() > 20) return;
+  if ((ready?.id === id && ready.saver === prefs.saver) || preparing === id) return;
+  preparing = id;
+  try {
+    const info = await api(`play/${id}${prefs.saver ? '?quality=saver' : ''}`);
+    // A mix that carries on from where it stopped starts the ordinary way.
+    if (preparing !== id || info.resume_ms) return;
+    ready = { id, saver: prefs.saver, info };
+    spare.src = info.url;
+    spare.load();
+    sound.setLevel(spare, factor(info.gain));
+  } catch { /* it loads the ordinary way */ } finally {
+    if (preparing === id) preparing = null;
+  }
+}
+
+/// Starts the prepared song at queue index `i` at once, if it is ready.
+function handOver(i, skipped) {
+  const r = ready;
+  if (!r || queue[i] !== r.id || r.saver !== prefs.saver || spare.error || spare.readyState < 2) return false;
+  ready = null;
+  if (track?.resumes && loaded) remember(now());
+  endListen(skipped);
+  const old = audio;
+  old.pause();
+  [audio, spare] = [spare, audio];
+  audio.play().catch((e) => { if (e.name !== 'AbortError') console.error(e); });
+  old.removeAttribute('src');
+  old.load();
+  load(i, 0, true, r.info);
+  return true;
+}
+
 function failed(message) {
   failures += 1;
   toast(message);
@@ -363,23 +477,30 @@ function failed(message) {
   if (failures < 5) setTimeout(() => next(true), 1500);
 }
 
-audio.addEventListener('ended', () => {
+/// Events of the element playing; the spare's are its own business.
+const on = (type, f) => {
+  for (const a of sound.elements) a.addEventListener(type, (e) => { if (e.target === audio) f(e); });
+};
+on('ended', () => {
+  const i = upcoming();
+  if (i != null && handOver(i, false)) return;
   endListen(false);
   next(true);
 });
-audio.addEventListener('playing', () => { failures = 0; });
-audio.addEventListener('error', () => {
+on('playing', () => { failures = 0; });
+on('error', () => {
   if (!loaded || !audio.getAttribute('src')) return;
   loaded = false;
   failed(`Could not play “${track?.title ?? 'this song'}”.`);
 });
-audio.addEventListener('timeupdate', () => {
+on('timeupdate', () => {
   hear();
   drawTime();
+  if (!audio.paused) prepare();
   if (Date.now() - lastSaved > 15000) savePlace();
 });
 for (const e of ['play', 'pause']) {
-  audio.addEventListener(e, () => {
+  on(e, () => {
     drawControls();
     savePlace();
   });
@@ -686,7 +807,7 @@ export async function setup() {
   $('np-info').addEventListener('click', () => onInfo?.(track?.id));
   $('np-len').addEventListener('click', toggleTimeLeft);
   $('np-chapter').addEventListener('click', chooseChapter);
-  visual.attach(audio);
+  visual.attach(sound.elements, () => loaded && !audio.paused);
   visual.set(prefs.visual, prefs.visualPlace);
   $('np-love').addEventListener('click', () => {
     if (track) marks.love([track.id], !track.starred).catch((e) => toast(`Could not save that: ${e.message}`));
@@ -705,8 +826,8 @@ export async function setup() {
   vol.addEventListener('input', () => setVolume(Number(vol.value)));
   vol.addEventListener('wheel', (e) => {
     e.preventDefault();
-    setVolume(audio.volume + notches(e) * 0.05);
-    toast(`Volume ${Math.round(audio.volume * 100)}%`);
+    setVolume(prefs.volume + notches(e) * 0.05);
+    toast(`Volume ${Math.round(prefs.volume * 100)}%`);
   }, { passive: false });
   $('np-mute').addEventListener('click', toggleMute);
   drawVolume();

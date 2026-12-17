@@ -5,6 +5,7 @@
 import { api, duration, el } from './api.js';
 import { tabs } from './tabs.js';
 import * as marks from './marks.js';
+import * as player from './player.js';
 
 const $ = (id) => document.getElementById(id);
 let nav = null;  // { step(+1|-1) → id or null }
@@ -124,6 +125,11 @@ function file(t, f) {
     field('Tags in file', String(p.tag_count ?? '')),
     field('Track gain', gain(t.rg_track_gain, t.rg_track_peak)),
     field('Album gain', gain(t.rg_album_gain, t.rg_album_peak)),
+    field('Measured', t.level?.source === 'measured'
+      ? `track ${gain(t.level.track, t.level.track_peak)}${t.level.album != null ? `; album ${gain(t.level.album, t.level.album_peak)}` : ''}`
+      : '', { wide: true }),
+    field('Levelling now', player.currentId() === t.id ? player.levelNote() : ''),
+    field('Damage check', t.check ? (t.check.ok ? 'Plays through cleanly' : `⚠ ${t.check.problem}`) : 'Not checked yet', { wide: true }),
     field('MusicBrainz recording', t.mb_recording_id, { wide: true }),
     field('Status', t.status === 'ok' ? 'OK' : `${t.status}${t.problem ? `: ${t.problem}` : ''}`, { wide: true }),
   ];

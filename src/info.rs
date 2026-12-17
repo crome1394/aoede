@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
 
@@ -28,6 +28,17 @@ pub fn stored(conn: &Connection, track: i64) -> Result<Option<(Map<String, Value
         };
         map.insert(name.clone(), v);
     }
+    drop(rows);
+    // The gain volume levelling uses, and the damage check's verdict.
+    map.insert("level".into(), json!(crate::levels::of(conn, track)?));
+    let check: Option<(bool, Option<String>)> = conn
+        .query_row(
+            "SELECT c.ok, c.problem FROM track_checks c JOIN tracks t ON t.id = c.track_id AND t.mtime = c.mtime WHERE c.track_id = ?1",
+            [track],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    map.insert("check".into(), check.map_or(Value::Null, |(ok, problem)| json!({ "ok": ok, "problem": problem })));
     let root = PathBuf::from(map["library_path"].as_str().unwrap_or_default());
     let full = root.join(map["path"].as_str().unwrap_or_default());
     Ok(Some((map, full)))

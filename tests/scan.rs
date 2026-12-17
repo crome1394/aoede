@@ -869,8 +869,8 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
     assert!(checker.claim());
     assert!(!checker.claim(), "one at a time");
     checker.run(&lab.db(), &[], false);
-    let p = checker.progress.lock().clone();
-    assert_eq!((p.running, p.error.clone()), (false, None));
+    let progress = checker.progress.lock().clone();
+    assert_eq!((progress.running, progress.error.clone()), (false, None));
     let r = health::report(&conn, None).unwrap();
     let damaged: Vec<&str> = r.damaged.items.iter().map(|s| s.path.as_str()).collect();
     assert!(damaged.contains(&"song-bad.mp3"), "{damaged:?}");
@@ -884,14 +884,13 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
     assert!(gain > 0.0 && gain < 40.0 && peak > 0.0 && peak <= 1.2, "a quiet tone is turned up: {one:?}");
     assert!(one.album.is_some(), "every song of the album was measured");
     // ReplayGain tags win over measuring.
-    let tagged = lab.music.join("Tagged.mp3");
     assert!(Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=500:duration=3",
-        "-metadata", "REPLAYGAIN_TRACK_GAIN=-6.50 dB", "-metadata", "REPLAYGAIN_TRACK_PEAK=0.9"]).arg(&tagged).status().unwrap().success());
+        "-metadata", "REPLAYGAIN_TRACK_GAIN=-6.50 dB", "-metadata", "REPLAYGAIN_TRACK_PEAK=0.9"]).arg(lab.music.join("Tagged.mp3")).status().unwrap().success());
     drop(conn);
     lab.scan(false);
     let conn = db::open(&lab.db()).unwrap();
-    let g = aoede::levels::of(&conn, lab.id_of("Tagged.mp3").unwrap()).unwrap();
-    assert_eq!((g.source, g.track, g.track_peak), (Some("tags"), Some(-6.5), Some(0.9)), "{g:?}");
+    let tagged = aoede::levels::of(&conn, lab.id_of("Tagged.mp3").unwrap()).unwrap();
+    assert_eq!((tagged.source, tagged.track, tagged.track_peak), (Some("tags"), Some(-6.5), Some(0.9)), "{tagged:?}");
     assert!(checker.claim());
     checker.run(&lab.db(), &[], false);
     // Checked once: nothing to do the next time.

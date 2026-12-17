@@ -43,6 +43,7 @@ function draw() {
   chips($('set-visual'), visual.STYLES, vis.style, (style) => { player.setVisualizer(style); draw(); });
   chips($('set-visual-place'), visual.PLACES, vis.place, (place) => { player.setVisualizer(vis.style === 'off' ? 'bars' : vis.style, place); draw(); });
   chips($('set-seekbar'), [['wave', 'Waveform'], ['plain', 'Plain bar']], player.seekbar(), (kind) => { player.setSeekbar(kind); draw(); });
+  chips($('set-level'), player.LEVELLING, player.levelling(), (mode) => { player.setLevelling(mode); draw(); });
   $('set-saver').checked = player.saver();
 }
 
