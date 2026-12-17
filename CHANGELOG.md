@@ -58,6 +58,9 @@ All notable changes to Aoede. The format follows
   Rules can test a song's Library kind.
 - Settings → Playlists lists your smart playlists: Show (in the sidebar or
   not), Edit rules…, and for built-in ones Back to the default.
+- Manage → Trash (admins): what each library's `.aoede-trash` holds (originals of
+  edited songs, songs taken out), its size in the sidebar, and emptying it,
+  all at once, per library or one batch at a time. Settings is 20% larger.
 - Settings → Editing: “After saving, close the info window and show the song
   in the list” can be turned off.
 - Editing several songs lays out Track and Disc as “… of …”, as for one song.
