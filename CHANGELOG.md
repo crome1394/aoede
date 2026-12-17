@@ -49,6 +49,8 @@ All notable changes to Aoede. The format follows
 - Look up fills in the genre: MusicBrainz's most-voted for the release or
   its album (written as tags have them, "Pop Rock"), or another of its top
   five. Like every field, by default only where a song has none.
+- Look up by a song's title (Song title box): the releases that song is on,
+  narrowed by the artist or album when given.
 - Look up by the artist alone: leave the album empty, and the songs' titles
   are looked for among that artist's recordings; the releases holding the
   most of them come first.
