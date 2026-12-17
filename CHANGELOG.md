@@ -41,6 +41,13 @@ All notable changes to Aoede. The format follows
   MP3s are checked byte for byte between their tags; old rips with a cut
   short last frame, padding before the audio or lyrics with no language
   can be edited too.
+- **Go to** (Ctrl+K, ⌘K): type part of a name to jump to All music, a
+  library, a playlist or a Manage page; the song list then has the keyboard.
+- Windows move: drag one by its heading; double-click the heading to put it
+  back. The info window is bigger and shows the file's path along the bottom.
+- Dragging songs onto a playlist marks the one under the pointer clearly
+  (“＋ Add here”). Library and Manage in the sidebar are indented like the
+  playlists.
 - **Scan a folder…** on Libraries & scans: read one folder (say a genre)
   again, keeping its songs' plays, ratings and playlist places; or forget
   its songs and read them again as new. Files are never changed.
