@@ -361,10 +361,12 @@ export async function runPlan(create, words) {
       $('plan-cancel').disabled = false;
       return;
     }
+    let last = null;
     for (;;) {
       await new Promise((r) => setTimeout(r, 400));
       const p = await api(`plans/${plan.id}`).catch(() => null);
       if (!p) continue;
+      last = p;
       $('plan-steps').replaceChildren(...p.steps.map(stepRow));
       const done = p.steps.filter((s) => s.status === 'done').length;
       $('plan-text').textContent = p.status === 'applying' ? `${words.doing} ${n(done)} of ${n(p.steps.length)}`
@@ -375,7 +377,8 @@ export async function runPlan(create, words) {
     $('plan-ok').hidden = true;
     $('plan-cancel').disabled = false;
     $('plan-cancel').textContent = 'Close';
-    words.after(plan);
+    // `last.status`: done, or failed (some steps may be done).
+    words.after(plan, last);
   };
   d.onclose = () => {
     if (!applying) api(`plans/${plan.id}`, { method: 'DELETE' }).catch(() => {});

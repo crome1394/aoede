@@ -237,9 +237,10 @@ function editForm(t) {
       ok: 'Write them',
       doing: 'Writing…',
       done: (k) => `Wrote the new details into ${count(k, 'file')}.`,
-      after: (plan) => {
+      after: (plan, last) => {
         hooks.changed();
-        show(t.id).then(() => { saved(plan); refocus(); });
+        const written = last?.steps.filter((s) => s.status === 'done').length ?? 0;
+        show(t.id).then(() => { if (written) saved(plan, written); refocus(); });
       },
     });
   });
@@ -253,10 +254,10 @@ function refocus() {
 }
 
 /// After an edit: a note in the window's foot, with Undo.
-function saved(plan) {
+function saved(plan, written) {
   const undo = el('button', { type: 'button', class: 'quiet', text: 'Undo…' });
   undo.addEventListener('click', () => undoEdit(plan.id, () => { hooks.changed(); if (showing != null) show(showing).then(refocus); }));
-  $('info-note').replaceChildren(`✓ Saved to ${count(plan.steps.length, 'file')}. `, undo);
+  $('info-note').replaceChildren(`✓ Saved to ${count(written, 'file')}${written < plan.steps.length ? ` of ${plan.steps.length}` : ''}. `, undo);
 }
 
 function startEditing() {
