@@ -195,6 +195,7 @@ function songItems(row, index) {
     '-',
     { label: row.starred ? 'Stop loving' : 'Love', action: () => markSongs([row.id], { starred: !row.starred }) },
     { label: 'Get info', action: () => showInfo() },
+    { label: 'Download the file', action: () => el('a', { href: `api/tracks/${row.id}/download`, download: '' }).click() },
     '-',
     row.artist && { label: `Show “${row.album_artist || row.artist}”`, action: () => showIn({ artist: row.album_artist || row.artist }) },
     row.album && { label: `Show the album “${row.album}”`, action: () => showIn({ artist: row.album_artist, album: row.album }) },
@@ -584,7 +585,7 @@ libraries.setup(() => { showSidebar(); refresh(); pl.load(); });
 player.setup();
 player.setInfo((id) => info.open(id, null));
 info.setup();
-settings.setup();
+settings.setup({ changed: () => { pl.load(); refresh(); } });
 showView();
 await Promise.all([showSidebar(), pl.load()]);
 // A playlist deleted elsewhere: back to all music.

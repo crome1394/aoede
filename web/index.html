@@ -168,6 +168,7 @@
     <button type="button" role="tab" data-tab="player">Player</button>
     <button type="button" role="tab" data-tab="network">Network</button>
     <button type="button" role="tab" data-tab="account">Account</button>
+    <button type="button" role="tab" data-tab="backups">Backups</button>
     <button type="button" role="tab" data-tab="about">About</button>
   </div>
   <section data-panel="appearance">
@@ -246,6 +247,24 @@
     <h3>Activity</h3>
     <ul id="acct-activity" class="activity"></ul>
   </section>
+  <section data-panel="backups" hidden>
+    <p class="muted small">A backup is a copy of Aoede's database: plays, ratings, loved songs,
+      playlists and settings. The music itself is never in it. One is made every day and before every
+      upgrade; the last 7 daily and 10 made here are kept.</p>
+    <div class="row"><button id="bk-now" type="button">Back up now</button>
+      <span id="bk-msg" class="small" aria-live="polite"></span></div>
+    <ul id="bk-list" class="backups"></ul>
+    <p class="muted small">To restore one, on the server: <code>systemctl stop aoede</code>, then
+      <code>aoede restore &lt;name&gt;</code>, then <code>systemctl start aoede</code>. The database it
+      replaces is kept as a backup too.</p>
+    <h3>Export and import</h3>
+    <p class="muted small">Your ratings, loved songs, play counts, places in mixes and playlists as one
+      JSON file, which another Aoede (or this one, rebuilt) can take back. Songs are found by their path,
+      or by their tags if they moved. Importing only adds: nothing is lowered or removed.</p>
+    <div class="row"><a id="bk-export" class="button" href="api/export" download>Export</a>
+      <label class="button quiet">Import…<input id="bk-import" type="file" accept=".json,application/json" hidden></label>
+      <span id="bk-import-msg" class="small" aria-live="polite"></span></div>
+  </section>
   <section data-panel="about" class="about" hidden>
     <div class="about-head">
       <img src="favicon.svg" width="56" height="56" alt="">
@@ -305,6 +324,7 @@
 <dialog id="ask" class="ask">
   <form method="dialog">
     <h2 id="ask-title"></h2>
+    <p id="ask-note" class="muted" hidden></p>
     <input id="ask-text" type="text" spellcheck="false" autocomplete="off">
     <div class="row end"><button value="cancel" class="quiet" formnovalidate>Cancel</button><button id="ask-ok" value="ok">OK</button></div>
   </form>

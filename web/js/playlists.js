@@ -37,13 +37,17 @@ export function ask(title, value = '', ok = 'OK') {
 }
 
 /// Yes or no; resolves to true for yes.
-export function confirmBox(title, ok = 'Delete') {
+/// `note`: more to say under the question; `danger`: OK is a red button.
+export function confirmBox(title, ok = 'Delete', { note = '', danger = true } = {}) {
   return new Promise((resolve) => {
     const d = $('ask');
     $('ask-title').textContent = title;
+    $('ask-note').textContent = note;
+    $('ask-note').hidden = !note;
+    d.addEventListener('close', () => { $('ask-note').hidden = true; }, { once: true });
     $('ask-text').hidden = true;
     $('ask-ok').textContent = ok;
-    $('ask-ok').classList.add('danger');
+    $('ask-ok').classList.toggle('danger', danger);
     d.returnValue = '';
     d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true });
     d.showModal();
@@ -188,6 +192,7 @@ function playlistItems(p) {
     '-',
     p.parent != null && { label: 'Move out of the folder', action: () => moveTo(p.id, null) },
     ...folders.filter((f) => f.id !== p.parent).slice(0, 12).map((f) => ({ label: `Move into “${f.name}”`, action: () => moveTo(p.id, f.id) })),
+    p.kind !== 'folder' && { label: 'Download for a phone…', action: () => download(p) },
     p.kind !== 'folder' && { label: 'Save as .m3u', action: () => { location.href = `api/playlists/${p.id}/m3u`; } },
     '-',
     { label: 'Delete…', danger: true, action: () => remove(p) },
@@ -300,11 +305,32 @@ export function header(id) {
     p.kind === 'smart' ? button('Edit rules', () => editSmart(p.id)) : '',
     random ? button('Pick again', () => repick(p), 'Choose other songs at random') : '',
     p.kind === 'smart' && p.count ? button('Save as playlist', () => snapshot(p), 'A plain playlist of these songs as they are now') : '',
+    p.kind !== 'folder' && p.count ? button('⤓ Download', () => download(p), 'A zip of the songs and a playlist file, to copy to a phone') : '',
     button('⋯', (e) => {
       const r = e.target.getBoundingClientRect();
       menu(r.left, r.bottom, playlistItems(p));
     }, 'More'),
   );
+}
+
+/// A zip of the playlist's files, numbered in order, with an .m3u8: copied
+/// to a phone, its music player lists the playlist. Only copies.
+async function download(p) {
+  const s = await attempt(() => api(`playlists/${p.id}/download/size`));
+  if (!s) return;
+  if (!s.songs) {
+    await confirmBox(`“${p.name}” has no songs to download.`, 'OK', { danger: false });
+    return;
+  }
+  const size = s.bytes >= 1e9 ? `${(s.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(s.bytes / 1e6))} MB`;
+  const ok = await confirmBox(`Download “${p.name}”? ${count(s.songs, 'song')}, about ${size}.`, 'Download', {
+    danger: false,
+    note: `One zip file of the original files, numbered in the playlist's order, with a playlist file (.m3u8).
+      Unzip it and copy the folder to your phone's Music folder: its music player shows the playlist.
+      This only copies; nothing is moved or removed from the server.`,
+  });
+  if (!ok) return;
+  el('a', { href: `api/playlists/${p.id}/download`, download: '' }).click();
 }
 
 async function repick(p) {

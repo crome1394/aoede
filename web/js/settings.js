@@ -1,7 +1,8 @@
 // The settings window. Everything here belongs to this browser (kept in
 // localStorage), so a phone and a desktop can each look their own way.
 
-import { api, el } from './api.js';
+import { api, count, el } from './api.js';
+import { confirmBox } from './playlists.js';
 import { signOut } from './signin.js';
 import * as visual from './visual.js';
 import { tabs } from './tabs.js';
@@ -10,6 +11,7 @@ import * as player from './player.js';
 const $ = (id) => document.getElementById(id);
 const look = window.AoedeLook;
 let tabber;
+let changedHook = null; // after an import made playlists
 
 function chips(container, options, selected, onPick) {
   container.replaceChildren(...options.map(([value, label, swatch]) => {
@@ -241,7 +243,72 @@ export function open() {
   if (tabber.current() === 'network') drawNetwork();
   if (tabber.current() === 'account') drawAccount();
   if (tabber.current() === 'about') drawAbout();
+  if (tabber.current() === 'backups') drawBackups();
   $('settings').querySelector(`[role="tab"][aria-selected="true"]`)?.focus();
+}
+
+// ---- Backups tab --------------------------------------------------------
+
+const KINDS = { manual: 'made here', daily: 'daily', 'before-upgrade': 'before an upgrade', 'before-restore': 'replaced by a restore' };
+const megabytes = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
+
+async function drawBackups() {
+  let got;
+  try {
+    got = await api('backups');
+  } catch (e) {
+    $('bk-list').replaceChildren(el('li', { class: 'muted', text: `Could not list them: ${e.message}` }));
+    return;
+  }
+  if (!got.backups.length) {
+    $('bk-list').replaceChildren(el('li', { class: 'muted', text: 'No backups yet.' }));
+    return;
+  }
+  $('bk-list').replaceChildren(...got.backups.map((b) => {
+    const del = el('button', { type: 'button', class: 'quiet tiny', text: 'Delete', title: 'Delete this backup' });
+    del.addEventListener('click', async () => {
+      if (!await confirmBox(`Delete the backup ${b.name}?`)) return;
+      await api(`backups/${encodeURIComponent(b.name)}`, { method: 'DELETE' }).catch((e) => { $('bk-msg').textContent = e.message; });
+      drawBackups();
+    });
+    return el('li', {},
+      el('span', { class: 'when', text: new Date(b.made * 1000).toLocaleString() }),
+      el('span', { class: 'muted small', text: `${KINDS[b.kind] ?? b.kind} · ${megabytes(b.size)}` }),
+      el('span', { class: 'grow' }),
+      el('a', { href: `api/backups/${encodeURIComponent(b.name)}`, download: b.name, text: 'Download', class: 'small' }),
+      del);
+  }));
+}
+
+async function backUp() {
+  $('bk-now').disabled = true;
+  $('bk-msg').textContent = 'Backing up…';
+  try {
+    const b = await api('backups', { method: 'POST' });
+    $('bk-msg').textContent = `Done: ${megabytes(b.size)}.`;
+  } catch (e) {
+    $('bk-msg').textContent = `Could not back up: ${e.message}`;
+  } finally {
+    $('bk-now').disabled = false;
+  }
+  drawBackups();
+}
+
+async function importFile(e) {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  $('bk-import-msg').textContent = 'Importing…';
+  try {
+    const done = await api('import', { method: 'POST', body: await file.text() });
+    const lost = done.songs_missing + done.playlist_songs_missing;
+    $('bk-import-msg').textContent = `${count(done.songs_changed, 'song')} updated, ${count(done.playlists_made, 'playlist')} made`
+      + `${done.playlists_kept.length ? `, ${done.playlists_kept.length} already here` : ''}`
+      + `${lost ? `; ${lost} not found in the library` : ''}.`;
+    if (done.playlists_made) changedHook?.();
+  } catch (err) {
+    $('bk-import-msg').textContent = err.message;
+  }
 }
 
 async function drawAbout() {
@@ -249,7 +316,8 @@ async function drawAbout() {
   $('about-version').textContent = about ? `${about.version} (database schema ${about.schema})` : 'unknown';
 }
 
-export function setup() {
+export function setup(hooks = {}) {
+  changedHook = hooks.changed;
   tabber = tabs($('settings'), {
     initial: localStorage.getItem('aoede.settings-tab'),
     onChange: (tab) => {
@@ -257,6 +325,7 @@ export function setup() {
       if (tab === 'network') drawNetwork();
       if (tab === 'account') drawAccount();
       if (tab === 'about') drawAbout();
+      if (tab === 'backups') drawBackups();
     },
   });
   $('acct-signout').addEventListener('click', signOut);
@@ -271,6 +340,8 @@ export function setup() {
   $('net-cancel').addEventListener('click', () => finishPort(true));
   $('net-check').addEventListener('click', checkSpeed);
   $('settings-button').addEventListener('click', open);
+  $('bk-now').addEventListener('click', backUp);
+  $('bk-import').addEventListener('change', importFile);
   $('set-saver').addEventListener('change', (e) => player.setSaver(e.target.checked));
   return tabber;
 }

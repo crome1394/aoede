@@ -883,6 +883,36 @@ await p.click("#toggle-side");
 await sleep(300);
 check("the sidebar folds away and comes back", folded && await sideShown(), folded);
 
+// Downloading a playlist for a phone: a zip of its songs and an .m3u8.
+const cdp = await p.createCDPSession();
+await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: `${OUT}/downloads` });
+await p.evaluate(() => [...document.querySelectorAll("#playlists li")].find((x) => x.querySelector(".name")?.textContent === "Workout")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+await sleep(1000);
+await p.evaluate(() => [...document.querySelectorAll("#pl-head button")].find((b) => b.textContent!.includes("Download"))!.click());
+await p.waitForSelector("#ask[open]");
+check("a download says what it holds and that it only copies", /2 songs/.test(await text("#ask-title")) && /nothing is moved or removed/.test(await text("#ask-note")), [await text("#ask-title"), await text("#ask-note")]);
+await p.click("#ask-ok");
+let zipName = "";
+for (let i = 0; i < 40 && !zipName; i++) {
+  await sleep(250);
+  zipName = await Array.fromAsync(Deno.readDir(`${OUT}/downloads`)).then((d) => d.map((e) => e.name).find((n) => n.endsWith(".zip")) ?? "", () => "");
+}
+check("the playlist downloads as a zip", zipName === "Workout.zip", zipName);
+
+// Backups and export, in Settings.
+await p.click("#settings-button");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="backups"]') as HTMLElement).click());
+await sleep(500);
+await p.click("#bk-now");
+await p.waitForFunction(() => /^Done/.test(document.getElementById("bk-msg")!.textContent!), { timeout: 10000 }).catch(() => {});
+await sleep(500);
+check("Back up now makes a backup, listed", (await text("#bk-list")).includes("made here"), [await text("#bk-msg"), await text("#bk-list")]);
+const exported = await p.evaluate(async () => (await fetch("api/export")).json());
+check("the export holds the playlists", exported.aoede_export === 1 && exported.playlists.some((x: { name: string }) => x.name === "Workout"), exported.playlists?.length);
+await shot("backups");
+await p.keyboard.press("Escape");
+await sleep(300);
+
 // About, in Settings.
 await p.click("#settings-button");
 await p.evaluate(() => (document.querySelector('#settings [data-tab="about"]') as HTMLElement).click());
