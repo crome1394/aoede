@@ -707,7 +707,7 @@ fn chapters_from_cue_sheets_and_files_and_resume() {
     assert!(stats::resumes(&conn, inside).unwrap());
     assert_eq!(stats::remember(&conn, 1, inside, 100_000).unwrap(), Some(100_000));
     assert_eq!(stats::resume_point(&conn, 1, inside).unwrap(), Some(100_000));
-    let unfinished = aoede::playlists::list(&conn, 1).unwrap().into_iter().find(|p| p.name == "Mixes I didn't finish").unwrap();
+    let unfinished = aoede::playlists::list(&conn, 1).unwrap().into_iter().find(|p| p.name == "Unfinished").unwrap();
     let f = aoede::browse::Filter { members: Some(aoede::playlists::members(&conn, unfinished.id).unwrap()), ..yours() };
     assert_eq!(aoede::browse::ids(&conn, &f, "title", false).unwrap(), vec![inside]);
     // Near the start or the end forgets it.

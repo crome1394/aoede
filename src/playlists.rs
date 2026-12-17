@@ -753,7 +753,7 @@ pub fn export_m3u(conn: &Connection, id: i64) -> Result<String> {
 /// Someone's starter smart playlists (each person has their own).
 pub fn add_starters(conn: &Connection, owner: i64) -> Result<()> {
     let mut starters: Vec<(String, Value)> = serde_json::from_str(STARTERS)?;
-    starters.push(("Mixes I didn't finish".into(), serde_json::from_str(UNFINISHED)?));
+    starters.push(("Unfinished".into(), serde_json::from_str(UNFINISHED)?));
     for (name, rules) in starters {
         conn.execute(
             "INSERT INTO playlists (name, kind, rules, created, changed, owner) VALUES (?1, 'smart', ?2, ?3, ?3, ?4)",

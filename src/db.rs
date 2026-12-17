@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -131,6 +131,9 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 13 {
         conn.execute_batch(&format!("BEGIN;{SCHEMA_13}PRAGMA user_version = 13;COMMIT;"))?;
     }
+    if version < 14 {
+        conn.execute_batch(&format!("BEGIN;{SCHEMA_14}PRAGMA user_version = 14;COMMIT;"))?;
+    }
     Ok(())
 }
 
@@ -139,6 +142,14 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 /// `{"set": {field: value}, "before": {field: value}, "size": n, "mtime": ns}`.
 const SCHEMA_12: &str = "
 ALTER TABLE change_steps ADD COLUMN edit TEXT;
+";
+
+/// The starter "Mixes I didn't finish" is called "Unfinished", where its
+/// owner has no playlist of that name already.
+const SCHEMA_14: &str = "
+UPDATE playlists SET name = 'Unfinished'
+WHERE name = 'Mixes I didn''t finish' AND kind = 'smart'
+  AND NOT EXISTS (SELECT 1 FROM playlists o WHERE o.owner = playlists.owner AND o.name = 'Unfinished' COLLATE NOCASE);
 ";
 
 /// MusicBrainz's answers, kept a week (see `lookup`).

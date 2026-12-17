@@ -60,7 +60,8 @@ All notable changes to Aoede. The format follows
 - The activity log shows an admin everyone's sign-ins, with names; others
   see their own.
 - Library names are unique whatever their case.
-- Database schema 13.
+- The starter playlist *Mixes I didn't finish* is now *Unfinished*.
+- Database schema 14.
 
 ### Fixed
 

@@ -217,7 +217,7 @@ A page listing problems, each with a suggested fix that you approve:
   least recently played, random, highest rated, and so on.
 - Live (updates as the library changes) or a snapshot.
 - Built-in starters: *Recently added*, *Top 25 most played*, *Never
-  played*, *Five stars*, *Mixes I didn't finish*.
+  played*, *Five stars*, *Unfinished* (mixes).
 - The rule editor works with the keyboard alone.
 
 ### The interface
