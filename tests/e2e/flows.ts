@@ -723,6 +723,37 @@ check("the width is kept", await p.evaluate(() => Object.keys(JSON.parse(localSt
 await p.$$eval(".tl-head > div .grip", (gs, i) => gs[i].dispatchEvent(new MouseEvent("dblclick", { bubbles: true })), titleHead);
 check("double-click gives the usual width back", await p.evaluate(() => !("title" in (JSON.parse(localStorage.getItem("aoede.ui")!).widths ?? {}))));
 
+// Columns move: a heading dragged onto another, or ◂ ▸ in the right-click
+// menu; Usual order puts them back.
+const heads = () => p.$$eval(".tl-head > div", (cs) => cs.map((c) => c.textContent!.replace(/[▴▾]/g, "").trim()));
+const headsBefore = await heads();
+await p.evaluate(() => {
+  const cells = [...document.querySelectorAll(".tl-head > div")] as HTMLElement[];
+  const genre = cells.find((c) => c.textContent!.startsWith("Genre"))!;
+  const title = cells.find((c) => c.textContent!.startsWith("Title"))!;
+  const dt = new DataTransfer();
+  genre.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+  const r = title.getBoundingClientRect();
+  title.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 2, clientY: r.top + 5 }));
+  title.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 2, clientY: r.top + 5 }));
+});
+const headsMoved = await heads();
+check("a heading dragged onto another moves its column there", headsMoved.indexOf("Genre") === headsMoved.indexOf("Title") - 1 && headsMoved.length === headsBefore.length, headsMoved);
+const rowGenre = await p.$$eval(".tl-row:not([hidden])", (rs, i) => rs.find((r) => r.children[i]?.textContent)?.children[i].textContent, headsMoved.indexOf("Genre"));
+check("and the rows follow", ["Soundtrack", "Pop", "Rock", ""].includes(rowGenre ?? "x"), rowGenre);
+check("the order is kept", await p.evaluate(() => { const c = JSON.parse(localStorage.getItem("aoede.ui")!).columns; return c.indexOf("genre") === c.indexOf("title") - 1; }));
+const th = await p.$eval(".tl-head", (h) => { const r = h.getBoundingClientRect(); return { x: r.left + 200, y: r.top + 8 }; });
+await p.mouse.click(th.x, th.y, { button: "right" });
+await p.waitForSelector(".columns-menu");
+await p.evaluate(() => ([...document.querySelectorAll(".columns-menu button")].find((b) => b.getAttribute("title") === "Move Genre right") as HTMLElement).click());
+const headsArrow = await heads();
+check("▸ in the menu moves a column right", headsArrow.indexOf("Genre") === headsArrow.indexOf("Title") + 1, headsArrow);
+await shot("columns-menu");
+await p.evaluate(() => ([...document.querySelectorAll(".columns-menu button")].find((b) => b.textContent === "Usual order") as HTMLElement).click());
+check("Usual order puts them back", JSON.stringify(await heads()) === JSON.stringify(headsBefore), await heads());
+const countAt = await p.$eval("#count", (c) => { const r = c.getBoundingClientRect(); return { x: r.left + 10, y: r.top + r.height / 2 }; });
+await p.mouse.click(countAt.x, countAt.y);
+
 // The time at the right: length, or time left when clicked.
 const lenBefore = await text("#np-len");
 await p.click("#np-len");

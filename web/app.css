@@ -123,7 +123,13 @@ ul.pick:focus li.sel .n { color: inherit; }
 .paused .tl-row .now-mark::before { content: "❚❚"; font-size: .7em; letter-spacing: -.1em; }
 .tl-empty { padding: 2rem; text-align: center; color: var(--muted); }
 .columns-menu { position: fixed; z-index: 10; background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; padding: .4rem 0; box-shadow: 0 4px 16px #0003; }
-.columns-menu label { display: block; padding: .2rem .9rem; white-space: nowrap; }
+.columns-menu label { display: block; padding: .2rem .4rem .2rem .9rem; white-space: nowrap; flex: 1; }
+.columns-menu .col-row { display: flex; align-items: center; gap: .15rem; padding-right: .5rem; }
+.columns-menu .col-row button { padding: 0 .35rem; line-height: 1.4; }
+.columns-menu .col-foot { border-top: 1px solid var(--line); margin-top: .3rem; padding: .3rem .9rem 0; }
+.tl-head > div.col-moving { opacity: .45; }
+.tl-head > div.col-before { box-shadow: inset 3px 0 0 var(--accent); }
+.tl-head > div.col-after { box-shadow: inset -3px 0 0 var(--accent); }
 
 /* Album grid */
 .albums { flex: 1; overflow: auto; padding: 1rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 1.2rem 1rem; align-content: start; outline: none; background: var(--panel); }

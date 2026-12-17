@@ -22,6 +22,9 @@ const TRACKS = 'application/x-aoede-tracks';
 /// "selection" and a drop asks this for their ids.
 export const dragging = { ids: null };
 
+/// What a dragged column heading carries.
+const COLUMN = 'application/x-aoede-column';
+
 export const COLUMNS = [
   // Only in a plain playlist's view: its order.
   { key: 'position', label: '№', width: '3.2rem', sort: 'position', num: true, auto: true, title: "The playlist's order", show: (r, i, list) => (list.sort === 'position' ? i + 1 : '') },
@@ -150,8 +153,9 @@ export class TrackList {
     this.head.replaceChildren(...this.columns.map((key) => {
       const c = COLUMNS.find((x) => x.key === key);
       const arrow = c.sort && c.sort === this.sort ? (this.desc ? ' ▾' : ' ▴') : '';
-      const cell = el('div', { text: c.label + arrow, class: `${c.num ? 'num' : ''} ${arrow ? 'sorted' : ''}`, title: `${c.title ? `${c.title}. ` : ''}Click to sort; right-click to choose columns` });
+      const cell = el('div', { text: c.label + arrow, class: `${c.num ? 'num' : ''} ${arrow ? 'sorted' : ''}`, title: `${c.title ? `${c.title}. ` : ''}Click to sort; drag to move; right-click to choose columns` });
       cell.append(this.grip(key, cell));
+      if (!c.auto) this.movable(key, cell);
       if (c.sort) {
         cell.addEventListener('click', (e) => {
           if (e.target.classList.contains('grip') || this.justResized) return;
@@ -164,6 +168,52 @@ export class TrackList {
       }
       return cell;
     }));
+  }
+
+  /// A heading dragged onto another goes before or after it (whichever
+  /// half it is dropped on).
+  movable(key, cell) {
+    cell.draggable = true;
+    cell.dataset.key = key;
+    const side = (e) => {
+      const r = cell.getBoundingClientRect();
+      return e.clientX < r.left + r.width / 2 ? 'before' : 'after';
+    };
+    const clear = () => { for (const h of this.head.children) h.classList.remove('col-before', 'col-after', 'col-moving'); };
+    cell.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData(COLUMN, key);
+      e.dataTransfer.effectAllowed = 'move';
+      cell.classList.add('col-moving');
+    });
+    cell.addEventListener('dragend', clear);
+    cell.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer.types.includes(COLUMN)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const s = side(e);
+      for (const h of this.head.children) if (h !== cell) h.classList.remove('col-before', 'col-after');
+      cell.classList.toggle('col-before', s === 'before');
+      cell.classList.toggle('col-after', s === 'after');
+    });
+    cell.addEventListener('dragleave', (e) => { if (!cell.contains(e.relatedTarget)) cell.classList.remove('col-before', 'col-after'); });
+    cell.addEventListener('drop', (e) => {
+      const from = e.dataTransfer.getData(COLUMN);
+      e.preventDefault();
+      clear();
+      if (from && from !== key) this.moveColumn(from, key, side(e));
+    });
+  }
+
+  /// Puts column `from` before or after column `to`; kept like a choice of
+  /// columns.
+  moveColumn(from, to, where) {
+    const rest = this.columns.filter((k) => k !== from);
+    const at = rest.indexOf(to) + (where === 'after' ? 1 : 0);
+    rest.splice(at, 0, from);
+    this.columns = rest;
+    this.onColumns(this.columns);
+    this.drawHead();
+    this.render(true);
   }
 
   /// The handle on a heading's right edge: drag to size the column,
@@ -211,18 +261,48 @@ export class TrackList {
     e.preventDefault();
     document.querySelector('.columns-menu')?.remove();
     const menu = el('div', { class: 'columns-menu' });
-    for (const c of COLUMNS.filter((x) => !x.auto)) {
-      const box = el('input', { type: 'checkbox', checked: this.columns.includes(c.key), disabled: c.key === 'title' });
+    const redo = () => {
+      this.onColumns(this.columns);
+      this.drawHead();
+      this.render(true);
+      menu.remove();
+      this.columnsMenu({ preventDefault() {}, clientX: parseFloat(menu.style.left), clientY: parseFloat(menu.style.top) });
+    };
+    // The usual order: as new lists show them, then the rest.
+    const usualOrder = [...DEFAULT_COLUMNS, ...COLUMNS.map((x) => x.key).filter((k) => !DEFAULT_COLUMNS.includes(k))];
+    // Shown in the list's order, then those not shown; ◂ ▸ move one.
+    const shown = this.columns.filter((k) => !COLUMNS.find((x) => x.key === k)?.auto);
+    const order = [...shown, ...COLUMNS.filter((x) => !x.auto && !shown.includes(x.key)).map((x) => x.key)];
+    for (const key of order) {
+      const c = COLUMNS.find((x) => x.key === key);
+      const on = this.columns.includes(key);
+      const box = el('input', { type: 'checkbox', checked: on, disabled: key === 'title' });
       box.addEventListener('change', () => {
+        // A column shown again goes back where it usually is.
         this.columns = box.checked
-          ? COLUMNS.map((x) => x.key).filter((k) => k === c.key || this.columns.includes(k))
-          : this.columns.filter((k) => k !== c.key);
-        this.onColumns(this.columns);
-        this.drawHead();
-        this.render(true);
+          ? (() => { const keys = [...this.columns]; const usual = usualOrder; const after = usual.slice(0, usual.indexOf(key)).reverse().find((k) => keys.includes(k)); keys.splice(after ? keys.indexOf(after) + 1 : keys.findIndex((k) => !COLUMNS.find((x) => x.key === k)?.auto), 0, key); return keys; })()
+          : this.columns.filter((k) => k !== key);
+        redo();
       });
-      menu.append(el('label', {}, box, ` ${c.label}`));
+      const row = el('div', { class: 'col-row' }, el('label', {}, box, ` ${c.label}`));
+      if (on) {
+        const i = shown.indexOf(key);
+        const step = (by, label, title) => {
+          const b = el('button', { type: 'button', class: 'quiet tiny', text: label, title, disabled: i + by < 0 || i + by >= shown.length });
+          b.addEventListener('click', () => { this.moveColumn(key, shown[i + by], by < 0 ? 'before' : 'after'); redo(); });
+          return b;
+        };
+        row.append(step(-1, '◂', `Move ${c.label} left`), step(1, '▸', `Move ${c.label} right`));
+      }
+      menu.append(row);
     }
+    const usual = el('button', { type: 'button', class: 'quiet tiny', text: 'Usual order', title: 'The columns shown, in their usual order' });
+    usual.addEventListener('click', () => {
+      const auto = this.columns.filter((k) => COLUMNS.find((x) => x.key === k)?.auto);
+      this.columns = [...auto, ...usualOrder.filter((k) => shown.includes(k))];
+      redo();
+    });
+    menu.append(el('div', { class: 'col-foot' }, usual));
     menu.style.left = `${e.clientX}px`;
     menu.style.top = `${e.clientY}px`;
     document.body.append(menu);
