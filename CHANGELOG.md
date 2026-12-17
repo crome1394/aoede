@@ -37,6 +37,9 @@ All notable changes to Aoede. The format follows
   switches that off), and Undo writes the old details back. A field the
   file has no tag for starts with the name guessed from the file name,
   marked, so saving writes it in.
+  MP3s are checked byte for byte between their tags; old rips with a cut
+  short last frame, padding before the audio or lyrics with no language
+  can be edited too.
 
 ### Changed
 
