@@ -1209,7 +1209,7 @@ fn editing_tags_writes_a_checked_copy_and_keeps_the_original() {
     lab.make("A/01.mp3", 440, &[("title", "One"), ("artist", "Band"), ("album", "First"), ("date", "1998"), ("genre", "Pop"), ("track", "1")]);
     lab.make("A/02.flac", 550, &[("title", "Two"), ("artist", "Band"), ("album", "First"), ("date", "1998")]);
     lab.make("A/03.m4a", 660, &[("title", "Three"), ("artist", "Band"), ("album", "First")]);
-    lab.make("B/04.wma", 770, &[("title", "Four")]);
+    lab.make("B/04.wma", 770, &[("title", "Four"), ("artist", "Band"), ("genre", "Xmas"), ("WM/Track", "3"), ("custom_thing", "kept")]);
     let conn = db::open(&lab.db()).unwrap();
     library::add(&conn, "Music", &lab.music, "music").unwrap();
     lab.scan(false);
@@ -1224,10 +1224,35 @@ fn editing_tags_writes_a_checked_copy_and_keeps_the_original() {
         changes::apply(&lab.db(), &lab.dir, plan.id)
     };
 
-    // A file Aoede cannot write tags into is refused when planning.
+    // WMA: written by Aoede itself, only the header; the audio and the
+    // other attributes stay. Undone like any other.
     let wma = lab.id_of("B/04.wma").unwrap();
-    let problems = retag::plan(&conn, &[(wma, set(json!({ "title": "Vier" })))]).unwrap().unwrap_err();
-    assert!(problems[0].problem.contains("cannot write tags"), "{problems:?}");
+    let wma_path = lab.music.join("B/04.wma");
+    let wma_sound = retag::audio_digest(&wma_path).unwrap();
+    let all = set(json!({ "title": "Vier", "album": "Fourth", "album_artist": "Band", "genre": "Christmas", "year": 1999, "track_no": 4,
+        "track_total": 12, "disc_no": 1, "disc_total": 2, "compilation": true, "comment": "edited", "composer": "Someone",
+        "mb_album_id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d" }));
+    let plan = retag::plan(&conn, &[(wma, all)]).unwrap().unwrap();
+    run(&plan).unwrap();
+    let m = aoede::tags::read(&wma_path).unwrap();
+    assert_eq!(
+        (m.title.as_deref(), m.artist.as_deref(), m.album.as_deref(), m.album_artist.as_deref(), m.genre.as_deref(), m.year),
+        (Some("Vier"), Some("Band"), Some("Fourth"), Some("Band"), Some("Christmas"), Some(1999))
+    );
+    assert_eq!((m.track_no, m.track_total, m.disc_no, m.disc_total, m.compilation), (Some(4), Some(12), Some(1), Some(2), true));
+    assert_eq!((m.comment.as_deref(), m.composer.as_deref(), m.mb_album_id.as_deref()), (Some("edited"), Some("Someone"), Some("b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d")));
+    assert_eq!(retag::audio_digest(&wma_path).unwrap(), wma_sound, "the same audio");
+    let probe = std::process::Command::new("ffprobe").args(["-v", "error", "-show_format", "-of", "json"]).arg(&wma_path).output().unwrap();
+    let probe = String::from_utf8_lossy(&probe.stdout);
+    assert!(probe.contains("\"custom_thing\": \"kept\"") && !probe.contains("WM/Track\""), "{probe}");
+    assert!(lab.music.join(format!(".aoede-trash/plan-{}/B/04.wma", plan.id)).exists());
+    let plan = retag::plan(&conn, &[(wma, set(json!({ "genre": "", "disc_total": null })))]).unwrap().unwrap();
+    run(&plan).unwrap();
+    let m = aoede::tags::read(&wma_path).unwrap();
+    assert_eq!((m.genre, m.disc_no, m.disc_total), (None, Some(1), None), "emptied fields are taken out");
+    run(&retag::plan_undo(&conn, plan.id).unwrap().unwrap()).unwrap();
+    assert_eq!(aoede::tags::read(&wma_path).unwrap().genre.as_deref(), Some("Christmas"), "undone");
+    assert_eq!(retag::audio_digest(&wma_path).unwrap(), wma_sound);
     // Nothing that would change: refused.
     assert!(retag::plan(&conn, &[(ids[0], set(json!({ "title": "One" })))]).is_err());
 

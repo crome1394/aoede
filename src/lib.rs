@@ -6,6 +6,7 @@ pub mod api;
 pub mod auth;
 pub mod backup;
 pub mod art;
+pub mod asf;
 pub mod browse;
 pub mod changes;
 pub mod chapters;

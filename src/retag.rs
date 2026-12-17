@@ -300,8 +300,13 @@ fn read_files(wanted: Vec<Wanted>) -> Result<std::result::Result<Read, Vec<Probl
             say("The file cannot be opened.".into());
             continue;
         };
-        if open_tagged(&full).is_err() {
-            say("Aoede cannot write tags into this kind of file (it writes MP3, FLAC, M4A, Ogg, Opus, WAV, AIFF and a few more; not WMA).".into());
+        if crate::asf::is_asf(&full) {
+            if let Err(e) = crate::asf::writable(&full) {
+                say(format!("This WMA file cannot be written: {e}."));
+                continue;
+            }
+        } else if open_tagged(&full).is_err() {
+            say("Aoede cannot write tags into this kind of file (it writes MP3, FLAC, M4A, Ogg, Opus, WMA, WAV, AIFF and a few more).".into());
             continue;
         }
         let Ok(now) = tags::read(&full) else {
@@ -462,6 +467,9 @@ fn fix_languages(tag: &mut Tag) {
 /// Writes the fields into every tag the file has (or a new one of its
 /// format's main kind). MP3s get ID3v2.3, which every player reads.
 pub fn write(path: &Path, set: &Map<String, Value>) -> Result<()> {
+    if crate::asf::is_asf(path) {
+        return crate::asf::write(path, set);
+    }
     let mut tagged = open_tagged(path)?;
     if tagged.tags().is_empty() {
         tagged.insert_tag(Tag::new(tagged.primary_tag_type()));
