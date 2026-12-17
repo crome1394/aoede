@@ -47,7 +47,8 @@ All notable changes to Aoede. The format follows
   eye beside it in the sidebar or on Libraries & scans; crossed out while
   hidden. Each person's own; the library still opens on its own. Hidden
   libraries are also left out of Library health (unless chosen by name),
-  Scan, the damage check and the Inbox's choice of library.
+  Scan, the damage check and the Inbox's choice of library. Hiding the library
+  you are looking at takes you to All music.
 - Look up fills in the genre: MusicBrainz's most-voted for the release or
   its album (written as tags have them, "Pop Rock"), or another of its top
   five. Like every field, by default only where a song has none.
