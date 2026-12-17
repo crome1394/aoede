@@ -242,8 +242,11 @@ changed on the whole album, except Title, Track and Disc, which stay each
 song's own. The change is shown as a plan first. Approved, each file is
 copied, the copy gets the new details, and it replaces the original only
 when its audio is exactly the same (checked with ffmpeg) and the details
-read back right. MP3s get ID3v2.3 tags, which every player reads; WMA and
-a few other formats cannot be written and are refused.
+read back right. MP3s get ID3v2.3 tags, which every player reads. WMA
+files are written by Aoede itself: only the tag part at the front is
+rebuilt (the `WM/…` attributes), every other attribute and the audio stay
+byte for byte; protected (DRM) WMA files are refused, as are a few rarer
+formats.
 Where the file has no title, artist or album, the editor starts with the
 name Aoede guessed from the file name (slanted); saving writes it in.
 **Guessed** (G) in the toolbar lists only such songs; each one leaves the

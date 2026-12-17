@@ -58,6 +58,9 @@ All notable changes to Aoede. The format follows
   Rules can test a song's Library kind.
 - Settings → Playlists lists your smart playlists: Show (in the sidebar or
   not), Edit rules…, and for built-in ones Back to the default.
+- Song details can be written into WMA files (only their tags change; the
+  audio and other attributes stay byte for byte). WMA's own names for sort
+  order, compilation and MusicBrainz ids are read too.
 - Manage → Trash (admins): what each library's `.aoede-trash` holds (originals of
   edited songs, songs taken out), its size in the sidebar, and emptying it,
   all at once, per library or one batch at a time. Settings is 20% larger.
