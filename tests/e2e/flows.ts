@@ -852,6 +852,22 @@ await p.keyboard.press("/");
 await p.keyboard.type("Broken");
 await p.waitForFunction(() => document.querySelectorAll(".tl-row:not(.loading)").length === 1, { timeout: 5000 }).catch(() => {});
 check("a damaged song is flagged in the list", (await texts(".tl-row:not(.loading)")).some((t) => t.includes("⚠ Broken")), await texts(".tl-row:not(.loading)"));
+// A double-click on a song not yet selected plays it, and its row shows ▶
+// (❚❚ when paused).
+await p.focus("#q");
+const brokenRow = await p.$eval(".tl-row:not(.loading)", (r) => { const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+await p.mouse.click(brokenRow.x, brokenRow.y, { count: 1 });
+await p.mouse.click(brokenRow.x, brokenRow.y, { count: 2 });
+await p.waitForFunction(() => document.getElementById("np-title")!.textContent === "Broken", { timeout: 5000 }).catch(() => {});
+await sleep(800);
+const markShown = () => p.evaluate(() => {
+  const m = document.querySelector(".tl-row.playing .now-mark");
+  return m ? getComputedStyle(m, "::before").content : null;
+});
+check("double-clicking a song plays it, marked ▶", (await text("#np-title")) === "Broken" && (await markShown()) === '"▶"', [await text("#np-title"), await markShown()]);
+await p.click("#np-play");
+await sleep(500);
+check("paused, the mark is ❚❚", (await markShown()) === '"❚❚"', await markShown());
 await p.focus("#q");
 await p.keyboard.press("Escape");
 await sleep(600);

@@ -599,8 +599,17 @@ function drawLove() {
   $('np-love').setAttribute('aria-pressed', String(!!track?.starred));
 }
 
+const stateListeners = new Set();
+/// Called with whether a song is playing (not paused), when that changes.
+export const onPlaying = (f) => stateListeners.add(f);
+let wasPlaying = null;
+
 function drawControls() {
   const playing = loaded && !audio.paused;
+  if (playing !== wasPlaying) {
+    wasPlaying = playing;
+    for (const f of stateListeners) f(playing);
+  }
   $('np-play').textContent = playing ? '❚❚' : '▶';
   $('np-play').title = playing ? 'Pause (Space)' : 'Play (Space)';
   $('np-shuffle').classList.toggle('on', prefs.shuffle);

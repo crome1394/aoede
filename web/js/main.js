@@ -262,6 +262,7 @@ async function playFromList(row, index, how) {
 /// Every song of an album, in album order.
 const albumIds = (a) => api(`tracks/ids?${query({ library: state.library, playlist: state.playlist, artist: a.artist, album: a.album, sort: 'album' })}`);
 player.onChange((id) => list.showPlaying(id));
+player.onPlaying((on) => list.showPaused(!on));
 
 /// Info for the selected song, stepping through the list with Previous and
 /// Next; or for the song playing, when no song is selected.

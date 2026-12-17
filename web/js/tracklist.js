@@ -67,7 +67,11 @@ export class TrackList {
     this.body.addEventListener('scroll', () => this.render());
     new ResizeObserver(() => this.render()).observe(this.body);
     this.body.addEventListener('keydown', (e) => this.key(e));
-    this.rowsEl.addEventListener('mousedown', (e) => this.click(e));
+    this.rowsEl.addEventListener('mousedown', (e) => {
+      const twice = this.secondClick(e);
+      this.click(e);
+      if (twice) this.activateOnce();
+    });
     this.rowsEl.addEventListener('click', (e) => this.mark(e));
     this.rowsEl.addEventListener('contextmenu', (e) => {
       const row = e.target.closest('.tl-row');
@@ -77,7 +81,9 @@ export class TrackList {
       this.onMenu(this.row(this.selected), this.selected, e.clientX, e.clientY);
     });
     this.dragging();
-    this.rowsEl.addEventListener('dblclick', () => this.activate());
+    // The browser's own double-click is lost when the first click redraws
+    // the row (selecting it); secondClick catches those.
+    this.rowsEl.addEventListener('dblclick', (e) => { if (!e.target.closest('[data-act]')) this.activateOnce(); });
     this.head.addEventListener('contextmenu', (e) => this.columnsMenu(e));
     this.drawHead();
     this.reset();
@@ -259,6 +265,7 @@ export class TrackList {
           cell.prepend(el('span', { class: 'damaged', text: '⚠ ' }));
           cell.title = `Damaged: ${r.damaged}`;
         }
+        if (r && r.id === this.playing && c.key === 'title') cell.prepend(el('span', { class: 'now-mark', 'aria-label': 'Playing: ' }));
         div.append(cell);
       }
       rows.push(div);
@@ -313,6 +320,28 @@ export class TrackList {
     if (changed) this.render(true);
   }
 
+  /// Whether this mouse press is the second of a double-click on one row.
+  secondClick(e) {
+    const row = e.target.closest('.tl-row');
+    if (e.button !== 0 || !row || e.target.closest('[data-act]') || e.shiftKey || e.ctrlKey || e.metaKey) {
+      this.lastPress = null;
+      return false;
+    }
+    const now = performance.now();
+    const i = Number(row.dataset.i);
+    const twice = this.lastPress?.i === i && now - this.lastPress.at < 450;
+    this.lastPress = twice ? null : { i, at: now };
+    return twice;
+  }
+
+  /// Plays the selected song, once however the double-click was noticed.
+  activateOnce() {
+    const now = performance.now();
+    if (now - (this.activated ?? -1e9) < 600) return;
+    this.activated = now;
+    this.activate();
+  }
+
   activate(how = 'play') {
     const r = this.row(this.selected);
     if (r) this.onActivate?.(r, this.selected, how);
@@ -322,6 +351,12 @@ export class TrackList {
   showPlaying(id) {
     this.playing = id;
     this.render(true);
+  }
+
+  /// The playing row shows ▶ while it plays, ❚❚ while paused.
+  showPaused(paused) {
+    this.paused = paused;
+    this.rowsEl.classList.toggle('paused', paused);
   }
 
   key(e) {

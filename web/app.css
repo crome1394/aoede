@@ -103,7 +103,11 @@ ul.pick:focus li.sel .n { color: inherit; }
 .tl-body:focus .tl-row.sel { background: var(--accent); color: var(--on-accent); }
 .tl-row.loading > div { color: transparent; }
 .tl-row.playing { color: var(--accent); font-weight: 600; }
-.tl-row.playing > div:first-child::before { content: "♪ "; }
+/* The song playing: ▶ before its title (❚❚ while paused). */
+.tl-row.playing .now-mark { display: inline-block; width: 1.2em; color: var(--accent); }
+.tl-row.playing.sel .now-mark { color: inherit; }
+.tl-row .now-mark::before { content: "▶"; font-size: .8em; }
+.paused .tl-row .now-mark::before { content: "❚❚"; font-size: .7em; letter-spacing: -.1em; }
 .tl-empty { padding: 2rem; text-align: center; color: var(--muted); }
 .columns-menu { position: fixed; z-index: 10; background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; padding: .4rem 0; box-shadow: 0 4px 16px #0003; }
 .columns-menu label { display: block; padding: .2rem .9rem; white-space: nowrap; }
