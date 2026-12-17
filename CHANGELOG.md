@@ -10,6 +10,7 @@ All notable changes to Aoede. The format follows
 
 - Phones: two quick taps play a song or open an album, the sidebar opens
   over the page from ☰, and the top and play bars fit the screen.
+- The song playing shows ▶ before its title in the list (❚❚ when paused).
 - The sidebar folds away with ☰ or `\`, and stays as you left it.
 - About, in Settings: who made Aoede, where its name comes from, and that
   it is not affiliated with anything else of that name.
@@ -162,6 +163,7 @@ All notable changes to Aoede. The format follows
 
 ### Fixed
 
+- Double-clicking a song that was not selected yet did not play it.
 - Songs started from the list on a phone did not play: the audio routing
   for volume levelling now starts on the first tap or key press.
 
