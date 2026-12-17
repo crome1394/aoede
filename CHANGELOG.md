@@ -56,8 +56,8 @@ All notable changes to Aoede. The format follows
   when MusicBrainz is slow to answer.
 - **Go to** (Ctrl+K, ⌘K): type part of a name to jump to All music, a
   library, a playlist or a Manage page; the song list then has the keyboard.
-- Windows move: drag one by its heading; double-click the heading to put it
-  back. The info window is bigger and shows the file's path along the bottom.
+- Every window moves: drag it by its heading or title, or by its empty
+  edge; double-click there to put it back. The info window is bigger and shows the file's path along the bottom.
 - Dragging songs onto a playlist marks the one under the pointer clearly
   (“＋ Add here”). Library and Manage in the sidebar are indented like the
   playlists.
