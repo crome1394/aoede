@@ -139,8 +139,17 @@ fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
 
 /// Opens a file for its tags, by its content (a temporary copy has no
 /// telling name), with pictures, so saving keeps them.
+/// How far past a tag to look for the audio. lofty's default, 1 KiB, is
+/// less than some rips leave between the `ID3v2` tag and the first frame:
+/// with it, those files could be read (by their extension) but not written.
+const MAX_JUNK: usize = 1 << 20;
+
+fn parse_options() -> ParseOptions {
+    ParseOptions::new().read_cover_art(true).max_junk_bytes(MAX_JUNK)
+}
+
 fn open_tagged(path: &Path) -> Result<lofty::file::TaggedFile> {
-    Ok(Probe::open(path)?.options(ParseOptions::new().read_cover_art(true)).guess_file_type()?.read()?)
+    Ok(Probe::open(path)?.options(parse_options()).guess_file_type()?.read()?)
 }
 
 /// Plans writing tags: each song with what to set in it. A song whose file
@@ -297,6 +306,24 @@ fn apply_to(tag: &mut Tag, set: &Map<String, Value>) {
     }
 }
 
+/// Gives comments and lyrics whose language is not three letters (some
+/// rippers wrote zero bytes) "XXX", ID3's "unknown": the tag writer will not
+/// write them back otherwise. Their text is kept as it is.
+fn fix_languages(tag: &mut Tag) {
+    let bad = |i: &lofty::tag::TagItem| !i.lang().iter().all(u8::is_ascii_alphabetic);
+    let mut keys: Vec<ItemKey> = tag.items().filter(|i| bad(i)).map(lofty::tag::TagItem::key).collect();
+    keys.dedup();
+    for key in keys {
+        let items: Vec<_> = tag.take(key).collect();
+        for mut item in items {
+            if bad(&item) {
+                item.set_lang(*b"XXX");
+            }
+            tag.push(item);
+        }
+    }
+}
+
 /// Writes the fields into every tag the file has (or a new one of its
 /// format's main kind). MP3s get ID3v2.3, which every player reads.
 pub fn write(path: &Path, set: &Map<String, Value>) -> Result<()> {
@@ -308,15 +335,110 @@ pub fn write(path: &Path, set: &Map<String, Value>) -> Result<()> {
     for kind in kinds {
         if let Some(tag) = tagged.tag_mut(kind) {
             apply_to(tag, set);
+            if kind == lofty::tag::TagType::Id3v2 {
+                fix_languages(tag);
+            }
         }
     }
-    tagged.save_to_path(path, WriteOptions::default().use_id3v23(true)).context("writing the tags")?;
+    tagged.save_to_path(path, WriteOptions::default().use_id3v23(true).parse_options(parse_options())).context("writing the tags")?;
     Ok(())
 }
 
-/// A digest of a file's audio packets as stored (not decoded), leaving
-/// out the tags: equal for two files exactly when their audio is.
+/// A digest of a file's audio as stored (not decoded), leaving out the
+/// tags: equal for two files exactly when their audio is. MP3s: the bytes
+/// between the tags; others: ffmpeg's digest of the audio packets.
 pub fn audio_digest(path: &Path) -> Result<String> {
+    let mp3 = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
+    if mp3 { mp3_digest(path) } else { packet_digest(path) }
+}
+
+/// Where an MP3's audio starts and ends: after the `ID3v2` tags (and any
+/// zero padding) at the front, before `ID3v1`, `APEv2`, `Lyrics3` and appended
+/// `ID3v2` tags at the end. `ffmpeg` cannot be used for MP3s: when the last
+/// frame is cut short (common in old rips), its last packet runs on into
+/// the `ID3v1` tag, so editing that tag looks like changed audio.
+pub fn mp3_audio_range(path: &Path) -> Result<(u64, u64)> {
+    let (_, start) = mp3_front(path)?;
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let mut at = |pos: u64, n: usize| read_at(&mut f, pos, n);
+    let mut end = len;
+    loop {
+        if end >= start + 128 && at(end - 128, 3)? == b"TAG" {
+            end -= 128;
+        } else if end >= start + 32 && at(end - 32, 8)? == b"APETAGEX" {
+            let foot = at(end - 32, 32)?;
+            let size = u64::from(u32::from_le_bytes(foot[12..16].try_into()?));
+            let flags = u32::from_le_bytes(foot[20..24].try_into()?);
+            end = end.checked_sub(size + if flags & 0x8000_0000 != 0 { 32 } else { 0 }).context("an APE tag longer than the file")?;
+        } else if end >= start + 15 && at(end - 9, 9)? == b"LYRICS200" {
+            let size: u64 = String::from_utf8(at(end - 15, 6)?)?.parse().context("a Lyrics3 tag with no size")?;
+            end = end.checked_sub(size + 15).context("a Lyrics3 tag longer than the file")?;
+        } else if end >= start + 10 && at(end - 10, 3)? == b"3DI" {
+            let foot = at(end - 10, 10)?;
+            end = end.checked_sub(syncsafe(&foot[6..10]) + 20).context("an ID3v2 tag longer than the file")?;
+        } else {
+            break;
+        }
+        if end < start {
+            bail!("the tags overlap");
+        }
+    }
+    Ok((start, end))
+}
+
+fn read_at(f: &mut std::fs::File, pos: u64, n: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut buf = vec![0u8; n];
+    f.seek(SeekFrom::Start(pos))?;
+    f.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
+fn syncsafe(b: &[u8]) -> u64 {
+    (u64::from(b[0] & 0x7f) << 21) | (u64::from(b[1] & 0x7f) << 14) | (u64::from(b[2] & 0x7f) << 7) | u64::from(b[3] & 0x7f)
+}
+
+/// The front of an MP3: where its `ID3v2` tags end, and where its audio
+/// starts after any zero padding left outside the tags' size.
+fn mp3_front(path: &Path) -> Result<(u64, u64)> {
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let mut tags_end = 0u64;
+    while tags_end + 10 <= len {
+        let h = read_at(&mut f, tags_end, 10)?;
+        if &h[..3] != b"ID3" {
+            break;
+        }
+        tags_end += 10 + syncsafe(&h[6..10]) + if h[5] & 0x10 != 0 { 10 } else { 0 };
+    }
+    let mut start = tags_end.min(len);
+    while start < len && read_at(&mut f, start, 1)?[0] == 0 {
+        start += 1;
+    }
+    Ok((tags_end.min(len), start))
+}
+
+fn mp3_digest(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Seek, SeekFrom};
+    let (start, end) = mp3_audio_range(path)?;
+    let mut f = std::fs::File::open(path)?;
+    f.seek(SeekFrom::Start(start))?;
+    let mut rest = f.take(end - start);
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = rest.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    Ok(format!("{}:{}", end - start, hex::encode(hash.finalize())))
+}
+
+fn packet_digest(path: &Path) -> Result<String> {
     let out = Command::new("ffmpeg")
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(path)

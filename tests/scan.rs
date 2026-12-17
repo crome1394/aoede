@@ -1237,3 +1237,54 @@ fn editing_tags_writes_a_checked_copy_and_keeps_the_original() {
     assert!(format!("{err:#}").contains("changed since"), "{err:#}");
     assert_eq!(aoede::tags::read(&lab.music.join("A/03.m4a")).unwrap().title.as_deref(), Some("Three, edited elsewhere"));
 }
+
+#[test]
+fn editing_tags_copes_with_old_rips() {
+    use aoede::{changes, retag};
+    use lofty::prelude::*;
+    use serde_json::json;
+    let Some(lab) = Lab::new("retag-old") else { return };
+    // An old rip, by hand: an ID3v2.3 tag with lyrics whose language is
+    // zero bytes, 2000 zeros before the audio, the last frame cut short,
+    // and an ID3v1 tag after it.
+    lab.make("Old/raw.mp3", 440, &[]);
+    let raw = std::fs::read(lab.music.join("Old/raw.mp3")).unwrap();
+    std::fs::remove_file(lab.music.join("Old/raw.mp3")).unwrap();
+    let skip = 10 + (usize::from(raw[6]) << 21 | usize::from(raw[7]) << 14 | usize::from(raw[8]) << 7 | usize::from(raw[9]));
+    let audio = &raw[skip..raw.len() - 100];
+    let frame = |id: &[u8], data: &[u8]| [id, &u32::try_from(data.len()).unwrap().to_be_bytes(), &[0, 0], data].concat();
+    let frames = [frame(b"TIT2", b"\0Cut Short"), frame(b"TYER", b"\x001963"), frame(b"USLT", b"\0\0\0\0\0la la la")].concat();
+    let n = frames.len();
+    let seven = |shift: usize| u8::try_from(n >> shift & 0x7f).unwrap();
+    let header = [b"ID3\x03\0\0".as_slice(), &[seven(21), seven(14), seven(7), seven(0)]].concat();
+    let mut v1 = b"TAG".to_vec();
+    for (text, width) in [("Cut Short", 30), ("Old Band", 30), ("Old Album", 30), ("1963", 4), ("", 30)] {
+        let mut field = text.as_bytes().to_vec();
+        field.resize(width, 0);
+        v1.extend(field);
+    }
+    v1.push(255);
+    let file = [header, frames, vec![0; 2000], audio.to_vec(), v1].concat();
+    std::fs::write(lab.music.join("Old/01.mp3"), &file).unwrap();
+    let sound = retag::audio_digest(&lab.music.join("Old/01.mp3")).unwrap();
+    assert!(sound.starts_with(&format!("{}:", audio.len())), "the audio found between the tags: {sound}");
+
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Music", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let id = lab.id_of("Old/01.mp3").unwrap();
+    let set = json!({ "year": 1977, "title": "Cut Short (Mono)" }).as_object().unwrap().clone();
+    let plan = retag::plan(&conn, &[(id, set)]).unwrap().unwrap();
+    assert!(changes::claim(&conn, plan.id).unwrap());
+    drop(conn);
+    changes::apply(&lab.db(), &lab.dir, plan.id).unwrap();
+
+    let path = lab.music.join("Old/01.mp3");
+    let m = aoede::tags::read(&path).unwrap();
+    assert_eq!((m.title.as_deref(), m.year), (Some("Cut Short (Mono)"), Some(1977)));
+    assert_eq!(retag::audio_digest(&path).unwrap(), sound, "not one audio byte changed");
+    let tagged = lofty::probe::Probe::open(&path).unwrap().read().unwrap();
+    let lyrics = tagged.tag(lofty::tag::TagType::Id3v2).unwrap().get_items(lofty::tag::ItemKey::UnsyncLyrics).next().map(|i| (i.lang().to_owned(), i.value().text().map(str::to_owned)));
+    assert_eq!(lyrics, Some((*b"XXX", Some("la la la".to_string()))), "the lyrics kept, their language now 'unknown'");
+    assert_eq!(std::fs::read(lab.music.join(format!(".aoede-trash/plan-{}/Old/01.mp3", plan.id))).unwrap(), file, "the original kept as it was");
+}
