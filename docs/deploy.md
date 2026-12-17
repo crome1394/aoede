@@ -243,6 +243,8 @@ copied, the copy gets the new details, and it replaces the original only
 when its audio is exactly the same (checked with ffmpeg) and the details
 read back right. MP3s get ID3v2.3 tags, which every player reads; WMA and
 a few other formats cannot be written and are refused.
+Where the file has no title, artist or album, the editor starts with the
+name Aoede guessed from the file name (slanted); saving writes it in.
 
 The original goes into the library's `.aoede-trash/plan-N` folder (`N` is
 the edit's number in "Changes made to files"). Once you are happy with an

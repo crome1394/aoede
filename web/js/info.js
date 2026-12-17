@@ -164,10 +164,18 @@ const asText = (v) => (v == null ? '' : String(v));
 function editForm(t) {
   const inputs = {};
   const input = (f) => {
+    // An empty tag shows the name guessed from the file name, marked as a
+    // guess: saved, it is written into the file like a typed value.
+    const guess = t[f.key] == null ? t[`guess_${f.key}`] : null;
     const i = f.check
       ? el('input', { type: 'checkbox', checked: !!t.compilation })
-      : el('input', { type: f.number ? 'number' : 'text', value: asText(t[f.key]), spellcheck: false, min: 1, ...(f.number ? { inputMode: 'numeric' } : {}) });
+      : el('input', { type: f.number ? 'number' : 'text', value: asText(t[f.key] ?? guess), spellcheck: false, min: 1, ...(f.number ? { inputMode: 'numeric' } : {}) });
     i.dataset.field = f.key;
+    if (guess) {
+      i.classList.add('guessed');
+      i.title = 'Guessed from the file name; saving writes it into the file';
+      i.addEventListener('input', () => { i.classList.remove('guessed'); i.removeAttribute('title'); }, { once: true });
+    }
     inputs[f.key] = i;
     return i;
   };
@@ -177,7 +185,7 @@ function editForm(t) {
   const by = Object.fromEntries(EDITABLE.map((f) => [f.key, f]));
   const whole = el('input', { type: 'checkbox', id: 'info-whole' });
   const wholeLabel = el('label', { class: 'check wide' }, whole, el('span', { id: 'info-whole-text', text: ' Also set the album’s details on every song of this album' }));
-  const note = el('p', { class: 'muted small wide', text: 'Fields marked ◆ are the album’s: with the box above ticked, they are set on all its songs. An empty field is taken out of the file.' });
+  const note = el('p', { class: 'muted small wide', text: `Fields marked ◆ are the album’s: with the box above ticked, they are set on all its songs. An empty field is taken out of the file.${t.guess_title || t.guess_artist || t.guess_album ? ' Slanted, colored values are guessed from the file name, for fields the file has no tag for; they are written in when you save, unless you clear them.' : ''}` });
   const save = el('button', { type: 'submit', text: 'Save…' });
   const cancel = el('button', { type: 'button', class: 'quiet', text: 'Cancel' });
   const msg = el('span', { class: 'small', 'aria-live': 'polite' });

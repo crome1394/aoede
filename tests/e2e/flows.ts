@@ -374,6 +374,26 @@ await p.evaluate(() => (document.querySelector('#info [data-tab="details"]') as 
 await shot("info-details");
 await p.keyboard.press("Escape");
 
+// A song without tags: the editor offers the names guessed from its file
+// name, marked, and leaves fields with no guess empty.
+await pick("genre", "All");
+await p.focus("#q");
+await p.keyboard.type("scorch");
+await p.waitForFunction(() => document.getElementById("count")!.textContent!.startsWith("1 song,"), { timeout: 5000 }).catch(() => {});
+check("search finds the untagged mix", (await text("#count")).startsWith("1 song,"), `${await text("#count")} / view ${await p.evaluate(() => document.querySelector(".views [aria-selected=true]")?.textContent)} / ${await p.$eval("#q", (q) => (q as HTMLInputElement).value)}`);
+await p.click(".tl-row:not(.loading)");
+await p.keyboard.press("i");
+await p.waitForFunction(() => !document.getElementById("info")!.classList.contains("loading") && !(document.getElementById("info-edit") as HTMLElement).hidden, { timeout: 5000 }).catch(() => {});
+await p.click("#info-edit");
+await p.waitForSelector("#info-details form.info-edit", { timeout: 5000 });
+const guessedInputs = await p.$$eval("#info-details form.info-edit input[data-field]", (is) => Object.fromEntries(is.map((i) => [(i as HTMLInputElement).dataset.field, `${(i as HTMLInputElement).value}${i.classList.contains("guessed") ? " (guessed)" : ""}`])));
+check("the editor offers guessed names for empty tags", guessedInputs.title === "The best of Forever Hardcore part 1 (guessed)" && guessedInputs.artist === "DJ Scorch (guessed)" && guessedInputs.composer === "" && guessedInputs.genre === "", guessedInputs);
+await shot("edit-guessed");
+await p.keyboard.press("Escape");
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await sleep(600);
+
 // Settings: colors and the play bar's place, kept after a reload.
 await p.keyboard.press(",");
 await sleep(300);

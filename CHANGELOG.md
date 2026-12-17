@@ -34,7 +34,9 @@ All notable changes to Aoede. The format follows
   plan first; each file gets its new tags in a copy that replaces it only
   once its audio is checked to be identical and the tags read back. The
   originals are kept in the library's `.aoede-trash` (Settings → Editing
-  switches that off), and Undo writes the old details back.
+  switches that off), and Undo writes the old details back. A field the
+  file has no tag for starts with the name guessed from the file name,
+  marked, so saving writes it in.
 
 ### Changed
 
