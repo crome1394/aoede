@@ -58,6 +58,8 @@ All notable changes to Aoede. The format follows
   Rules can test a song's Library kind.
 - Settings → Playlists lists your smart playlists: Show (in the sidebar or
   not), Edit rules…, and for built-in ones Back to the default.
+- Settings → Editing: “After saving, close the info window and show the song
+  in the list” can be turned off.
 - Editing several songs lays out Track and Disc as “… of …”, as for one song.
 - Song list columns move: drag a heading onto another, or use ◂ ▸ in the
   right-click menu; "Usual order" there puts them back.
