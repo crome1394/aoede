@@ -31,6 +31,7 @@
   </form>
 </div>
 <header class="top">
+  <button type="button" id="toggle-side" class="quiet" title="Show or hide the sidebar (\)" aria-label="Sidebar" aria-controls="side">☰</button>
   <img src="favicon.svg" width="28" height="28" alt="">
   <h1>Aoede</h1>
   <div class="views" role="tablist" aria-label="View">
@@ -44,7 +45,7 @@
   <button type="button" id="settings-button" class="quiet" title="Settings (,)" aria-label="Settings">⚙</button>
 </header>
 <div class="shell">
-  <nav class="side" aria-label="Libraries">
+  <nav class="side" id="side" aria-label="Libraries">
     <h3>Library</h3>
     <ul id="libs" class="pick"></ul>
     <div class="side-head"><h3>Playlists</h3>
@@ -167,6 +168,7 @@
     <button type="button" role="tab" data-tab="player">Player</button>
     <button type="button" role="tab" data-tab="network">Network</button>
     <button type="button" role="tab" data-tab="account">Account</button>
+    <button type="button" role="tab" data-tab="about">About</button>
   </div>
   <section data-panel="appearance">
     <h3>Theme</h3>
@@ -243,6 +245,27 @@
     <div class="row"><button id="acct-others" type="button" class="quiet">Sign out every other device</button></div>
     <h3>Activity</h3>
     <ul id="acct-activity" class="activity"></ul>
+  </section>
+  <section data-panel="about" class="about" hidden>
+    <div class="about-head">
+      <img src="favicon.svg" width="56" height="56" alt="">
+      <div>
+        <h2>Aoede</h2>
+        <p class="muted small">A music library and player for your own collection, in the browser.
+          Version <span id="about-version">…</span></p>
+      </div>
+    </div>
+    <h3>Made by</h3>
+    <p><a href="https://github.com/crome1394" target="_blank" rel="noopener">crome1394 on GitHub</a>
+      · <a href="https://github.com/crome1394/aoede" target="_blank" rel="noopener">source code</a>
+      · free and open source under the MIT License</p>
+    <h3>The name</h3>
+    <p>In ancient Greek myth, Aoede (“song”) was one of the three original Muses, the Muse of
+      voice and song. Her name was later given to one of Jupiter's moons, Aoede
+      (Jupiter XLI), discovered in 2003. Aoede is named after both.</p>
+    <h3>Not affiliated</h3>
+    <p class="muted">Aoede is an independent personal project. It is not affiliated with, endorsed
+      by or connected to any artist, band, company or product that bears the name Aoede.</p>
   </section>
   <form method="dialog"><button>Close</button></form>
 </dialog>
@@ -336,6 +359,7 @@
     <tr><td><kbd>Delete</kbd></td><td>In a playlist: take the selected song out of it</td></tr>
     <tr><td><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>In a playlist: move the selected song up or down (or drag it)</td></tr>
     <tr><td><kbd>Menu</kbd> or right-click</td><td>Everything that can be done with a song or playlist</td></tr>
+    <tr><td><kbd>\</kbd></td><td>Show or hide the sidebar</td></tr>
     <tr><td><kbd>B</kbd></td><td>Show or hide the column browser</td></tr>
     <tr><td><kbd>V</kbd></td><td>Switch between songs and albums</td></tr>
     <tr><td><kbd>?</kbd></td><td>This list</td></tr>

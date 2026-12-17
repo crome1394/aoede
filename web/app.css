@@ -58,6 +58,14 @@ button.on { background: var(--accent); color: var(--on-accent); }
 
 /* Layout */
 .shell { display: grid; grid-template-columns: 14.5rem minmax(0, 1fr) auto; min-height: 0; }
+/* Folded (or floating, on a phone), the sidebar takes no column. */
+.shell.no-side { grid-template-columns: minmax(0, 1fr) auto; }
+.shell.no-side .side { display: none; }
+.about-head { display: flex; gap: 1rem; align-items: center; margin-bottom: .5rem; }
+.about-head h2 { margin: 0; color: var(--accent); }
+.about-head p { margin: .2rem 0 0; }
+.about p { max-width: 38rem; line-height: 1.5; }
+#toggle-side { font-size: 1.1rem; padding: .1rem .5rem; }
 .side { background: var(--side); border-right: 1px solid var(--line); padding: .5rem 0; overflow: auto; }
 .side h3 { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: .8rem 1rem .3rem; }
 .content { min-width: 0; min-height: 0; display: flex; }
@@ -396,3 +404,21 @@ dialog.smart .field { grid-template-columns: 4rem 1fr; }
 input.short { width: 5.5rem; }
 .limit { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
 .check-inline { display: inline-flex; align-items: center; gap: .3rem; }
+
+/* Narrow screens (phones). Last, so these win. */
+@media (max-width: 50rem) {
+  .shell { position: relative; grid-template-columns: minmax(0, 1fr) auto; }
+  .shell .side { position: absolute; z-index: 30; top: 0; bottom: 0; left: 0; width: min(16rem, 85vw); box-shadow: 0 0 1.5rem rgba(0, 0, 0, .35); }
+  /* The top bar: search on a line of its own. */
+  .top { flex-wrap: wrap; row-gap: .4rem; padding: .4rem .6rem; }
+  .top h1, .top > img { display: none; }
+  .top .grow { display: none; }
+  #q { order: 10; flex: 1 1 100%; }
+  /* The play bar: the song and controls, then the seek bar under them. The
+     phone's own buttons set the volume. */
+  .player { flex-wrap: wrap; gap: .3rem .5rem; padding: .4rem .6rem; }
+  .np-what { flex: 1 1 0; width: auto; }
+  .np-time { order: 10; flex: 1 1 100%; min-width: 0; }
+  #np-mute, #np-volume, #np-shuffle, #np-repeat { display: none; }
+  .np-controls button { min-width: 2rem; padding: .3rem .35rem; }
+}

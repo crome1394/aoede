@@ -856,6 +856,28 @@ await p.focus("#q");
 await p.keyboard.press("Escape");
 await sleep(600);
 
+// The sidebar folds away and back with \ (and its button), and stays so.
+const sideShown = () => p.$eval("#side", (e) => getComputedStyle(e).display !== "none");
+await p.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+await p.keyboard.press("\\");
+await sleep(300);
+const folded = !(await sideShown()) && JSON.parse((await p.evaluate(() => localStorage.getItem("aoede.ui")))!).side === false
+  && await p.evaluate(() => document.querySelector("main")!.getBoundingClientRect().width > innerWidth * 0.6);
+await p.click("#toggle-side");
+await sleep(300);
+check("the sidebar folds away and comes back", folded && await sideShown(), folded);
+
+// About, in Settings.
+await p.click("#settings-button");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="about"]') as HTMLElement).click());
+await p.waitForFunction(() => document.getElementById("about-version")!.textContent !== "…", { timeout: 5000 }).catch(() => {});
+const about = await text('#settings [data-panel="about"]');
+check("About names the maker, the moon and the version", about.includes("crome1394") && about.includes("Jupiter") && /not affiliated/i.test(about) && /0\.1\.0/.test(about), about);
+await shot("about");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="appearance"]') as HTMLElement).click());
+await p.keyboard.press("Escape");
+await sleep(300);
+
 // Libraries page.
 await p.evaluate(() => (document.querySelector('[data-page="libraries"]') as HTMLElement).click());
 await sleep(600);

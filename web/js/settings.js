@@ -240,7 +240,13 @@ export function open() {
   $('settings').showModal();
   if (tabber.current() === 'network') drawNetwork();
   if (tabber.current() === 'account') drawAccount();
+  if (tabber.current() === 'about') drawAbout();
   $('settings').querySelector(`[role="tab"][aria-selected="true"]`)?.focus();
+}
+
+async function drawAbout() {
+  const about = await api('health').catch(() => null);
+  $('about-version').textContent = about ? `${about.version} (database schema ${about.schema})` : 'unknown';
 }
 
 export function setup() {
@@ -250,6 +256,7 @@ export function setup() {
       localStorage.setItem('aoede.settings-tab', tab);
       if (tab === 'network') drawNetwork();
       if (tab === 'account') drawAccount();
+      if (tab === 'about') drawAbout();
     },
   });
   $('acct-signout').addEventListener('click', signOut);

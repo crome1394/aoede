@@ -2,6 +2,7 @@
 // Chrome on Android). Run by run.sh after flows.ts, which set the password.
 import puppeteer, { KnownDevices } from "npm:puppeteer-core@23.11.1";
 
+const OUT = Deno.args[0];
 const BASE = Deno.env.get("AOEDE_URL") ?? "http://127.0.0.1:3951";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
@@ -46,9 +47,20 @@ const state = () => p.evaluate(() => ({
 }));
 
 // Starting a song from the list with a double tap.
-// The Music library, and a song in it.
-await p.evaluate(() => [...document.querySelectorAll(".side li")].find((li) => li.textContent === "Music")!.click());
+// The sidebar starts folded on a phone, opens over the page, and folds
+// again once a library is chosen in it.
+const sideShown = () => p.$eval("#side", (e) => getComputedStyle(e).display !== "none");
+check("the sidebar starts folded on a phone", !(await sideShown()));
+await p.tap("#toggle-side");
+await sleep(300);
+check("the sidebar button opens it", await sideShown());
+const music = await p.evaluate(() => {
+  const b = [...document.querySelectorAll(".side li")].find((li) => li.textContent === "Music")!.getBoundingClientRect();
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+});
+await p.touchscreen.tap(music.x, music.y);
 await sleep(1000);
+check("choosing a library folds it again", !(await sideShown()));
 const rect = await p.evaluate(() => {
   const r = [...document.querySelectorAll(".tl-row:not(.loading)")].find((r) => r.textContent!.includes("Say You, Say Me"));
   const b = r?.getBoundingClientRect();
@@ -62,6 +74,11 @@ await p.touchscreen.tap(x, y);
 await sleep(3000);
 const s = await state();
 check("a double tap on a song plays it, with sound", s.title === "Say You, Say Me" && s.play === "❚❚" && s.now !== "0:00" && s.contexts.every((c: string) => c === "running"), s);
+
+await p.screenshot({ path: `${OUT}/phone.png` });
+await p.tap("#toggle-side");
+await sleep(300);
+await p.screenshot({ path: `${OUT}/phone-sidebar.png` });
 
 await browser.close();
 Deno.exit(failed ? 1 : 0);

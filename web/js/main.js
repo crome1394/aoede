@@ -50,6 +50,37 @@ for (const [version, keys] of Object.entries(NEW_COLUMNS)) {
   }
 }
 const save = () => localStorage.setItem('aoede.ui', JSON.stringify(state));
+
+// ---- The sidebar: shown or folded away -----------------------------------
+//
+// On a narrow screen (a phone) it starts folded and opens over the page,
+// folding again once something in it is chosen.
+
+const narrow = matchMedia('(max-width: 50rem)');
+state.side ??= !narrow.matches;
+if (narrow.matches) state.side = false;
+
+function showSide() {
+  document.querySelector('.shell').classList.toggle('no-side', !state.side);
+  $('toggle-side').classList.toggle('on', state.side);
+  $('toggle-side').setAttribute('aria-expanded', String(state.side));
+}
+
+function toggleSide(on = !state.side) {
+  state.side = on;
+  save();
+  showSide();
+}
+showSide();
+$('toggle-side').addEventListener('click', () => toggleSide());
+narrow.addEventListener('change', () => toggleSide(!narrow.matches));
+// A choice made in it, or a tap beside it, folds it on a phone.
+$('side').addEventListener('click', (e) => {
+  if (narrow.matches && e.target.closest('li') && !e.target.closest('button')) toggleSide(false);
+});
+document.addEventListener('pointerdown', (e) => {
+  if (narrow.matches && state.side && !e.target.closest('#side, #toggle-side, dialog, .menu')) toggleSide(false);
+});
 save();
 
 await ready();
@@ -503,6 +534,8 @@ document.addEventListener('keydown', (e) => {
     $('help').showModal();
   } else if (e.key === 'b' || e.key === 'B') {
     toggleBrowser();
+  } else if (e.key === '\\') {
+    toggleSide();
   } else if (e.key === 'v' || e.key === 'V') {
     state.view = state.view === 'songs' ? 'albums' : 'songs';
     save();
