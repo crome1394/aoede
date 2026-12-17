@@ -340,7 +340,8 @@ await p.keyboard.press("i");
 await p.waitForSelector("#info[open]");
 await sleep(100);
 check("and opens where it was put", JSON.stringify(await infoBox()) === JSON.stringify(moved), await infoBox());
-await p.$eval("#info .dialog-head", (h) => h.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+const headNow = await p.$eval("#info .dialog-head", (h) => { const r = h.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 20 }; });
+await p.mouse.click(headNow.x, headNow.y, { clickCount: 2 });
 check("a double-click puts it back", JSON.stringify(await infoBox()) === JSON.stringify(infoBefore), await infoBox());
 const infoSizes = [];
 for (const tab of ["details", "artwork", "sorting", "file"]) {
@@ -1337,6 +1338,32 @@ await p.click("#ask-ok");
 await p.waitForFunction(() => /forgot 1 song/.test(document.getElementById("progress")!.textContent!) && /Last scan/.test(document.getElementById("progress")!.textContent!), { timeout: 15000 }).catch(() => {});
 check("forgotten and read again, as new", /forgot 1 song, then .*1 new/.test(await text("#progress")), await text("#progress"));
 await shot("rescan-done");
+
+// Every window moves, those without a heading strip too: help, by its
+// title; the question box, by its edge.
+const dragBy = async (sel: string, x: number, y: number) => {
+  const box = () => p.$eval(sel, (d) => { const r = d.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top) }; });
+  const before = await box();
+  await p.mouse.move(before.x + x, before.y + y);
+  await p.mouse.down();
+  await p.mouse.move(before.x + x - 100, before.y + y + 30, { steps: 4 });
+  await p.mouse.up();
+  const after = await box();
+  return after.x === before.x - 100 && after.y === before.y + 30 ? "" : JSON.stringify({ before, after });
+};
+await p.keyboard.press("Escape").catch(() => {});
+await p.click("#help-button");
+await p.waitForSelector("#help[open]");
+
+await p.$eval("#help", (d) => { d.scrollTop = 0; });
+const helpTitle2 = await p.$eval("#help h2", (h) => { const r = h.getBoundingClientRect(), d = h.closest("dialog")!.getBoundingClientRect(); return { x: r.left - d.left + 10, y: r.top - d.top + r.height / 2 }; });
+const helpMoved = await dragBy("#help", helpTitle2.x, helpTitle2.y);
+check("the help window moves by its title", helpMoved === "", helpMoved);
+await p.keyboard.press("Escape");
+await p.evaluate(() => (document.getElementById("ask") as HTMLDialogElement).showModal());
+const askMoved = await dragBy("#ask", 4, 40);
+check("the question box moves by its edge", askMoved === "", askMoved);
+await p.evaluate(() => (document.getElementById("ask") as HTMLDialogElement).close());
 
 // Go to (Ctrl+K): a playlist, then All music, by name; the list has the keys.
 await p.keyboard.press("Escape").catch(() => {});

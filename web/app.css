@@ -270,8 +270,8 @@ dialog.tabbed { width: min(48rem, 94vw); height: min(42rem, 90vh); padding: 0; f
 dialog.tabbed[open] { display: flex; }
 dialog.info { width: min(56rem, 96vw); height: min(50rem, 94vh); }
 .info-path { flex: none; padding: .45rem 1.4rem; border-top: 1px solid var(--line); font-family: ui-monospace, monospace; font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
-.dialog-head.handle { cursor: move; user-select: none; }
-.dialog-head.handle input, .dialog-head.handle button { cursor: auto; }
+dialog .handle { cursor: move; user-select: none; }
+dialog .handle input, dialog .handle button { cursor: auto; }
 #goto { width: min(30rem, 92vw); }
 #lookup-msg.busy { display: flex; align-items: center; gap: .5rem; }
 .spinner { width: 1rem; height: 1rem; flex: none; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }

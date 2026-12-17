@@ -17,7 +17,7 @@ import { confirmBox } from './playlists.js';
 import * as settings from './settings.js';
 import * as touch from './touch.js';
 import * as goto from './goto.js';
-import { movable } from './movable.js';
+import * as movable from './movable.js';
 import { eye } from './eye.js';
 
 touch.setup();
@@ -623,7 +623,7 @@ function places() {
 goto.setup(places);
 // A library hidden or shown again: the sidebar, and All music, change.
 document.addEventListener('aoede:libraries', () => { showSidebar(); if (state.library == null && state.playlist == null) refresh(); });
-for (const d of document.querySelectorAll('dialog')) movable(d);
+movable.all();
 
 document.addEventListener('keydown', (e) => {
   // Go to, from anywhere but another window.
