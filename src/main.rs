@@ -106,7 +106,8 @@ fn main() -> Result<()> {
         ["setup-code"] => setup_code(),
         ["network", "port", "reset"] => network_port(None),
         ["network", "port", port] => network_port(Some(port)),
-        ["backup"] => backup_cmd(),
+        ["backup"] => backup_cmd("manual"),
+        ["backup", "--before-upgrade"] => backup_cmd("before-upgrade"),
         ["backup", "list"] => backup_list(),
         ["restore", from] => restore_cmd(from),
         ["export", file] => export_cmd(file),
@@ -218,10 +219,17 @@ fn playlist_import(file: &str, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn backup_cmd() -> Result<()> {
+/// Copies the database as it is: it is not upgraded first (the install
+/// script backs up with the new binary before the upgrade).
+fn backup_cmd(kind: &str) -> Result<()> {
     let cfg = Config::from_env()?;
-    let conn = open_db(&cfg)?;
-    let b = backup::make(&conn, &cfg.data, "manual")?;
+    let path = cfg.db_path();
+    if !path.exists() {
+        bail!("there is no database at {} yet", path.display());
+    }
+    let conn = rusqlite::Connection::open(&path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    let b = backup::make(&conn, &cfg.data, kind)?;
     println!("Backed up to {} ({} MB).", backup::dir(&cfg.data).join(&b.name).display(), b.size.div_ceil(1_000_000));
     Ok(())
 }

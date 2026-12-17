@@ -1069,3 +1069,23 @@ async fn backups_export_import_and_downloads_only_read() {
     assert!(headers["content-disposition"].to_str().unwrap().contains("aoede-export-"));
     assert!(serde_json::from_slice::<export::Export>(&json).is_ok());
 }
+
+#[test]
+fn restoring_a_file_copy_takes_its_write_ahead_log() {
+    use aoede::backup;
+    let Some(lab) = Lab::new("wal-copy") else { return };
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Music", &lab.music, "music").unwrap();
+    // Still open: the newest change is only in the write-ahead log.
+    conn.execute("INSERT INTO settings (key, value) VALUES ('wal.test', 'newest')", []).unwrap();
+    let dir = backup::dir(&lab.dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(lab.db(), dir.join("before-upgrade-2026-01-01-000000.db")).unwrap();
+    std::fs::copy(lab.dir.join("aoede.db-wal"), dir.join("before-upgrade-2026-01-01-000000.db-wal")).unwrap();
+    drop(conn);
+    std::fs::remove_file(lab.db()).unwrap();
+    let from = backup::find(&lab.dir, "before-upgrade-2026-01-01-000000.db").unwrap().unwrap();
+    backup::restore(&lab.dir, &lab.db(), &from).unwrap();
+    let conn = db::open(&lab.db()).unwrap();
+    assert_eq!(db::setting(&conn, "wal.test").unwrap().as_deref(), Some("newest"));
+}

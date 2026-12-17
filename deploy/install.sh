@@ -33,18 +33,25 @@ fi
 install -m 755 "$BIN" /usr/local/bin/aoede.new
 
 # Before an upgrade, keep a copy of the database as it was: a new version
-# may upgrade it on start. The service is stopped for the copy, so the
-# copy is whole. The last five are kept.
+# may upgrade it on start. The service is stopped first. The new binary
+# makes the copy (`aoede backup --before-upgrade` does not upgrade the
+# database, and checks the copy); if it cannot, the files are copied as
+# they are, the database with its write-ahead log. The last five are kept.
 if [[ -f /var/lib/aoede/aoede.db ]]; then
   BACKUPS=/var/lib/aoede/backups
   install -d -o aoede -g "$(id -gn aoede)" -m 700 "$BACKUPS"
   systemctl stop aoede 2>/dev/null || true
-  STAMP="$(date +%Y-%m-%d-%H%M%S)"
-  for f in /var/lib/aoede/aoede.db /var/lib/aoede/aoede.db-wal; do
-    [[ -f "$f" ]] && cp -p "$f" "$BACKUPS/before-upgrade-$STAMP.$(basename "$f" | sed 's/^aoede\.//')"
-  done
-  ls -1t "$BACKUPS"/before-upgrade-*.db 2>/dev/null | tail -n +6 | while read -r old; do rm -f "$old" "${old%.db}.db-wal"; done
-  echo "Database copied to $BACKUPS/before-upgrade-$STAMP.db"
+  if made="$(runuser -u aoede -- env AOEDE_ENV_FILE=/etc/aoede.env /usr/local/bin/aoede.new backup --before-upgrade 2>&1)"; then
+    echo "Database copied to ${made#Backed up to }"
+  else
+    echo "aoede backup failed ($made); copying the files instead" >&2
+    STAMP="$(date +%Y-%m-%d-%H%M%S)"
+    for f in /var/lib/aoede/aoede.db /var/lib/aoede/aoede.db-wal; do
+      [[ -f "$f" ]] && cp -p "$f" "$BACKUPS/before-upgrade-$STAMP.$(basename "$f" | sed 's/^aoede\.//')"
+    done
+    echo "Database copied to $BACKUPS/before-upgrade-$STAMP.db"
+  fi
+  ls -1t "$BACKUPS"/before-upgrade-*.db 2>/dev/null | tail -n +6 | while read -r old; do rm -f "$old" "${old%.db}.db-wal" "${old%.db}.db-shm"; done
 fi
 
 mv -f /usr/local/bin/aoede.new /usr/local/bin/aoede

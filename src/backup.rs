@@ -6,7 +6,9 @@
 //!
 //! - `manual`: made from the page or `aoede backup`; the last 10 are kept;
 //! - `daily`: made once a day while Aoede runs; the last 7 are kept;
-//! - `before-upgrade`: made by the install script; it keeps the last 5;
+//! - `before-upgrade`: made by the install script; the last 5 are kept
+//!   (older ones it made by copying files may have a `-wal` beside them,
+//!   which a restore takes along);
 //! - `before-restore`: the database a restore replaced; the last 5 are kept.
 //!
 //! The music is never part of a backup: only what Aoede knows about it
@@ -20,7 +22,7 @@ use serde::Serialize;
 
 use crate::db;
 
-const KEEP: &[(&str, usize)] = &[("manual", 10), ("daily", 7), ("before-restore", 5)];
+const KEEP: &[(&str, usize)] = &[("manual", 10), ("daily", 7), ("before-upgrade", 5), ("before-restore", 5)];
 const DAY: i64 = 24 * 60 * 60;
 
 pub fn dir(data: &Path) -> PathBuf {
@@ -141,6 +143,9 @@ fn prune(data: &Path) -> Result<()> {
     for (kind, keep) in KEEP {
         for old in all.iter().filter(|b| b.kind == *kind).skip(*keep) {
             let _ = std::fs::remove_file(dir(data).join(&old.name));
+            for extra in ["-wal", "-shm"] {
+                let _ = std::fs::remove_file(dir(data).join(format!("{}{extra}", old.name)));
+            }
         }
     }
     Ok(())
@@ -179,6 +184,12 @@ pub fn restore(data: &Path, db_path: &Path, from: &Path) -> Result<i64> {
     std::fs::copy(from, &part).with_context(|| format!("copying {}", from.display()))?;
     for extra in ["db-wal", "db-shm"] {
         let _ = std::fs::remove_file(db_path.with_extension(extra));
+    }
+    // A copy made as files, with its write-ahead log: that holds the newest
+    // changes, and SQLite reads it in when the database is next opened.
+    let wal = PathBuf::from(format!("{}-wal", from.display()));
+    if wal.is_file() {
+        std::fs::copy(&wal, db_path.with_extension("db-wal"))?;
     }
     std::fs::rename(&part, db_path)?;
     prune(data)?;
