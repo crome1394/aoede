@@ -147,20 +147,38 @@ pub struct TrackRow {
 
 #[derive(Debug, Serialize)]
 pub struct Page {
+    /// Songs in the view; -1 (and left out of the JSON) when not counted.
+    #[serde(skip_serializing_if = "is_negative")]
     pub total: i64,
     /// Length of all the tracks in the view, not just this page.
+    #[serde(skip_serializing_if = "is_negative")]
     pub seconds: i64,
     pub offset: i64,
     pub rows: Vec<TrackRow>,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+fn is_negative(n: &i64) -> bool {
+    *n < 0
+}
+
 pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offset: i64, limit: i64) -> Result<Page> {
+    page(conn, f, sort, descending, offset, limit, true)
+}
+
+/// A page of the track list; `count`: also count the whole view (which
+/// takes longer than the page on a big library, so the list asks only once).
+pub fn page(conn: &Connection, f: &Filter, sort: &str, descending: bool, offset: i64, limit: i64, count: bool) -> Result<Page> {
     let w = f.clause(&[]);
-    let (total, ms): (i64, i64) = conn.query_row(
-        &format!("SELECT count(*), coalesce(sum(t.duration_ms), 0) FROM tracks t WHERE {}", w.sql),
-        params_from_iter(&w.args),
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (total, ms): (i64, i64) = if count {
+        conn.query_row(
+            &format!("SELECT count(*), coalesce(sum(t.duration_ms), 0) FROM tracks t WHERE {}", w.sql),
+            params_from_iter(&w.args),
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+    } else {
+        (-1, -1000)
+    };
     let sql = format!("SELECT {ROW} FROM {} WHERE {} ORDER BY {} LIMIT ? OFFSET ?", from(f.user), w.sql, ordering(f, sort, descending));
     let mut args = w.args;
     args.push(limit.clamp(1, 1000).into());
@@ -344,5 +362,10 @@ mod tests {
             tracks(&conn, &f, sort, true, 0, 10).unwrap();
         }
         columns(&conn, &f).unwrap();
+        // Uncounted pages leave the totals out.
+        let json = serde_json::to_value(page(&conn, &f, "artist", false, 0, 10, false).unwrap()).unwrap();
+        assert!(json.get("total").is_none() && json.get("seconds").is_none() && json["rows"].is_array(), "{json}");
+        let json = serde_json::to_value(tracks(&conn, &f, "artist", false, 0, 10).unwrap()).unwrap();
+        assert_eq!(json["total"], 0);
     }
 }

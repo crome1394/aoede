@@ -217,6 +217,9 @@ struct ListQuery {
     #[serde(default)]
     offset: i64,
     limit: Option<i64>,
+    /// Count the whole view too (the default); the song list asks only for
+    /// its first page.
+    count: Option<bool>,
 }
 
 impl ListQuery {
@@ -243,16 +246,52 @@ impl ListQuery {
     }
 }
 
+/// A page of the song list. Run off the async threads: while it waits for
+/// the database, other requests (the page, art, streams) go on; and one the
+/// browser gave up on before its turn (scrolled past) is skipped.
 async fn tracks(AxState(state): AxState<State>, Extension(me): Extension<User>, Query(q): Query<ListQuery>) -> Response {
-    let conn = state.db.lock();
-    if let Some(id) = q.playlist
-        && let Err(no) = mine(&conn, id, &me)
-    {
-        return no;
+    let gone = Gone::new();
+    let flag = gone.flag();
+    let work = tokio::task::spawn_blocking(move || {
+        let conn = state.db.lock();
+        if flag.load(std::sync::atomic::Ordering::Relaxed) {
+            return StatusCode::NO_CONTENT.into_response();
+        }
+        if let Some(id) = q.playlist
+            && let Err(no) = mine(&conn, id, &me)
+        {
+            return no;
+        }
+        let page = q.filter(&conn, me.id).and_then(|f| {
+            browse::page(&conn, &f, &q.sort, q.desc, q.offset, q.limit.unwrap_or(200), q.count.unwrap_or(true))
+        });
+        match page {
+            Ok(page) => Json(page).into_response(),
+            Err(e) => failed(&e),
+        }
+    });
+    let answer = work.await.unwrap_or_else(|e| failed(&anyhow::anyhow!("{e}")));
+    drop(gone);
+    answer
+}
+
+/// Set when a request's handler is dropped (the browser went away), so
+/// work queued for it can be skipped.
+struct Gone(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Gone {
+    fn new() -> Self {
+        Self(std::sync::Arc::default())
     }
-    match q.filter(&conn, me.id).and_then(|f| browse::tracks(&conn, &f, &q.sort, q.desc, q.offset, q.limit.unwrap_or(200))) {
-        Ok(page) => Json(page).into_response(),
-        Err(e) => failed(&e),
+
+    fn flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.0.clone()
+    }
+}
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
