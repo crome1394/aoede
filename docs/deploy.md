@@ -275,6 +275,10 @@ many songs and marks would go before asking. Neither changes a file.
 
 ### Looking an album up
 
+With the album left empty, only the artist is used: up to three of the
+songs' titles are looked for among that artist's recordings (a second
+each), and the releases holding the most of them are offered.
+
 A song with no album name is looked up by its folder: a disc folder ("CD 1",
 "Disc 2") brings its sister discs, the folder above names the album, and
 untagged songs' titles and numbers come from their file names.

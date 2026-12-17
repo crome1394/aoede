@@ -41,6 +41,9 @@ All notable changes to Aoede. The format follows
   MP3s are checked byte for byte between their tags; old rips with a cut
   short last frame, padding before the audio or lyrics with no language
   can be edited too.
+- Look up by the artist alone: leave the album empty, and the songs' titles
+  are looked for among that artist's recordings; the releases holding the
+  most of them come first.
 - Look up shows it is searching: a spinner, the seconds so far, and a note
   when MusicBrainz is slow to answer.
 - **Go to** (Ctrl+K, ⌘K): type part of a name to jump to All music, a
