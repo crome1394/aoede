@@ -453,6 +453,7 @@ input.short { width: 5.5rem; }
 
 /* Editing a song's details in the info window. */
 .fields > .info-edit { grid-column: 1 / -1; }
+.info-edit input[type="checkbox"] { justify-self: start; }
 .info-edit .pair { gap: .4rem; align-items: center; }
 .info-edit .pair { min-width: 0; }
 .info-edit .pair input { width: 4.2rem; min-width: 0; }
