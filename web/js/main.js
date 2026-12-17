@@ -16,6 +16,7 @@ import * as multi from './multiedit.js';
 import { confirmBox } from './playlists.js';
 import * as settings from './settings.js';
 import * as touch from './touch.js';
+import { movable } from './movable.js';
 
 touch.setup();
 
@@ -598,6 +599,8 @@ $('q').addEventListener('keydown', (e) => {
 });
 
 $('help-button').addEventListener('click', () => $('help').showModal());
+
+for (const d of document.querySelectorAll('dialog')) movable(d);
 
 document.addEventListener('keydown', (e) => {
   const typing = e.target.matches('input, textarea, select');
