@@ -8,6 +8,11 @@ All notable changes to Aoede. The format follows
 
 ### Added
 
+- Phones: two quick taps play a song or open an album, the sidebar opens
+  over the page from ☰, and the top and play bars fit the screen.
+- The sidebar folds away with ☰ or `\`, and stays as you left it.
+- About, in Settings: who made Aoede, where its name comes from, and that
+  it is not affiliated with anything else of that name.
 - Gapless playback: 20 seconds before a song ends the next one is fetched
   into a second audio element, which starts the moment the first ends.
   Skipping to it with Next is instant too.
@@ -154,3 +159,9 @@ All notable changes to Aoede. The format follows
   unreadable files, and shows a scan's progress live.
 - `tools/survey.py`: a read-only check of a music folder for damaged files,
   with tags and audio details.
+
+### Fixed
+
+- Songs started from the list on a phone did not play: the audio routing
+  for volume levelling now starts on the first tap or key press.
+
