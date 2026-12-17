@@ -233,7 +233,8 @@ To go back: install the older version, then restore the
 ## Backups
 
 Backups are copies of the database (plays, ratings, playlists, settings;
-never the music) in `/var/lib/aoede/backups/`, each checked as it is made:
+never the music) in `/var/lib/aoede/backups/`, each checked as it is made
+(names carry the time in UTC; the page shows local time):
 
 | Kind | Made | Kept |
 |---|---|---|
