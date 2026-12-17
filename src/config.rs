@@ -73,6 +73,8 @@ pub struct Config {
     pub trusted_proxies: Vec<Net>,
     /// Who may connect at all; empty means anyone who can reach the port.
     pub allow_from: Vec<Net>,
+    /// Where album lookups ask (MusicBrainz's web service).
+    pub musicbrainz: String,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -98,6 +100,7 @@ impl Config {
                 .unwrap_or_default(),
             trusted_proxies: nets("AOEDE_TRUSTED_PROXIES")?,
             allow_from: nets("AOEDE_ALLOW_FROM")?,
+            musicbrainz: var("AOEDE_MUSICBRAINZ_URL").unwrap_or_else(|| crate::lookup::DEFAULT_URL.into()),
         })
     }
 
@@ -118,6 +121,7 @@ impl Config {
             hosts: Vec::new(),
             trusted_proxies: Vec::new(),
             allow_from: Vec::new(),
+            musicbrainz: "http://127.0.0.1:9/".into(),
         }
     }
 }

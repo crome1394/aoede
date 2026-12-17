@@ -35,6 +35,7 @@ pub fn routes() -> Router<State> {
         .route("/health/forget", post(forget))
         .route("/health/trash", post(trash))
         .route("/tags", post(edit_tags))
+        .route("/lookup/album", post(lookup_album))
         .route("/plans/{id}/undo", post(undo))
         .route("/settings/tags", get(tag_settings).merge(put(tag_settings_set).layer(from_fn(crate::account::need_admin))))
         .layer(from_fn(need_fix_library));
@@ -360,6 +361,37 @@ async fn edit_tags(AxState(state): AxState<State>, Json(t): Json<TagEdits>) -> R
         Ok(Ok(Ok(plan))) => (StatusCode::CREATED, Json(plan)).into_response(),
         Ok(Ok(Err(problems))) => (StatusCode::CONFLICT, Json(json!({ "error": "These cannot be edited.", "problems": problems }))).into_response(),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+        Err(e) => failed(&anyhow::anyhow!("{e}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct AlbumLookup {
+    tracks: Vec<i64>,
+    #[serde(default)]
+    artist: String,
+    album: String,
+}
+
+/// The releases on MusicBrainz that could be this album, closest first,
+/// each with the songs matched to its tracks. Nothing is written.
+async fn lookup_album(AxState(state): AxState<State>, Json(q): Json<AlbumLookup>) -> Response {
+    if q.album.trim().is_empty() || q.tracks.is_empty() {
+        return refuse(StatusCode::BAD_REQUEST, "give the album's name and its songs");
+    }
+    let found = tokio::task::spawn_blocking(move || {
+        let songs = {
+            let conn = state.db.lock();
+            crate::lookup::tidy(&conn)?;
+            crate::lookup::songs(&conn, &q.tracks.iter().copied().take(500).collect::<Vec<_>>())?
+        };
+        let src = crate::lookup::Source { base: &state.cfg.musicbrainz, db: &state.db };
+        crate::lookup::album(&src, &songs, &q.artist, &q.album)
+    })
+    .await;
+    match found {
+        Ok(Ok(candidates)) => Json(json!({ "candidates": candidates })).into_response(),
+        Ok(Err(e)) => refuse(StatusCode::BAD_GATEWAY, &format!("{e:#}")),
         Err(e) => failed(&anyhow::anyhow!("{e}")),
     }
 }

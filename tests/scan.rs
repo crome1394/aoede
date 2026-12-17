@@ -1288,3 +1288,85 @@ fn editing_tags_copes_with_old_rips() {
     assert_eq!(lyrics, Some((*b"XXX", Some("la la la".to_string()))), "the lyrics kept, their language now 'unknown'");
     assert_eq!(std::fs::read(lab.music.join(format!(".aoede-trash/plan-{}/Old/01.mp3", plan.id))).unwrap(), file, "the original kept as it was");
 }
+
+#[test]
+fn an_album_is_looked_up_and_its_details_written() {
+    const RIGHT: &str = "91a07ae5-2790-3af8-b91e-1b1b2d272bd1";
+    const WRONG: &str = "22222222-2790-3af8-b91e-1b1b2d272bd1";
+    use aoede::{changes, lookup, retag};
+    use axum::extract::{Path as AxPath, RawQuery};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let Some(lab) = Lab::new("lookup") else { return };
+    lab.make("1/01.mp3", 440, &[("title", "Love Me Do"), ("artist", "Beatles, The"), ("album", "1"), ("track", "1")]);
+    lab.make("1/02.mp3", 550, &[("title", "From Me To You"), ("artist", "Beatles, The"), ("album", "1"), ("track", "2"), ("genre", "Rock")]);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Music", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let ids = [lab.id_of("1/01.mp3").unwrap(), lab.id_of("1/02.mp3").unwrap()];
+
+    // A stand-in for MusicBrainz: the release, and one with a track too many.
+    let beatles = json!([{ "name": "The Beatles", "joinphrase": "", "artist": { "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d" } }]);
+    let track = |n: i64, title: &str| json!({ "id": format!("aaaaaaaa-0000-0000-0000-00000000000{n}"), "position": n, "title": title, "length": 3000,
+        "recording": { "id": format!("bbbbbbbb-0000-0000-0000-00000000000{n}") }, "artist-credit": beatles });
+    let right = json!({ "id": RIGHT, "title": "1", "date": "2011-01-01", "country": "GB", "artist-credit": beatles,
+        "release-group": { "first-release-date": "2000-11-13" }, "label-info": [{ "label": { "name": "Apple Records" } }],
+        "media": [{ "position": 1, "format": "CD", "tracks": [track(1, "Love Me Do"), track(2, "From Me to You")] }] });
+    let wrong = json!({ "id": WRONG, "title": "1+", "date": "2015", "artist-credit": beatles, "release-group": {},
+        "media": [{ "position": 1, "format": "CD", "tracks": [track(1, "Love Me Do"), track(2, "From Me to You"), track(3, "She Loves You")] }] });
+    let asked = Arc::new(AtomicUsize::new(0));
+    let searched = Arc::new(std::sync::Mutex::new(String::new()));
+    let app = {
+        let (a1, a2, s1) = (asked.clone(), asked.clone(), searched.clone());
+        let (right, wrong) = (right.clone(), wrong.clone());
+        axum::Router::new()
+            .route("/release", axum::routing::get(move |RawQuery(q): RawQuery| async move {
+                a1.fetch_add(1, Ordering::SeqCst);
+                *s1.lock().unwrap() = q.unwrap_or_default();
+                axum::Json(json!({ "releases": [
+                    { "id": WRONG, "score": 100, "track-count": 3 },
+                    { "id": RIGHT, "score": 90, "track-count": 2 } ] }))
+            }))
+            .route("/release/{id}", axum::routing::get(move |AxPath(id): AxPath<String>| async move {
+                a2.fetch_add(1, Ordering::SeqCst);
+                axum::Json(if id == RIGHT { right } else { wrong })
+            }))
+    };
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let shared = parking_lot::Mutex::new(db::open(&lab.db()).unwrap());
+    let src = lookup::Source { base: &base, db: &shared };
+    let songs = lookup::songs(&conn, &ids).unwrap();
+    let found = lookup::album(&src, &songs, "Beatles, The", "1").unwrap();
+    assert_eq!(found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [RIGHT, WRONG], "the exact match first");
+    assert!(found[0].exact && !found[1].exact);
+    assert_eq!((found[0].year, found[0].original_year), (Some(2011), Some(2000)));
+    let q = searched.lock().unwrap().clone();
+    assert!(q.contains("artist%3A%22The%20Beatles%22"), "searched by the name as said: {q}");
+    assert_eq!(asked.load(Ordering::SeqCst), 3, "one search, each release once");
+    lookup::album(&src, &songs, "Beatles, The", "1").unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 3, "asked again: answered from the cache");
+
+    // Written as the page would (every field, the first year), checked as
+    // any edit.
+    let edits: Vec<(i64, serde_json::Map<String, Value>)> = found[0].songs.iter().map(|s| {
+        let mut set = s.set.clone();
+        set.insert("year".into(), json!(found[0].original_year));
+        (s.track, set)
+    }).collect();
+    let plan = retag::plan(&conn, &edits).unwrap().unwrap();
+    assert!(changes::claim(&conn, plan.id).unwrap());
+    changes::apply(&lab.db(), &lab.dir, plan.id).unwrap();
+    let m = aoede::tags::read(&lab.music.join("1/02.mp3")).unwrap();
+    assert_eq!(
+        (m.title.as_deref(), m.artist.as_deref(), m.album_artist.as_deref(), m.year, m.track_no, m.track_total, m.genre.as_deref()),
+        (Some("From Me to You"), Some("The Beatles"), Some("The Beatles"), Some(2000), Some(2), Some(2), Some("Rock")),
+        "MusicBrainz's details, and the genre it does not give kept"
+    );
+    assert_eq!((m.mb_album_id.as_deref(), m.mb_recording_id.as_deref()), (Some(RIGHT), Some("bbbbbbbb-0000-0000-0000-000000000002")));
+    assert_eq!(lab.field(ids[1], "mb_album_id"), RIGHT, "indexed with its MusicBrainz ids");
+}

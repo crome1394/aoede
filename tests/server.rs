@@ -335,6 +335,7 @@ async fn people_have_their_own_playlists_and_only_the_permissions_given() {
         ("GET", "/api/network"),
         ("PUT", "/api/libraries/1/template"),
         ("POST", "/api/tags"),
+        ("POST", "/api/lookup/album"),
         ("POST", "/api/plans/1/undo"),
         ("GET", "/api/settings/tags"),
         ("PUT", "/api/settings/tags"),
