@@ -261,6 +261,15 @@ function editForm(t) {
       after: (plan, last) => {
         hooks.changed();
         const written = last?.steps.filter((s) => s.status === 'done').length ?? 0;
+        // Written: the window closes and the song is shown chosen in the
+        // list, to check it there; Undo is on the note in the play bar.
+        if (written && hooks.saved) {
+          genre.forget();
+          $('info').close();
+          hooks.saved(t);
+          player.toast(`✓ Saved to ${count(written, 'file')}.`, 'Undo…', () => undoEdit(plan.id, () => hooks.changed()));
+          return;
+        }
         show(t.id).then(() => { if (written) saved(plan, written); refocus(); });
       },
     });

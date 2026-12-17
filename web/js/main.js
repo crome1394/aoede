@@ -711,7 +711,39 @@ libraries.setup(() => { showSidebar(); refresh(); pl.load(); });
 player.setup();
 player.setInfo((id) => info.open(id, null));
 multi.setup();
-info.setup({ changed: () => { showSidebar(); pl.load(); if (state.view === 'songs') { showBrowser(); list.reload(); } else refresh(); } });
+/// Shows a song chosen in the song list, in the middle: in the list as it
+/// is, if it is there; else in All music (or its own library, if that is
+/// hidden), without search or filters.
+async function revealSong(t) {
+  const listed = () => list.fetchIds().catch(() => []);
+  const settled = async () => {
+    for (let n = 0; n < 50 && list.total == null; n++) await new Promise((r) => setTimeout(r, 100));
+  };
+  if (state.page !== 'music') showPage('music');
+  if (state.view !== 'songs') {
+    state.view = 'songs';
+    save();
+    showView();
+    refresh();
+  }
+  let i = (await listed()).indexOf(t.id);
+  if (i < 0) {
+    state.q = '';
+    $('q').value = '';
+    state.guessed = false;
+    showView();
+    const hidden = knownLibs.find((l) => l.id === t.library_id)?.hidden;
+    goTo({ library: hidden ? t.library_id : null });
+    i = (await listed()).indexOf(t.id);
+  }
+  if (i < 0) return;
+  await settled();
+  list.body.scrollTop = Math.max(0, i * list.rowHeight - list.body.clientHeight / 2);
+  list.select(i, true);
+  list.focus();
+}
+
+info.setup({ saved: (t) => revealSong(t), changed: () => { showSidebar(); pl.load(); if (state.view === 'songs') { showBrowser(); list.reload(); } else refresh(); } });
 settings.setup({ changed: () => { pl.load(); refresh(); } });
 showView();
 await Promise.all([showSidebar(), pl.load()]);
