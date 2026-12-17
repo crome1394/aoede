@@ -1528,6 +1528,29 @@ await sleep(300);
 check("turned off, I shows the details first", !(await p.$("#info-details form.info-edit")) && !(await p.$eval("#info-edit", (b) => (b as HTMLElement).hidden)));
 await p.keyboard.press("Escape");
 
+// Settings › Editing can keep the info window open after saving.
+await p.click("#settings-button");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="editing"]') as HTMLElement).click());
+await p.waitForSelector("#set-reveal-saved");
+check("showing the song after saving is on at first", await p.$eval("#set-reveal-saved", (b) => (b as HTMLInputElement).checked));
+await p.click("#set-reveal-saved");
+await p.keyboard.press("Escape");
+await p.click(".tl-row:not(.loading)");
+await p.keyboard.press("i");
+await p.waitForFunction(() => !document.getElementById("info")!.classList.contains("loading"), { timeout: 5000 }).catch(() => {});
+await p.click("#info-edit");
+await p.waitForSelector("#info-details form.info-edit", { timeout: 5000 });
+await setField("comment", "kept open");
+await p.click('#info-actions button[type="submit"]');
+await p.waitForSelector("#plan[open]", { timeout: 5000 });
+await p.click("#plan-ok");
+await p.waitForFunction(() => /Wrote the new details into 1 file/.test(document.getElementById("plan-text")!.textContent!), { timeout: 15000 }).catch(() => {});
+await p.click("#plan-cancel");
+await sleep(800);
+check("turned off, the info window stays open after saving", await p.$eval("#info", (d) => (d as HTMLDialogElement).open));
+await p.keyboard.press("Escape");
+await p.evaluate(() => localStorage.removeItem("aoede.revealSaved"));
+
 // Settings › Smart playlists: Mixes is built in, Unfinished keeps to it;
 // Show takes one out of the sidebar; Edit rules… and Back to the default.
 const smartSidebar = () => p.$$eval("#playlists li .name", (ns) => ns.map((n) => n.textContent));

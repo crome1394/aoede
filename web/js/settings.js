@@ -279,6 +279,7 @@ async function drawSmart() {
 
 async function drawEditing() {
   $('set-info-edits').checked = info.editFirst();
+  $('set-reveal-saved').checked = info.revealAfterSave();
   const box = $('set-keep-originals');
   box.disabled = !who.may('admin');
   try {
@@ -290,6 +291,7 @@ async function drawEditing() {
 
 function setupEditing() {
   $('set-info-edits').addEventListener('change', (e) => info.setEditFirst(e.target.checked));
+  $('set-reveal-saved').addEventListener('change', (e) => info.setRevealAfterSave(e.target.checked));
   $('set-keep-originals').addEventListener('change', async (e) => {
     const on = e.target.checked;
     try {

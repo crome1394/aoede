@@ -263,7 +263,7 @@ function editForm(t) {
         const written = last?.steps.filter((s) => s.status === 'done').length ?? 0;
         // Written: the window closes and the song is shown chosen in the
         // list, to check it there; Undo is on the note in the play bar.
-        if (written && hooks.saved) {
+        if (written && hooks.saved && revealAfterSave()) {
           genre.forget();
           $('info').close();
           hooks.saved(t);
@@ -295,6 +295,10 @@ function saved(plan, written) {
 /// this browser's choice, on by default.
 export const editFirst = () => localStorage.getItem('aoede.infoEdits') !== 'off';
 export const setEditFirst = (on) => localStorage.setItem('aoede.infoEdits', on ? 'on' : 'off');
+/// After saving, the window closes and the song is chosen in its list
+/// (on unless turned off); off, the window stays on the song.
+export const revealAfterSave = () => localStorage.getItem('aoede.revealSaved') !== 'off';
+export const setRevealAfterSave = (on) => localStorage.setItem('aoede.revealSaved', on ? 'on' : 'off');
 
 /// The details as a form. `own`: asked for (Edit details…), so the Details
 /// tab comes forward and the first box has the keys; drawn on opening, the
