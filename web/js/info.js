@@ -204,14 +204,17 @@ function editForm(t) {
   const whole = el('input', { type: 'checkbox', id: 'info-whole' });
   const wholeLabel = el('label', { class: 'check wide' }, whole, el('span', { id: 'info-whole-text', text: ' Apply my changes to every song of this album' }));
   const note = el('p', { class: 'muted small wide', text: `With the box above ticked, every field you change is set on all the album’s songs, except Title, Track and Disc, which stay this song’s. An empty field is taken out of the file.${t.guess_title || t.guess_artist || t.guess_album ? ' Slanted, colored values are guessed from the file name, for fields the file has no tag for; they are written in when you save, unless you clear them.' : ''}` });
+  // Save and Cancel sit in the window's foot, beside Close (Save still
+  // belongs to the form, so Enter in a box saves).
   const save = el('button', { type: 'submit', text: 'Save…' });
+  save.setAttribute('form', 'info-edit-form');
   const cancel = el('button', { type: 'button', class: 'quiet', text: 'Cancel' });
   const msg = el('span', { class: 'small', 'aria-live': 'polite' });
-  const form = el('form', { class: 'fields info-edit', autocomplete: 'off' },
+  const form = el('form', { id: 'info-edit-form', class: 'fields info-edit', autocomplete: 'off' },
     row(by.title), row(by.artist), row(by.album_artist), row(by.album), row(by.composer),
     row(by.genre), row(by.year), pair(by.track_no, by.track_total, 'Track'), pair(by.disc_no, by.disc_total, 'Disc'),
-    row(by.compilation), row(by.comment), wholeLabel, note,
-    el('div', { class: 'row wide' }, save, cancel, msg));
+    row(by.compilation), row(by.comment), wholeLabel, note);
+  $('info-actions').replaceChildren(msg, save, cancel);
   // The totals are marked beside their box (the row's label is the song's number).
   // How many songs the album has (as Aoede groups it).
   let albumIds = [t.id];
@@ -322,6 +325,7 @@ export async function show(id, { view = false } = {}) {
   const t = info.track;
   track = t;
   $('info-note').replaceChildren();
+  $('info-actions').replaceChildren();
   // Editing: whoever may fix the library, a song whose file is there.
   $('info-edit').hidden = !who.may('fix_library') || t.status !== 'ok';
   $('info-lookup').hidden = $('info-edit').hidden;

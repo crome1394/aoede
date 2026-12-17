@@ -31,7 +31,7 @@ export function eye(l) {
     b.disabled = true;
     try {
       await api(`libraries/${l.id}/hidden`, { method: 'PUT', body: JSON.stringify({ hidden: !l.hidden }) });
-      document.dispatchEvent(new CustomEvent('aoede:libraries'));
+      document.dispatchEvent(new CustomEvent('aoede:libraries', { detail: { id: l.id, hidden: !l.hidden } }));
     } finally {
       b.disabled = false;
     }

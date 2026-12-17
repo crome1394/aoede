@@ -622,7 +622,12 @@ function places() {
 }
 goto.setup(places);
 // A library hidden or shown again: the sidebar, and All music, change.
-document.addEventListener('aoede:libraries', () => {
+document.addEventListener('aoede:libraries', (e) => {
+  // Hiding the library being looked at: on to All music, without it.
+  if (e.detail?.hidden && state.page === 'music' && state.library === e.detail.id) {
+    showSidebar().then(() => goTo({ library: null }));
+    return;
+  }
   showSidebar();
   if (state.page === 'health') health.show();
   else if (state.page === 'inbox') inbox.show();

@@ -363,7 +363,7 @@ const setField = (key: string, value: string) => p.$eval(`#info-details [data-fi
 await setField("title", "Edited Title");
 await setField("year", "1999");
 await shot("edit-form");
-await p.click('#info-details form.info-edit button[type="submit"]');
+await p.click('#info-actions button[type="submit"]');
 await p.waitForSelector("#plan[open]", { timeout: 5000 });
 await p.waitForFunction(() => document.getElementById("plan-steps")!.textContent!.includes("Edited Title"), { timeout: 5000 }).catch(() => {});
 const planned = await text("#plan-steps");
@@ -415,7 +415,7 @@ const typeInto = async (key: string, value: string) => {
 await typeInto("artist", "Various");
 await typeInto("title", "Crazy For You (Single)");
 await p.click("#info-whole");
-await p.click('#info-details form.info-edit button[type="submit"]');
+await p.click('#info-actions button[type="submit"]');
 await p.waitForSelector("#plan[open]", { timeout: 5000 });
 await p.waitForFunction(() => document.querySelectorAll("#plan-steps li").length === 2, { timeout: 5000 }).catch(() => {});
 const albumSteps = await p.$$eval("#plan-steps li", (ls) => ls.map((l) => l.textContent!));
@@ -1425,6 +1425,14 @@ await shot("library-hidden");
 await p.evaluate(() => ([...document.querySelectorAll("#libs li")].find((li) => li.textContent === "Big") as HTMLElement).click());
 await sleep(1200);
 check("it still opens on its own", (await songsNow()) === 150000, await text("#count"));
+await eyeOf("Big"); // shown again, still looked at
+await sleep(1200);
+await eyeOf("Big"); // and hidden while looked at
+await p.waitForFunction(() => document.querySelector("#libs li.sel")?.textContent === "All music", { timeout: 5000 }).catch(() => {});
+await sleep(800);
+check("hiding the library being looked at goes back to All music, without it", (await p.evaluate(() => document.querySelector("#libs li.sel")?.textContent)) === "All music" && (await songsNow()) === allHidden, await text("#count"));
+await p.evaluate(() => ([...document.querySelectorAll("#libs li")].find((li) => li.textContent === "Big") as HTMLElement).click());
+await sleep(1200);
 // Hidden from the Manage pages too: Library health, the Inbox's choice.
 await eyeOf("Music");
 await p.evaluate(() => (document.querySelector('[data-page="health"]') as HTMLElement).click());
@@ -1456,7 +1464,9 @@ await p.keyboard.press("i");
 await p.waitForSelector("#info-details form.info-edit", { timeout: 5000 }).catch(() => {});
 check("I opens straight into the editor", !!(await p.$("#info-details form.info-edit")) && await p.$eval("#info-edit", (b) => (b as HTMLElement).hidden) && !(await p.$eval("#info-lookup", (b) => (b as HTMLElement).hidden)), await text("#info-details"));
 await shot("info-edit-first");
-await p.evaluate(() => ([...document.querySelectorAll("#info-details form.info-edit button")].find((b) => b.textContent === "Cancel") as HTMLElement).click());
+const footOrder = await p.$$eval("#info .dialog-foot button", (bs) => bs.filter((b) => (b as HTMLElement).offsetParent).map((b) => b.textContent));
+check("Save and Cancel sit just left of Close", JSON.stringify(footOrder.slice(-3)) === '["Save…","Cancel","Close"]', footOrder);
+await p.evaluate(() => ([...document.querySelectorAll("#info-actions button")].find((b) => b.textContent === "Cancel") as HTMLElement).click());
 await p.waitForFunction(() => !document.querySelector("#info-details form.info-edit") && !(document.getElementById("info-edit") as HTMLElement).hidden, { timeout: 5000 }).catch(() => {});
 check("Cancel shows the details as they are", !(await p.$("#info-details form.info-edit")), await text("#info-details"));
 await p.keyboard.press("PageDown");
