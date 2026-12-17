@@ -88,6 +88,8 @@ button.eye.off { color: color-mix(in srgb, var(--muted) 70%, transparent); }
 li.sel button.eye { color: inherit; }
 .eye-icon { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 td.show { text-align: center; }
+#libraries tfoot tr.total > * { border-top: 2px solid var(--line); font-weight: 600; text-align: left; }
+#libraries tfoot tr.total > .num { text-align: right; }
 #libraries tr.hidden-lib td:not(.show):not(.actions) { color: var(--muted); }
 ul.pick:focus li.sel, ul.pick:focus-within li.sel { background: var(--accent); color: var(--on-accent); }
 ul.pick:focus li.sel .n { color: inherit; }
@@ -147,9 +149,10 @@ h2 { font-size: 1.05rem; margin: 0; }
 .libraries table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); margin-top: .5rem; }
 .libraries th, .libraries td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .libraries th { font-weight: 600; font-size: .85rem; color: var(--muted); }
-.libraries td.path { white-space: normal; word-break: break-all; color: var(--muted); }
+.libraries td.path { white-space: normal; overflow-wrap: anywhere; min-width: 9rem; color: var(--muted); }
 .libraries .num { text-align: right; }
-.libraries td.actions { text-align: right; white-space: nowrap; }
+.libraries td.actions { text-align: right; white-space: normal; }
+.libraries td.actions button { margin: .1rem 0 .1rem .2rem; }
 .lib-form { background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; padding: .8rem 1rem; margin: .6rem 0; max-width: 46rem; }
 .lib-form h3 { margin: 0 0 .6rem; }
 .lib-form h4 { margin: .8rem 0 .3rem; font-size: .9rem; }

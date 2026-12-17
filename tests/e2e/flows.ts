@@ -1235,6 +1235,9 @@ await p.evaluate(() => (document.querySelector('[data-page="libraries"]') as HTM
 await sleep(600);
 const libs = await texts("#libraries tbody tr td:first-child");
 check("libraries page lists both", libs.includes("Music") && libs.includes("Big"), libs);
+const totals = await p.$$eval("#libraries tfoot tr.total > *", (cs) => cs.map((c) => c.textContent));
+const trackSum = (await p.$$eval("#libraries tbody tr", (rs) => rs.map((r) => Number(r.children[3].textContent!.replace(/,/g, ""))))).reduce((a, b) => a + b, 0);
+check("a last row adds the libraries up", totals[0]!.startsWith("All") && Number(totals[3]!.replace(/,/g, "")) === trackSum && /GB|MB/.test(totals[5]!), { totals, trackSum });
 await shot("libraries");
 
 // An admin adds a library by choosing its folder on the server, renames

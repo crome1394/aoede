@@ -247,6 +247,15 @@ async function showLibraries() {
     if (who.may('fix_library')) tr.append(actions(l));
     return tr;
   }));
+  // Every library added up (hidden ones too: this is all of Aoede).
+  const sum = (k) => list.reduce((a, l) => a + (l[k] ?? 0), 0);
+  const total = el('tr', { class: 'total' },
+    el('th', { scope: 'row', text: list.length > 1 ? `All ${list.length}` : 'All' }), cell(''), cell(''),
+    cell(n(sum('tracks')), 'num'), cell((sum('seconds') / 3600).toFixed(1), 'num'), cell(size(sum('bytes')), 'num'),
+    cell(n(sum('missing')), sum('missing') ? 'num warn' : 'num'),
+    cell(n(sum('unreadable')), sum('unreadable') ? 'num warn' : 'num'));
+  total.append(el('td', { colSpan: $('libraries').tHead.rows[0].cells.length - total.cells.length }));
+  $('libraries').tFoot.replaceChildren(total);
   $('libraries').hidden = list.length === 0;
   $('empty').hidden = list.length > 0;
   $('scan').disabled = $('full').disabled = list.length === 0 || list.every((l) => l.hidden);
