@@ -259,6 +259,10 @@ made to files") writes back what the files had before.
 Plays, ratings and playlist places stay with the song. Editing tags with
 another program instead still needs a **Full scan**.
 
+To edit several songs at once, choose them in the list (Shift-click a run,
+Ctrl-click more) and press **I**: each field shows what they share, or
+*Mixed*; only the fields you change are written, into all of them.
+
 ### Looking an album up
 
 **Look up…** in a song's info finds its album on

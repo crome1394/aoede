@@ -41,6 +41,11 @@ All notable changes to Aoede. The format follows
   MP3s are checked byte for byte between their tags; old rips with a cut
   short last frame, padding before the audio or lyrics with no language
   can be edited too.
+- Choosing several songs: Shift-click or Shift+arrows for a run, Ctrl-click
+  (⌘ on a Mac) for one more, Ctrl+A for all. Ratings, love, P, Delete (in
+  a playlist), dragging and the right-click menu act on all of them; **I**
+  edits them together, iTunes-style (shared values shown, *Mixed* where
+  they differ, only changed fields written; up to 5,000 songs).
 - **Look up…** in a song's info finds its album on MusicBrainz: the
   releases that could be it, exact matches first, then song by song what
   one would change (fill in only what is missing, by default, or replace),
