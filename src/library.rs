@@ -236,6 +236,26 @@ pub fn list(conn: &Connection) -> Result<Vec<Library>> {
     Ok(rows)
 }
 
+/// The libraries someone has hidden: left out of their All music (and its
+/// search and browser), still there to open on their own.
+pub fn hidden(conn: &Connection, user: i64) -> Result<Vec<i64>> {
+    Ok(crate::db::setting(conn, &format!("libraries.hidden.{user}"))?
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default())
+}
+
+/// Hides a library from someone's All music, or shows it again.
+pub fn set_hidden(conn: &Connection, user: i64, library: i64, hide: bool) -> Result<Vec<i64>> {
+    let mut ids = hidden(conn, user)?;
+    ids.retain(|&i| i != library);
+    if hide {
+        ids.push(library);
+        ids.sort_unstable();
+    }
+    crate::db::set_setting(conn, &format!("libraries.hidden.{user}"), &serde_json::to_string(&ids)?)?;
+    Ok(ids)
+}
+
 pub fn summaries(conn: &Connection) -> Result<Vec<Summary>> {
     let mut out = Vec::new();
     for library in list(conn)? {

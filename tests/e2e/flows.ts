@@ -1353,6 +1353,25 @@ check("and back to All music", await p.$eval("#pl-head", (e) => (e as HTMLElemen
 const indents = await p.evaluate(() => [document.querySelector("#libs li .x, #libs li"), document.querySelector("#playlists li .icon")].map((e) => Math.round(e!.getBoundingClientRect().left + (e!.matches("#libs li") ? parseFloat(getComputedStyle(e!).paddingLeft) : 0))));
 check("Library lines up with the playlists", Math.abs(indents[0] - indents[1]) <= 2, indents);
 
+// A library hidden from All music by its eye in the sidebar, and back.
+const songsNow = async () => Number((await text("#count")).split(" ")[0].replace(/,/g, ""));
+const allBefore = await songsNow();
+const eyeOf = (name: string) => p.evaluate((name) => ([...document.querySelectorAll("#libs li")].find((li) => li.textContent === name)!.querySelector("button.eye") as HTMLElement).click(), name);
+await eyeOf("Big");
+await p.waitForFunction(() => [...document.querySelectorAll("#libs li.hidden")].some((li) => li.textContent === "Big"), { timeout: 5000 }).catch(() => {});
+await sleep(1000);
+const allHidden = await songsNow();
+check("hiding Big takes its 150,000 songs out of All music", allBefore - allHidden === 150000, [allBefore, allHidden]);
+check("and its eye is crossed out", await p.evaluate(() => [...document.querySelectorAll("#libs li")].find((li) => li.textContent === "Big")!.querySelector("button.eye")!.classList.contains("off")));
+await shot("library-hidden");
+await p.evaluate(() => ([...document.querySelectorAll("#libs li")].find((li) => li.textContent === "Big") as HTMLElement).click());
+await sleep(1200);
+check("it still opens on its own", (await songsNow()) === 150000, await text("#count"));
+await eyeOf("Big");
+await p.evaluate(() => ([...document.querySelectorAll("#libs li")].find((li) => li.textContent === "All music") as HTMLElement).click());
+await sleep(1200);
+check("shown again, it is back in All music", (await songsNow()) === allBefore, await text("#count"));
+
 // Dark mode.
 await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
 await p.evaluate(() => (document.querySelector('.side li') as HTMLElement).click());

@@ -3,6 +3,7 @@
 import * as who from './me.js';
 import { api, count, el, n } from './api.js';
 import { confirmBox } from './playlists.js';
+import { eye } from './eye.js';
 
 const $ = (id) => document.getElementById(id);
 const when = (t) => (t ? new Date(t * 1000).toLocaleString() : 'never');
@@ -239,6 +240,7 @@ async function showLibraries() {
       cell(n(l.missing), l.missing ? 'num warn' : 'num'),
       cell(n(l.unreadable), l.unreadable ? 'num warn' : 'num'),
       cell(when(l.last_scan)),
+      el('td', { class: 'show' }, eye(l)),
       waveSwitch(l),
     );
     if (who.may('fix_library')) tr.append(actions(l));
@@ -300,6 +302,8 @@ async function start(full) {
 }
 
 /// `onScanned` runs after a scan finishes, so the music view can refresh.
+document.addEventListener('aoede:libraries', () => { if (!document.getElementById('page-libraries').hidden) showLibraries(); });
+
 export function setup(onScanned) {
   afterScan = onScanned;
   $('scan').addEventListener('click', () => start(false));

@@ -18,6 +18,7 @@ import * as settings from './settings.js';
 import * as touch from './touch.js';
 import * as goto from './goto.js';
 import { movable } from './movable.js';
+import { eye } from './eye.js';
 
 touch.setup();
 
@@ -533,7 +534,8 @@ async function showSidebar() {
   const libs = await api('libraries');
   knownLibs = libs;
   const items = [{ id: null, name: 'All music' }, ...libs].map((l) => {
-    const li = el('li', { tabIndex: -1, text: l.name });
+    const li = el('li', { tabIndex: -1, class: l.hidden ? 'lib hidden' : 'lib' }, el('span', { class: 'name', text: l.name }));
+    if (l.id != null) li.append(eye(l));
     li.entry = l.id;
     li.addEventListener('click', () => goTo({ library: l.id }));
     return li;
@@ -619,6 +621,8 @@ function places() {
   return out;
 }
 goto.setup(places);
+// A library hidden or shown again: the sidebar, and All music, change.
+document.addEventListener('aoede:libraries', () => { showSidebar(); if (state.library == null && state.playlist == null) refresh(); });
 for (const d of document.querySelectorAll('dialog')) movable(d);
 
 document.addEventListener('keydown', (e) => {

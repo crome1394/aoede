@@ -28,6 +28,7 @@ pub fn routes(state: State) -> Router<State> {
         // Anyone sees a scan's progress; starting one is fixing the library.
         .route("/scan", get(scan_status).merge(post(scan_start).layer(from_fn(need_fix_library))))
         .route("/scan/stop", post(scan_stop).layer(from_fn(need_fix_library)))
+        .route("/libraries/{id}/hidden", put(library_hide))
         .route("/libraries/{id}/rescan", post(rescan_folder).layer(from_fn(need_fix_library)))
         .route("/libraries/{id}/counts", get(folder_counts).layer(from_fn(need_fix_library)))
         .route("/libraries/{id}/subfolders", get(library_subfolders).layer(from_fn(need_fix_library)))
@@ -163,9 +164,20 @@ async fn health(AxState(state): AxState<State>) -> Json<Value> {
     Json(json!({ "name": "aoede", "version": env!("CARGO_PKG_VERSION"), "schema": schema }))
 }
 
-async fn libraries(AxState(state): AxState<State>) -> Response {
-    match library::summaries(&state.db.lock()) {
-        Ok(list) => Json(list).into_response(),
+/// Every library, each saying whether the one asking has hidden it.
+async fn libraries(AxState(state): AxState<State>, Extension(me): Extension<User>) -> Response {
+    let conn = state.db.lock();
+    match library::summaries(&conn).and_then(|list| Ok((list, library::hidden(&conn, me.id)?))) {
+        Ok((list, hidden)) => Json(
+            list.into_iter()
+                .map(|l| {
+                    let mut v = json!(l);
+                    v["hidden"] = json!(hidden.contains(&l.library.id));
+                    v
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
         Err(e) => failed(&e),
     }
 }
@@ -197,6 +209,24 @@ async fn scan_start(AxState(state): AxState<State>, Json(req): Json<ScanRequest>
         }
     });
     (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct Hide {
+    hidden: bool,
+}
+
+/// Hides a library from the asker's All music, or shows it again; only
+/// theirs, and nothing about the library itself changes.
+async fn library_hide(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>, Json(h): Json<Hide>) -> Response {
+    let conn = state.db.lock();
+    if !matches!(library::get(&conn, id), Ok(Some(_))) {
+        return refuse(StatusCode::NOT_FOUND, "no such library");
+    }
+    match library::set_hidden(&conn, me.id, id, h.hidden) {
+        Ok(ids) => Json(json!({ "hidden": ids })).into_response(),
+        Err(e) => failed(&e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -314,6 +344,7 @@ impl ListQuery {
             album: self.album.clone(),
             q: self.q.clone(),
             guessed: self.guessed.unwrap_or(false),
+            hidden: if self.library.is_none() && members.is_none() { library::hidden(conn, user)? } else { Vec::new() },
             members,
             list,
             user,

@@ -33,6 +33,10 @@ pub struct Filter {
     /// session, never from the request).
     #[serde(skip)]
     pub user: i64,
+    /// Libraries this person hid: left out when no library or playlist is
+    /// chosen (All music).
+    #[serde(skip)]
+    pub hidden: Vec<i64>,
 }
 
 /// A song shown with a guessed name (the same test as the rows' `guessed`).
@@ -62,6 +66,9 @@ impl Filter {
         if let Some(l) = self.library {
             sql.push("t.library_id = ?".into());
             args.push(l.into());
+        } else if self.members.is_none() && !self.hidden.is_empty() {
+            sql.push(format!("t.library_id NOT IN ({})", vec!["?"; self.hidden.len()].join(", ")));
+            args.extend(self.hidden.iter().map(|&h| Sql::from(h)));
         }
         let mut text = |name: &str, column: &str, value: &Option<String>| {
             if skip.contains(&name) {
