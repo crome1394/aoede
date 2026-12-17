@@ -237,8 +237,9 @@ every change is listed under "Changes made to files".
 With the share writable, someone allowed to fix the library can open a
 song's info (I) and choose **Edit details…**: title, artist, album artist,
 album, composer, genre, year, track and disc numbers, compilation and
-comment; ticking *every song of this album* sets the album's fields (◆) on
-all of them. The change is shown as a plan first. Approved, each file is
+comment. Ticking *Apply my changes to all N songs* sets every field you
+changed on the whole album, except Title, Track and Disc, which stay each
+song's own. The change is shown as a plan first. Approved, each file is
 copied, the copy gets the new details, and it replaces the original only
 when its audio is exactly the same (checked with ffmpeg) and the details
 read back right. MP3s get ID3v2.3 tags, which every player reads; WMA and

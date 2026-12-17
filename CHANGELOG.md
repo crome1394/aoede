@@ -30,7 +30,8 @@ All notable changes to Aoede. The format follows
   of Aoede without touching the files. Also `aoede library move`,
   `rename` and `remove`.
 - Editing song details (for those who may fix the library): a song's info
-  → Edit details…, for the song or for every song of its album. Shown as a
+  → Edit details…, for the song or, ticking *Apply my changes to all N
+  songs*, every song of its album (all fields but title, track and disc). Shown as a
   plan first; each file gets its new tags in a copy that replaces it only
   once its audio is checked to be identical and the tags read back. The
   originals are kept in the library's `.aoede-trash` (Settings → Editing
