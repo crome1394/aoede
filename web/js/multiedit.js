@@ -15,9 +15,9 @@ const FIELDS = [
   { key: 'composer', label: 'Composer', wide: true },
   { key: 'genre', label: 'Genre' },
   { key: 'year', label: 'Year', number: true },
-  { key: 'track_total', label: 'Tracks on the disc', number: true },
+  { key: 'track_total', label: 'of', number: true },
   { key: 'disc_no', label: 'Disc', number: true },
-  { key: 'disc_total', label: 'Discs', number: true },
+  { key: 'disc_total', label: 'of', number: true },
   { key: 'compilation', label: 'Compilation', check: true },
   { key: 'comment', label: 'Comment', wide: true },
 ];
@@ -27,6 +27,7 @@ let fields = {};
 let touched = new Set();
 let after = () => {};
 
+/// One field's box; `row` and `pair` give it its label.
 async function input(f) {
   const info = fields[f.key] ?? { value: null };
   const mixed = !!info.mixed;
@@ -47,7 +48,32 @@ async function input(f) {
     i.closest('.field').classList.toggle('changed', touched.has(f.key));
     $('multi-msg').textContent = touched.size ? `${count(touched.size, 'field')} to change` : '';
   });
-  return el('label', { class: `field${f.wide ? ' wide' : ''}` }, el('span', { text: f.label }), i);
+  return i;
+}
+
+const byKey = (key) => FIELDS.find((f) => f.key === key);
+
+async function row(key) {
+  const f = byKey(key);
+  return el('label', { class: `field${f.wide ? ' wide' : ''}` }, el('span', { text: f.label }), await input(f));
+}
+
+/// "Track [each its own] of [n]", "Disc [n] of [n]", as in one song's editor.
+async function pair(label, first, second) {
+  const a = first
+    ? await input(byKey(first))
+    : el('input', { type: 'text', disabled: true, placeholder: 'Own', title: 'Each song keeps its own track number', 'aria-label': 'Track (each its own)' });
+  return el('label', { class: 'field' }, el('span', { text: label }),
+    el('span', { class: 'row pair' }, a, el('span', { class: 'muted', text: 'of' }), await input(byKey(second))));
+}
+
+/// The form, laid out as one song's editor is.
+async function form() {
+  return Promise.all([
+    row('artist'), row('album_artist'), row('album'), row('composer'),
+    row('genre'), row('year'), pair('Track', null, 'track_total'), pair('Disc', 'disc_no', 'disc_total'),
+    row('compilation'), row('comment'),
+  ]);
 }
 
 /// Opens the editor for these songs (ids); `done` runs once written.
@@ -63,7 +89,7 @@ export async function open(songIds, done = () => {}) {
   try {
     const s = await api('tags/summary', { method: 'POST', body: JSON.stringify({ tracks: ids }) });
     fields = s.fields;
-    $('multi-form').replaceChildren(...await Promise.all(FIELDS.map(input)));
+    $('multi-form').replaceChildren(...await form());
     $('multi-form').querySelector('input')?.focus();
   } catch (e) {
     $('multi-msg').textContent = `Could not read them: ${e.message}`;

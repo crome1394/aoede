@@ -546,6 +546,8 @@ await p.waitForSelector('#multi-form [data-field="artist"]', { timeout: 5000 });
 const multiFields = await p.$$eval("#multi-form input[data-field]", (is) => Object.fromEntries(is.map((i) => [(i as HTMLInputElement).dataset.field, (i as HTMLInputElement).value || (i as HTMLInputElement).placeholder])));
 check("I with two chosen edits them together, showing what they share", (await text("#multi-title")) === "Edit 2 songs" && multiFields.artist === "Daft Punk" && multiFields.year === "2010" && multiFields.disc_no === "Mixed", multiFields);
 await shot("multi-edit");
+const discRow = await p.$$eval("#multi-form .field", (fs) => fs.map((f) => f.querySelector(":scope > span")!.textContent + ":" + [...f.querySelectorAll("input")].map((i) => (i as HTMLInputElement).dataset.field ?? "own").join(",")));
+check("Track and Disc read “… of …”, side by side, as in one song's editor", discRow.includes("Track:own,track_total") && discRow.includes("Disc:disc_no,disc_total"), discRow);
 const multiGenre = await p.$eval('#multi-form [data-field="genre"] select', (s) => ({ value: (s as HTMLSelectElement).selectedOptions[0].textContent, all: [...(s as HTMLSelectElement).options].map((o) => o.textContent) }));
 check("the genre is a box of the library's genres, each once", multiGenre.value === "Soundtrack" && multiGenre.all.includes("Pop") && multiGenre.all.includes("Rock") && multiGenre.all.at(-1) === "New genre…" && new Set(multiGenre.all).size === multiGenre.all.length, multiGenre);
 await p.click('#multi-form [data-field="composer"]');
