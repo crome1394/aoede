@@ -324,6 +324,24 @@ await p.evaluate(() => (document.querySelector('#info [data-tab="file"]') as HTM
 const fileFields = await p.$$eval("#info-file .field", (fs) => Object.fromEntries(fs.map((f) => [f.querySelector("span")!.textContent, (f.querySelector("input, textarea") as HTMLInputElement).value])));
 check("the file tab shows location, name and codec", fileFields["Location"]?.endsWith("/Long/01.mp3") && fileFields["File name"] === "01.mp3" && fileFields["Codec"]?.startsWith("mp3"), fileFields);
 await shot("info-file");
+check("the file's path shows along the bottom", (await text("#info-path")).endsWith("/Long/01.mp3"), await text("#info-path"));
+// Moved by its heading; opened again, it stays where it was put.
+const infoBox = () => p.$eval("#info", (d) => { const r = d.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width) }; });
+const infoBefore = await infoBox();
+const head = await p.$eval("#info .dialog-head", (h) => { const r = h.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 20 }; });
+await p.mouse.move(head.x, head.y);
+await p.mouse.down();
+await p.mouse.move(head.x - 150, head.y + 40, { steps: 5 });
+await p.mouse.up();
+const moved = await infoBox();
+check("the info window moves when its heading is dragged", moved.x === infoBefore.x - 150 && moved.y === infoBefore.y + 40 && moved.w === infoBefore.w, { infoBefore, moved });
+await p.keyboard.press("Escape");
+await p.keyboard.press("i");
+await p.waitForSelector("#info[open]");
+await sleep(100);
+check("and opens where it was put", JSON.stringify(await infoBox()) === JSON.stringify(moved), await infoBox());
+await p.$eval("#info .dialog-head", (h) => h.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+check("a double-click puts it back", JSON.stringify(await infoBox()) === JSON.stringify(infoBefore), await infoBox());
 const infoSizes = [];
 for (const tab of ["details", "artwork", "sorting", "file"]) {
   await p.evaluate((t) => (document.querySelector(`#info [data-tab="${t}"]`) as HTMLElement).click(), tab);
@@ -1289,6 +1307,31 @@ await p.click("#ask-ok");
 await p.waitForFunction(() => /forgot 1 song/.test(document.getElementById("progress")!.textContent!) && /Last scan/.test(document.getElementById("progress")!.textContent!), { timeout: 15000 }).catch(() => {});
 check("forgotten and read again, as new", /forgot 1 song, then .*1 new/.test(await text("#progress")), await text("#progress"));
 await shot("rescan-done");
+
+// Go to (Ctrl+K): a playlist, then All music, by name; the list has the keys.
+await p.keyboard.press("Escape").catch(() => {});
+await p.click(".tl-body").catch(() => {});
+await p.keyboard.down("Control");
+await p.keyboard.press("k");
+await p.keyboard.up("Control");
+await p.waitForSelector("#goto[open]", { timeout: 5000 }).catch(() => {});
+await p.keyboard.type("workout");
+const gotoList = await p.$$eval("#goto-list li", (ls) => ls.map((l) => l.textContent));
+check("Ctrl+K finds a playlist by name", gotoList.length === 1 && gotoList[0]!.startsWith("Workout"), gotoList);
+await shot("goto");
+await p.keyboard.press("Enter");
+await sleep(800);
+check("Enter opens it, the song list has the keyboard", (await text("#pl-head")).includes("Workout") && await p.evaluate(() => document.activeElement?.classList.contains("tl-body")), await text("#pl-head"));
+await p.keyboard.down("Control");
+await p.keyboard.press("k");
+await p.keyboard.up("Control");
+await p.waitForSelector("#goto[open]", { timeout: 5000 }).catch(() => {});
+await p.keyboard.type("all mus");
+await p.keyboard.press("Enter");
+await sleep(800);
+check("and back to All music", await p.$eval("#pl-head", (e) => (e as HTMLElement).hidden) && (await text("#libs li.sel")) === "All music" && await p.evaluate(() => document.activeElement?.classList.contains("tl-body")), await text("#libs li.sel"));
+const indents = await p.evaluate(() => [document.querySelector("#libs li .x, #libs li"), document.querySelector("#playlists li .icon")].map((e) => Math.round(e!.getBoundingClientRect().left + (e!.matches("#libs li") ? parseFloat(getComputedStyle(e!).paddingLeft) : 0))));
+check("Library lines up with the playlists", Math.abs(indents[0] - indents[1]) <= 2, indents);
 
 // Dark mode.
 await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);

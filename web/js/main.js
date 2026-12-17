@@ -16,6 +16,7 @@ import * as multi from './multiedit.js';
 import { confirmBox } from './playlists.js';
 import * as settings from './settings.js';
 import * as touch from './touch.js';
+import * as goto from './goto.js';
 import { movable } from './movable.js';
 
 touch.setup();
@@ -526,8 +527,11 @@ function showPage(page) {
   if (page === 'health') health.show();
 }
 
+let knownLibs = [];
+
 async function showSidebar() {
   const libs = await api('libraries');
+  knownLibs = libs;
   const items = [{ id: null, name: 'All music' }, ...libs].map((l) => {
     const li = el('li', { tabIndex: -1, text: l.name });
     li.entry = l.id;
@@ -600,9 +604,32 @@ $('q').addEventListener('keydown', (e) => {
 
 $('help-button').addEventListener('click', () => $('help').showModal());
 
+/// Where Go to (Ctrl+K) can take you, in sidebar order.
+function places() {
+  const out = [{ name: 'All music', where: 'Library', go: () => { goTo({ library: null }); focusMain(); } }];
+  for (const l of knownLibs) out.push({ name: l.name, where: 'Library', go: () => { goTo({ library: l.id }); focusMain(); } });
+  for (const p of pl.everything()) {
+    if (p.kind === 'folder') continue;
+    out.push({ name: p.name, where: ['Playlists', ...p.path].join(' › '), go: () => { openPlaylist(p.id); focusMain(); } });
+  }
+  for (const li of document.querySelectorAll('#manage li[data-page]')) {
+    if (li.hidden || getComputedStyle(li).display === 'none') continue;
+    out.push({ name: li.firstChild.textContent.trim(), where: 'Manage', go: () => li.click() });
+  }
+  return out;
+}
+goto.setup(places);
 for (const d of document.querySelectorAll('dialog')) movable(d);
 
 document.addEventListener('keydown', (e) => {
+  // Go to, from anywhere but another window.
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
+    if (document.querySelector('dialog[open]:not(#goto)')) return;
+    e.preventDefault();
+    if ($('goto').open) $('goto').close();
+    else goto.open();
+    return;
+  }
   const typing = e.target.matches('input, textarea, select');
   // An open window (settings, info, help) keeps its keys to itself.
   if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open], .menu')) return;

@@ -414,6 +414,12 @@
     <form method="dialog"><button>Close</button></form>
   </div>
 </dialog>
+<dialog id="goto" class="pick-dialog" aria-label="Go to">
+  <div class="dialog-head"><h2>Go to</h2></div>
+  <input id="goto-filter" type="search" placeholder="All music, a library, a playlist, a page…" spellcheck="false" autocomplete="off" aria-label="Where to">
+  <ul id="goto-list" class="pick-list"></ul>
+  <p class="muted small">↑↓ to choose, Enter to go there; the song list then has the keyboard.</p>
+</dialog>
 <div id="drop" class="drop" hidden><div>Drop to upload to the inbox</div></div>
 <dialog id="multi" class="tabbed multi" aria-label="Edit several songs">
   <div class="dialog-head"><h2 id="multi-title">Edit songs</h2><span id="multi-sub" class="muted"></span></div>
@@ -521,6 +527,7 @@
     <tr><td><kbd>Menu</kbd> or right-click</td><td>Everything that can be done with a song or playlist</td></tr>
     <tr><td><kbd>\</kbd></td><td>Show or hide the sidebar</td></tr>
     <tr><td><kbd>B</kbd></td><td>Show or hide the column browser</td></tr>
+    <tr><td><kbd>Ctrl</kbd> <kbd>K</kbd></td><td>Go to All music, a library, a playlist or a page, by typing its name</td></tr>
     <tr><td><kbd>G</kbd></td><td>Only songs with guessed names (to fill them in), or all again</td></tr>
     <tr><td><kbd>V</kbd></td><td>Switch between songs and albums</td></tr>
     <tr><td><kbd>?</kbd></td><td>This list</td></tr>

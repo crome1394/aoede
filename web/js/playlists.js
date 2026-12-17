@@ -99,6 +99,19 @@ export async function load() {
   return all;
 }
 
+/// Every playlist and folder, in sidebar order, with its folders' names.
+export function everything() {
+  const out = [];
+  const walk = (parent, path) => {
+    for (const p of all.filter((x) => (x.parent ?? null) === parent)) {
+      out.push({ ...p, path });
+      if (p.kind === 'folder') walk(p.id, [...path, p.name]);
+    }
+  };
+  walk(null, []);
+  return out;
+}
+
 export function select(id) {
   selected = id;
   // The folders holding it open, so it can be seen.
