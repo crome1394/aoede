@@ -10,6 +10,7 @@ import { menu } from './menu.js';
 import * as libraries from './libraries.js';
 import * as inbox from './inbox.js';
 import * as health from './health.js';
+import * as trash from './trash.js';
 import * as player from './player.js';
 import * as info from './info.js';
 import * as multi from './multiedit.js';
@@ -513,7 +514,7 @@ function showSidebarMarks() {
 
 function showPage(page) {
   // A page this person may not use (remembered from someone else, say).
-  const needs = { inbox: 'add_music', health: 'fix_library' }[page];
+  const needs = { inbox: 'add_music', health: 'fix_library', trash: 'admin' }[page];
   if (needs && !who.may(needs)) page = 'music';
   state.page = page;
   save();
@@ -521,11 +522,13 @@ function showPage(page) {
   $('page-libraries').hidden = page !== 'libraries';
   $('page-inbox').hidden = page !== 'inbox';
   $('page-health').hidden = page !== 'health';
+  $('page-trash').hidden = page !== 'trash';
   showSidebarMarks();
   if (page !== 'music') pl.select(null);
   if (page === 'libraries') libraries.show();
   if (page === 'inbox') inbox.show();
   if (page === 'health') health.show();
+  if (page === 'trash') trash.show();
 }
 
 let knownLibs = [];
@@ -547,7 +550,10 @@ async function showSidebar() {
 document.querySelector('[data-page="libraries"]').addEventListener('click', () => showPage('libraries'));
 document.querySelector('[data-page="inbox"]').addEventListener('click', () => showPage('inbox'));
 document.querySelector('[data-page="health"]').addEventListener('click', () => showPage('health'));
+document.querySelector('[data-page="trash"]').addEventListener('click', () => showPage('trash'));
 health.setup({ changed: () => { showSidebar(); pl.load(); refresh(); } });
+// The trash's size beside Manage › Trash (read a little after the page).
+if (who.may('admin')) setTimeout(() => trash.badge(), 3000);
 if (who.may('add_music')) inbox.setup({
   open: () => { if (state.page !== 'inbox') showPage('inbox'); },
   // Files were added to a library: its lists and counts change.

@@ -1551,6 +1551,22 @@ check("turned off, the info window stays open after saving", await p.$eval("#inf
 await p.keyboard.press("Escape");
 await p.evaluate(() => localStorage.removeItem("aoede.revealSaved"));
 
+// Manage › Trash: the kept originals of those edits, and emptying.
+await p.click('[data-page="trash"]');
+await p.waitForSelector("#trash-body .trash-bin", { timeout: 10000 }).catch(() => {});
+const bin = await text("#trash-body");
+check("Trash lists the kept originals", /Originals kept when details were edited/.test(bin) && /plan-/.test(await p.$eval("#trash-body", (b) => b.innerHTML)), bin.slice(0, 200));
+check("and its size is beside it in the sidebar", /B$/.test(await text("#trash-n")), await text("#trash-n"));
+await shot("trash");
+await p.evaluate(() => ([...document.querySelectorAll("#trash-body .trash-bin button")].find((b) => b.textContent === "Empty…") as HTMLElement).click());
+await p.waitForSelector("#ask[open]");
+check("emptying says it cannot be undone", /cannot be undone/.test(await text("#ask-note")), await text("#ask-note"));
+await p.click("#ask-ok");
+await p.waitForFunction(() => /Deleted \d/.test(document.getElementById("trash-msg")!.textContent!), { timeout: 10000 }).catch(() => {});
+check("Empty deletes it", /Deleted \d/.test(await text("#trash-msg")) && !(await p.$("#trash-body .trash-bin")), await text("#trash-msg"));
+check("the music folder's trash is empty, the folder kept", Deno.readDirSync(`${OUT}/music/.aoede-trash`).toArray().length === 0);
+await p.click('[data-page="libraries"]');
+
 // Settings › Smart playlists: Mixes is built in, Unfinished keeps to it;
 // Show takes one out of the sidebar; Edit rules… and Back to the default.
 const smartSidebar = () => p.$$eval("#playlists li .name", (ns) => ns.map((n) => n.textContent));

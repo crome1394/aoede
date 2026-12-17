@@ -55,7 +55,7 @@
       <button id="pl-new" type="button" class="quiet tiny" title="New playlist, smart playlist or folder" aria-label="New playlist">+</button></div>
     <ul id="playlists" class="pick tree" aria-label="Playlists"></ul>
     <h3>Manage</h3>
-    <ul id="manage" class="pick"><li data-page="inbox" data-needs="add_music" tabindex="-1">Inbox <span id="inbox-n" class="n"></span></li><li data-page="health" data-needs="fix_library" tabindex="-1">Library health</li><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li></ul>
+    <ul id="manage" class="pick"><li data-page="inbox" data-needs="add_music" tabindex="-1">Inbox <span id="inbox-n" class="n"></span></li><li data-page="health" data-needs="fix_library" tabindex="-1">Library health</li><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li><li data-page="trash" data-needs="admin" tabindex="-1">Trash <span id="trash-n" class="n"></span></li></ul>
   </nav>
   <main class="content">
     <section id="page-music" class="music">
@@ -108,6 +108,20 @@
       <p id="health-summary" class="muted"></p>
       <p id="health-progress" class="muted" aria-live="polite"></p>
       <div id="health-sections"></div>
+    </section>
+    <section id="page-trash" class="libraries trash" hidden>
+      <div class="row">
+        <h2>Trash</h2>
+        <span id="trash-sum" class="muted"></span>
+        <span class="grow"></span>
+        <button id="trash-all" type="button" class="quiet danger" hidden>Empty all…</button>
+      </div>
+      <p class="muted small">Each library keeps what Aoede moved out of the way in its <code>.aoede-trash</code>
+        folder: the originals of edited songs (when Settings › Editing keeps them) and songs or files
+        Library health took out. Nothing there is played or scanned. Emptying deletes it for good;
+        edits can still be undone afterwards, by writing the old details back.</p>
+      <p id="trash-msg" class="small" aria-live="polite"></p>
+      <div id="trash-body"></div>
     </section>
     <section id="page-libraries" class="libraries" hidden>
       <div class="row">
