@@ -275,6 +275,10 @@ many songs and marks would go before asking. Neither changes a file.
 
 ### Looking an album up
 
+Genres come from MusicBrainz's votes for the release, or for the album
+(its release group) when the release has none: the most-voted is offered,
+with the next four to choose from.
+
 With the album left empty, only the artist is used: up to three of the
 songs' titles are looked for among that artist's recordings (a second
 each), and the releases holding the most of them are offered.

@@ -41,6 +41,12 @@ All notable changes to Aoede. The format follows
   MP3s are checked byte for byte between their tags; old rips with a cut
   short last frame, padding before the audio or lyrics with no language
   can be edited too.
+- Hide a library from your All music (and its search and browser) with the
+  eye beside it in the sidebar or on Libraries & scans; crossed out while
+  hidden. Each person's own; the library still opens on its own.
+- Look up fills in the genre: MusicBrainz's most-voted for the release or
+  its album (written as tags have them, "Pop Rock"), or another of its top
+  five. Like every field, by default only where a song has none.
 - Look up by the artist alone: leave the album empty, and the songs' titles
   are looked for among that artist's recordings; the releases holding the
   most of them come first.
