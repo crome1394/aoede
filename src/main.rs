@@ -18,6 +18,12 @@ Usage:
   aoede library skip <name> <folder>     leave a folder out of scans
   aoede library waveforms <name> on|off  scans work out seek-bar waveforms too
   aoede library unskip <name> <folder>   take it back in
+  aoede library move <name> <folder>     point a library at another folder;
+                                         the next scan finds its songs there
+  aoede library rename <name> <new>      rename a library
+  aoede library remove <name>            take a library out of Aoede, with its
+                                         songs' plays and playlist places
+                                         (the files are not touched)
   aoede playlist list                    list playlists and their song counts
   aoede playlist import <file.m3u> [<name>]
                                          make a playlist from an .m3u file,
@@ -106,6 +112,9 @@ fn main() -> Result<()> {
         ["library", "skip", name, folder] => library_skip(name, folder, true),
         ["library", "unskip", name, folder] => library_skip(name, folder, false),
         ["library", "waveforms", name, on @ ("on" | "off")] => library_waveforms(name, *on == "on"),
+        ["library", "move", name, folder] => library_change(name, |c, id| library::set_path(c, id, Path::new(folder))),
+        ["library", "rename", name, new] => library_change(name, |c, id| library::rename(c, id, new)),
+        ["library", "remove", name] => library_remove(name),
         ["playlist", "list"] => playlist_list(),
         ["playlist", "import", file] => playlist_import(file, None),
         ["playlist", "import", file, name] => playlist_import(file, Some(name)),
@@ -183,6 +192,23 @@ fn library_list() -> Result<()> {
             println!("  skipped: {}", l.skip.join(", "));
         }
     }
+    Ok(())
+}
+
+fn library_change(name: &str, change: impl FnOnce(&rusqlite::Connection, i64) -> Result<library::Library>) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let lib = change(&conn, find_library(&conn, name)?.id)?;
+    println!("{}  ({}, {}). Scan it with: aoede scan {:?}", lib.name, lib.kind, lib.path.display(), lib.name);
+    Ok(())
+}
+
+fn library_remove(name: &str) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let lib = find_library(&conn, name)?;
+    library::remove(&conn, lib.id)?;
+    println!("Removed {:?}; its files in {} were not touched.", lib.name, lib.path.display());
     Ok(())
 }
 

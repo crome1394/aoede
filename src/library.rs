@@ -58,13 +58,45 @@ fn from_row(r: &Row) -> rusqlite::Result<Library> {
 /// Adds a library. The folder must exist; it may not lie inside another
 /// library or hold one, so no file is ever counted twice.
 pub fn add(conn: &Connection, name: &str, path: &Path, kind: &str) -> Result<Library> {
+    let name = check_name(conn, name, None)?;
+    if !KINDS.contains(&kind) {
+        bail!("kind must be one of: {}", KINDS.join(", "));
+    }
+    let path = check_folder(conn, path, None)?;
+    let text = path.to_str().context("the folder's name is not valid UTF-8")?;
+    conn.execute(
+        "INSERT INTO libraries (name, path, kind, added) VALUES (?1, ?2, ?3, ?4)",
+        params![name, text, kind, db::now()],
+    )
+    .map_err(|e| taken(e, name))?;
+    get(conn, conn.last_insert_rowid())?.context("library vanished")
+}
+
+/// A name for a library: not empty, and no other library's, whatever the
+/// case (the command line finds libraries by name).
+fn check_name<'a>(conn: &Connection, name: &'a str, except: Option<i64>) -> Result<&'a str> {
     let name = name.trim();
     if name.is_empty() {
         bail!("a library needs a name");
     }
-    if !KINDS.contains(&kind) {
-        bail!("kind must be one of: {}", KINDS.join(", "));
+    if by_name(conn, name)?.is_some_and(|l| Some(l.id) != except) {
+        bail!("there is a library called {name:?} already");
     }
+    Ok(name)
+}
+
+fn taken(e: rusqlite::Error, name: &str) -> anyhow::Error {
+    match e {
+        rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
+            anyhow::anyhow!("there is a library called {name:?} already")
+        }
+        e => e.into(),
+    }
+}
+
+/// A folder a library may use: a full path to a folder that exists, apart
+/// from every other library (`except`: the one being changed).
+fn check_folder(conn: &Connection, path: &Path, except: Option<i64>) -> Result<PathBuf> {
     if !path.is_absolute() {
         bail!("give the library's folder as a full path (starting with /)");
     }
@@ -72,23 +104,59 @@ pub fn add(conn: &Connection, name: &str, path: &Path, kind: &str) -> Result<Lib
     if !path.is_dir() {
         bail!("{} is not a folder", path.display());
     }
-    for other in list(conn)? {
+    for other in list(conn)?.into_iter().filter(|o| Some(o.id) != except) {
         if path.starts_with(&other.path) || other.path.starts_with(&path) {
             bail!("{} overlaps library {:?} ({})", path.display(), other.name, other.path.display());
         }
     }
+    Ok(path)
+}
+
+/// Renames a library.
+pub fn rename(conn: &Connection, id: i64, name: &str) -> Result<Library> {
+    let name = check_name(conn, name, Some(id))?;
+    conn.execute("UPDATE libraries SET name = ?2 WHERE id = ?1", params![id, name]).map_err(|e| taken(e, name))?;
+    get(conn, id)?.context("no such library")
+}
+
+/// Points a library at another folder. Its songs keep their places and
+/// plays: the next scan finds each one again where the same file is (by
+/// size and content), and marks the rest missing. Every folder is read on
+/// that scan, as all of them look changed.
+pub fn set_path(conn: &Connection, id: i64, path: &Path) -> Result<Library> {
+    let path = check_folder(conn, path, Some(id))?;
     let text = path.to_str().context("the folder's name is not valid UTF-8")?;
-    conn.execute(
-        "INSERT INTO libraries (name, path, kind, added) VALUES (?1, ?2, ?3, ?4)",
-        params![name, text, kind, db::now()],
-    )
-    .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
-            anyhow::anyhow!("there is a library called {name:?} already")
+    db::atomic(conn, || -> Result<()> {
+        if conn.execute("UPDATE libraries SET path = ?2 WHERE id = ?1", params![id, text])? == 0 {
+            bail!("no such library");
         }
-        e => e.into(),
+        conn.execute("UPDATE folders SET mtime = -1 WHERE library_id = ?1", [id])?;
+        Ok(())
     })?;
-    get(conn, conn.last_insert_rowid())?.context("library vanished")
+    get(conn, id)?.context("no such library")
+}
+
+/// Takes a library out of Aoede: its songs, with their plays, ratings and
+/// places in playlists. The files are not touched. False if there was none.
+pub fn remove(conn: &Connection, id: i64) -> Result<bool> {
+    Ok(conn.execute("DELETE FROM libraries WHERE id = ?1", [id])? == 1)
+}
+
+/// The folders in a folder, for choosing a library's: names only, sorted,
+/// leaving out hidden ones and NAS housekeeping.
+pub fn subfolders(path: &Path) -> Result<Vec<String>> {
+    if !path.is_absolute() {
+        bail!("give a full path (starting with /)");
+    }
+    let mut out: Vec<String> = std::fs::read_dir(path)
+        .with_context(|| format!("cannot open {}", path.display()))?
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !n.starts_with(['.', '@', '#']))
+        .collect();
+    out.sort_by_key(|n| n.to_lowercase());
+    Ok(out)
 }
 
 /// Leaves a folder (relative to the library) out of future scans, or

@@ -20,7 +20,10 @@ pub fn routes(state: State) -> Router<State> {
     use crate::account::{need_admin, need_fix_library};
     use axum::middleware::from_fn;
     Router::new()
-        .route("/libraries", get(libraries))
+        .route("/libraries", get(libraries).merge(post(library_add).layer(from_fn(need_admin))))
+        .route("/libraries/{id}", put(library_change).delete(library_remove).layer(from_fn(need_admin)))
+        .route("/libraries/{id}/skip", put(library_skip).layer(from_fn(need_admin)))
+        .route("/folders", get(folders).layer(from_fn(need_admin)))
         .route("/libraries/{id}/waveforms", axum::routing::put(library_waveforms).layer(from_fn(need_admin)))
         // Anyone sees a scan's progress; starting one is fixing the library.
         .route("/scan", get(scan_status).merge(post(scan_start).layer(from_fn(need_fix_library))))
@@ -503,6 +506,112 @@ async fn waveform(AxState(state): AxState<State>, Path(track): Path<i64>, header
         }
     };
     (cache_headers, [(header::CONTENT_TYPE, "application/octet-stream".to_string())], bars).into_response()
+}
+
+/// Libraries are not changed while a scan or a damage check is reading them.
+fn busy(state: &State) -> Option<Response> {
+    if state.scanner.progress.lock().running || state.checker.progress.lock().running {
+        return Some(refuse(StatusCode::CONFLICT, "A scan or a check for damage is running; stop it or wait for it to finish."));
+    }
+    None
+}
+
+#[derive(Deserialize)]
+struct NewLibrary {
+    name: String,
+    path: String,
+    #[serde(default = "music")]
+    kind: String,
+}
+
+fn music() -> String {
+    "music".into()
+}
+
+async fn library_add(AxState(state): AxState<State>, Json(l): Json<NewLibrary>) -> Response {
+    match library::add(&state.db.lock(), &l.name, std::path::Path::new(l.path.trim()), &l.kind) {
+        Ok(lib) => (StatusCode::CREATED, Json(lib)).into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct LibraryChange {
+    name: Option<String>,
+    path: Option<String>,
+}
+
+/// Renames a library or points it at another folder.
+async fn library_change(AxState(state): AxState<State>, Path(id): Path<i64>, Json(c): Json<LibraryChange>) -> Response {
+    if let Some(no) = busy(&state) {
+        return no;
+    }
+    let conn = state.db.lock();
+    let Ok(Some(mut lib)) = library::get(&conn, id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if let Some(name) = c.name.filter(|n| n.trim() != lib.name) {
+        lib = match library::rename(&conn, id, &name) {
+            Ok(l) => l,
+            Err(e) => return bad(&e),
+        };
+    }
+    if let Some(path) = c.path.map(|p| std::path::PathBuf::from(p.trim())).filter(|p| *p != lib.path) {
+        lib = match library::set_path(&conn, id, &path) {
+            Ok(l) => l,
+            Err(e) => return bad(&e),
+        };
+    }
+    Json(lib).into_response()
+}
+
+async fn library_remove(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
+    if let Some(no) = busy(&state) {
+        return no;
+    }
+    match library::remove(&state.db.lock(), id) {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct SkipSwitch {
+    folder: String,
+    skip: bool,
+}
+
+/// Leaves a folder of a library out of scans, or takes it back in.
+async fn library_skip(AxState(state): AxState<State>, Path(id): Path<i64>, Json(s): Json<SkipSwitch>) -> Response {
+    let conn = state.db.lock();
+    if !matches!(library::get(&conn, id), Ok(Some(_))) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match library::set_skip(&conn, id, &s.folder, s.skip) {
+        Ok(lib) => Json(lib).into_response(),
+        Err(e) => bad(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct FolderQuery {
+    path: Option<String>,
+}
+
+/// The folders on the server inside one, for choosing a library's folder.
+async fn folders(Query(q): Query<FolderQuery>) -> Response {
+    let path = std::path::PathBuf::from(q.path.as_deref().map_or("/", str::trim));
+    let path = path.canonicalize().unwrap_or(path);
+    match library::subfolders(&path) {
+        Ok(list) => Json(json!({
+            "path": path,
+            "parent": path.parent(),
+            "folders": list,
+        }))
+        .into_response(),
+        Err(e) => bad(&e),
+    }
 }
 
 #[derive(Deserialize)]

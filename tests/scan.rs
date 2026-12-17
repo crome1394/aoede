@@ -1108,3 +1108,51 @@ fn restoring_a_file_copy_takes_its_write_ahead_log() {
 fn yours() -> aoede::browse::Filter {
     aoede::browse::Filter { user: 1, ..aoede::browse::Filter::default() }
 }
+
+#[test]
+fn a_library_pointed_at_another_folder_keeps_its_songs_there() {
+    let Some(lab) = Lab::new("repoint") else { return };
+    lab.make("Workout/01.mp3", 440, &[("title", "One")]);
+    lab.make("Workout/02.mp3", 550, &[("title", "Two")]);
+    lab.make("Rock/Band/03.mp3", 660, &[("title", "Three")]);
+    let conn = db::open(&lab.db()).unwrap();
+    let lib = library::add(&conn, "Workout", &lab.music.join("Workout"), "music").unwrap();
+    lab.scan(false);
+    let one = lab.id_of("01.mp3").unwrap();
+    let two = lab.id_of("02.mp3").unwrap();
+    aoede::stats::rate(&conn, 1, &[one], 4).unwrap();
+
+    // The same file one is also in Rock; the Workout folder goes away; the
+    // library now takes the whole share.
+    std::fs::copy(lab.music.join("Workout/01.mp3"), lab.music.join("Rock/Band/01 One.mp3")).unwrap();
+    mv(&lab.music.join("Workout"), &lab.dir.join("Evaluate/Workout"));
+    let other = library::add(&conn, "Other", &lab.dir.join("Evaluate"), "music").unwrap();
+    assert!(library::set_path(&conn, lib.id, &lab.dir.join("Evaluate/Workout")).is_err(), "inside another library: refused");
+    assert!(library::set_path(&conn, lib.id, Path::new("relative/path")).is_err());
+    let lib = library::set_path(&conn, lib.id, &lab.music).unwrap();
+    assert_eq!(lib.path, lab.music.canonicalize().unwrap());
+    let lib = library::rename(&conn, lib.id, "Music").unwrap();
+    assert!(library::rename(&conn, lib.id, "other").is_err(), "names are unique, whatever the case");
+
+    let p = lab.scan(false);
+    // Added: 03 here, and the two Workout files in Other.
+    assert_eq!((p.moved, p.added, p.missing), (1, 3, 1), "{p:?}");
+    assert_eq!(lab.id_of("Rock/Band/01 One.mp3"), Some(one), "found again: the same song");
+    assert_eq!(lab.field(one, "status"), "ok");
+    assert_eq!(lab.field(two, "status"), "missing");
+    let rating: i64 = conn.query_row("SELECT rating FROM user_tracks WHERE track_id = ?1", [one], |r| r.get(0)).unwrap();
+    assert_eq!(rating, 4, "its rating came along");
+
+    // Folders to choose from: hidden ones left out.
+    std::fs::create_dir_all(lab.music.join(".trash")).unwrap();
+    assert_eq!(library::subfolders(&lab.music).unwrap(), vec!["Rock".to_string()]);
+
+    // Removed: its songs and what hangs on them go; the files stay.
+    assert!(library::remove(&conn, lib.id).unwrap());
+    assert!(!library::remove(&conn, lib.id).unwrap());
+    let left: i64 = conn.query_row("SELECT count(*) FROM tracks WHERE library_id = ?1", [lib.id], |r| r.get(0)).unwrap();
+    let rated: i64 = conn.query_row("SELECT count(*) FROM user_tracks", [], |r| r.get(0)).unwrap();
+    assert_eq!((left, rated), (0, 0));
+    assert!(lab.music.join("Rock/Band/01 One.mp3").exists());
+    assert!(library::get(&conn, other.id).unwrap().is_some());
+}
