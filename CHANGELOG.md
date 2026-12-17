@@ -41,6 +41,12 @@ All notable changes to Aoede. The format follows
   MP3s are checked byte for byte between their tags; old rips with a cut
   short last frame, padding before the audio or lyrics with no language
   can be edited too.
+- **Scan a folder…** on Libraries & scans: read one folder (say a genre)
+  again, keeping its songs' plays, ratings and playlist places; or forget
+  its songs and read them again as new. Files are never changed.
+- **Look up…** shows for every song: one with no album name looks up its
+  folder (a "CD 1" folder brings its sister discs), with titles, track and
+  disc numbers taken from file names such as "(01) cd1 Tenchi.mp3".
 - Choosing several songs: Shift-click or Shift+arrows for a run, Ctrl-click
   (⌘ on a Mac) for one more, Ctrl+A for all. Ratings, love, P, Delete (in
   a playlist), dragging and the right-click menu act on all of them; **I**

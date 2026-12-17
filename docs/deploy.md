@@ -263,7 +263,21 @@ To edit several songs at once, choose them in the list (Shift-click a run,
 Ctrl-click more) and press **I**: each field shows what they share, or
 *Mixed*; only the fields you change are written, into all of them.
 
+### Scanning one folder again
+
+On Libraries & scans, **Scan a folder…** beside a library opens a picker
+of its folders. **Read again** reads every file in the chosen folder (and
+the folders inside it), whatever its size and time: each song stays the
+same song, with its plays, ratings, loved mark and playlist places.
+**Forget and read again…** first takes the folder's songs out of Aoede,
+with all of those, for everyone, then reads them in as new. It says how
+many songs and marks would go before asking. Neither changes a file.
+
 ### Looking an album up
+
+A song with no album name is looked up by its folder: a disc folder ("CD 1",
+"Disc 2") brings its sister discs, the folder above names the album, and
+untagged songs' titles and numbers come from their file names.
 
 **Look up…** in a song's info finds its album on
 [MusicBrainz](https://musicbrainz.org): the releases that could be it, with
