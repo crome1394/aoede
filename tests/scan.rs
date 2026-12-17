@@ -948,3 +948,124 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
     assert_eq!(lab.id_of("Gone/g.mp3"), None);
     assert!(lab.id_of("Good/song.mp3").is_some());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backups_export_import_and_downloads_only_read() {
+    use aoede::{backup, export, playlists, stats};
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let Some(lab) = Lab::new("keeping") else { return };
+    lab.make("A/1.mp3", 440, &[("title", "One"), ("artist", "Band"), ("album", "First")]);
+    lab.make("A/2.mp3", 550, &[("title", "Two"), ("artist", "Band"), ("album", "First")]);
+    lab.make("B/3.mp3", 660, &[("title", "Three: the end?"), ("artist", "AC/DC")]);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Music", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let (one, two, three) = (lab.id_of("A/1.mp3").unwrap(), lab.id_of("A/2.mp3").unwrap(), lab.id_of("B/3.mp3").unwrap());
+    stats::rate(&conn, &[one], 4).unwrap();
+    stats::star(&conn, &[three], true).unwrap();
+    conn.execute("UPDATE user_tracks SET plays = 7, last_played = 1000 WHERE track_id = ?1", [one]).unwrap();
+    let list = playlists::create(&conn, "Run: fast", playlists::Kind::List, None, None).unwrap();
+    playlists::add(&conn, list, &[three, one], None).unwrap();
+    let smart_rules: playlists::Rules = serde_json::from_value(serde_json::json!({ "rules": [{ "field": "playlist", "op": "is", "value": list }] })).unwrap();
+    playlists::create(&conn, "From Run", playlists::Kind::Smart, None, Some(&smart_rules)).unwrap();
+
+    // Backups: made, checked, listed; a restore puts one back and keeps the
+    // database it replaced.
+    let made = backup::make(&conn, &lab.dir, "manual").unwrap();
+    assert_eq!(backup::check(&backup::dir(&lab.dir).join(&made.name)).unwrap(), db::SCHEMA_VERSION);
+    assert_eq!(backup::list(&lab.dir).unwrap()[0].name, made.name);
+    assert_eq!(backup::find(&lab.dir, "../aoede.db").unwrap(), None, "only backups by name");
+    stats::rate(&conn, &[two], 1).unwrap();
+    drop(conn);
+    backup::restore(&lab.dir, &lab.db(), &backup::dir(&lab.dir).join(&made.name)).unwrap();
+    let conn = db::open(&lab.db()).unwrap();
+    assert_eq!(stats::of(&conn, two).unwrap().rating, None, "the rating made after the backup is gone");
+    assert_eq!(stats::of(&conn, one).unwrap().rating, Some(4));
+    assert!(backup::list(&lab.dir).unwrap().iter().any(|b| b.kind == "before-restore"));
+    assert!(backup::restore(&lab.dir, &lab.db(), &lab.music.join("A/1.mp3")).is_err(), "not a database");
+
+    // Export, then a database rebuilt from scratch, with a song moved: the
+    // import finds everything again.
+    let ex = export::export(&conn).unwrap();
+    assert_eq!(ex.songs.len(), 2);
+    let text = serde_json::to_string(&ex).unwrap();
+    drop(conn);
+    for f in ["aoede.db", "aoede.db-wal", "aoede.db-shm"] {
+        let _ = std::fs::remove_file(lab.dir.join(f));
+    }
+    std::fs::create_dir_all(lab.music.join("Moved")).unwrap();
+    std::fs::rename(lab.music.join("A/1.mp3"), lab.music.join("Moved/one.mp3")).unwrap();
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Music", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let ex: export::Export = serde_json::from_str(&text).unwrap();
+    let done = export::import(&conn, &ex).unwrap();
+    assert_eq!((done.songs_matched, done.songs_missing, done.playlists_made, done.playlist_songs_missing), (2, 0, 2, 0), "{done:?}");
+    let moved = lab.id_of("Moved/one.mp3").unwrap();
+    let s = stats::of(&conn, moved).unwrap();
+    assert_eq!((s.rating, s.plays), (Some(4), 7), "found by its tags after moving");
+    let again = export::import(&conn, &ex).unwrap();
+    assert_eq!((again.songs_changed, again.playlists_made), (0, 0), "importing twice changes nothing");
+    let run = playlists::list(&conn).unwrap().into_iter().find(|p| p.name == "Run: fast").unwrap();
+    let from = playlists::list(&conn).unwrap().into_iter().find(|p| p.name == "From Run").unwrap();
+    assert_eq!(serde_json::to_value(from.rules.unwrap()).unwrap()["rules"][0]["value"], run.id, "the smart rule names the new playlist");
+
+    // Downloads: a zip of the playlist in order, with a playlist file; the
+    // music is only read.
+    let before: Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> = ["B/3.mp3", "Moved/one.mp3"]
+        .iter()
+        .map(|p| {
+            let path = lab.music.join(p);
+            (path.clone(), std::fs::read(&path).unwrap(), std::fs::metadata(&path).unwrap().modified().unwrap())
+        })
+        .collect();
+    let (_, app) = signed_in(conn, aoede::config::Config::for_tests(lab.dir.clone()));
+    let get = |uri: String| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder().uri(uri).header("host", "localhost").body(Body::empty()).unwrap();
+            let res = app.oneshot(req).await.unwrap();
+            let (status, headers) = (res.status(), res.headers().clone());
+            (status, headers, res.into_body().collect().await.unwrap().to_bytes())
+        }
+    };
+    let (status, headers, zip) = get(format!("/api/playlists/{}/download", run.id)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers["content-disposition"].to_str().unwrap().contains("Run - fast.zip"), "{headers:?}");
+    let saved = lab.dir.join("run.zip");
+    std::fs::write(&saved, &zip).unwrap();
+    let listing = Command::new("python3")
+        .args(["-c", "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print('\\n'.join(z.namelist())); print(z.read([n for n in z.namelist() if n.endswith('.m3u8')][0]).decode())"])
+        .arg(&saved)
+        .output()
+        .unwrap();
+    assert!(listing.status.success(), "{}", String::from_utf8_lossy(&listing.stderr));
+    let listing = String::from_utf8(listing.stdout).unwrap();
+    assert!(listing.contains("Run - fast/01 - AC-DC - Three - the end_.mp3\nRun - fast/02 - Band - One.mp3\nRun - fast/Run - fast.m3u8"), "{listing}");
+    assert!(listing.contains("#EXTINF:3,Band - One\n02 - Band - One.mp3"), "{listing}");
+    let (status, _, size) = get(format!("/api/playlists/{}/download/size", run.id)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&size).contains("\"songs\":2"));
+    let (status, headers, file) = get(format!("/api/tracks/{moved}/download")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers["content-disposition"].to_str().unwrap().contains("Band - One.mp3"));
+    assert_eq!(file.as_ref(), before[1].1.as_slice());
+    for (path, bytes, mtime) in &before {
+        assert_eq!(&std::fs::read(path).unwrap(), bytes, "{} unchanged", path.display());
+        assert_eq!(&std::fs::metadata(path).unwrap().modified().unwrap(), mtime);
+    }
+    // Backups and the export over HTTP.
+    let (status, _, list) = get("/api/backups".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&list).contains(&made.name));
+    let (status, _, _) = get("/api/backups/..%2Faoede.db".into()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, headers, json) = get("/api/export".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers["content-disposition"].to_str().unwrap().contains("aoede-export-"));
+    assert!(serde_json::from_slice::<export::Export>(&json).is_ok());
+}

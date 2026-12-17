@@ -33,6 +33,7 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+zip = { version = "9.9.0", default-features = false }
 
 [dev-dependencies]
 http-body-util = "0.1"

@@ -679,27 +679,63 @@ pub fn import_m3u(conn: &Connection, name: &str, text: &str, parent: Option<i64>
 }
 
 /// The playlist as `.m3u8`, with each song's full path.
-pub fn export_m3u(conn: &Connection, id: i64) -> Result<String> {
+/// A song of a playlist, in the playlist's order (see `in_order`).
+#[derive(Debug, Clone)]
+pub struct Listed {
+    pub id: i64,
+    pub seconds: i64,
+    pub artist: String,
+    pub title: String,
+    pub album: String,
+    pub library: String,
+    /// Inside its library.
+    pub path: String,
+    pub full_path: String,
+    pub size: i64,
+}
+
+/// The playable songs of a playlist in order: a list's own order, a smart
+/// playlist's by artist, album and track.
+pub fn in_order(conn: &Connection, id: i64) -> Result<Vec<Listed>> {
     let (sql, args) = members(conn, id)?;
     let position = if matches!(get(conn, id)?, Some((_, Kind::List, _))) {
         format!("(SELECT position FROM playlist_items WHERE playlist_id = {id} AND track_id = t.id)")
     } else {
         "t.artist_key, t.album_key, t.disc_no, t.track_no".to_string()
     };
-    let mut out = String::from("#EXTM3U\n");
     let mut stmt = conn.prepare(&format!(
-        "SELECT coalesce(t.duration_ms, 0) / 1000, coalesce(t.artist, t.guess_artist, ''), coalesce(t.title, t.guess_title, ''), l.path || '/' || t.path
+        "SELECT t.id, coalesce(t.duration_ms, 0) / 1000, coalesce(t.artist, t.guess_artist, ''), coalesce(t.title, t.guess_title, ''),
+                coalesce(t.album, ''), l.name, t.path, l.path || '/' || t.path, t.size
          FROM tracks t JOIN libraries l ON l.id = t.library_id WHERE t.status = 'ok' AND t.id IN ({sql}) ORDER BY {position}"
     ))?;
     let rows = stmt.query_map(rusqlite::params_from_iter(&args), |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
+        Ok(Listed {
+            id: r.get(0)?,
+            seconds: r.get(1)?,
+            artist: r.get(2)?,
+            title: r.get(3)?,
+            album: r.get(4)?,
+            library: r.get(5)?,
+            path: r.get(6)?,
+            full_path: r.get(7)?,
+            size: r.get(8)?,
+        })
     })?;
-    for row in rows {
-        let (secs, artist, title, path) = row?;
-        let shown = if artist.is_empty() { title } else { format!("{artist} - {title}") };
-        let _ = write!(out, "#EXTINF:{secs},{}\n{path}\n", shown.replace(['\n', '\r'], " "));
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// An `#EXTM3U` line pair per song; `path` says what to write for each.
+pub fn m3u(songs: &[Listed], path: impl Fn(usize, &Listed) -> String) -> String {
+    let mut out = String::from("#EXTM3U\n");
+    for (i, song) in songs.iter().enumerate() {
+        let shown = if song.artist.is_empty() { song.title.clone() } else { format!("{} - {}", song.artist, song.title) };
+        let _ = write!(out, "#EXTINF:{},{}\n{}\n", song.seconds, shown.replace(['\n', '\r'], " "), path(i, song));
     }
-    Ok(out)
+    out
+}
+
+pub fn export_m3u(conn: &Connection, id: i64) -> Result<String> {
+    Ok(m3u(&in_order(conn, id)?, |_, s| s.full_path.clone()))
 }
 
 /// The smart playlists a new library starts with.

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use aoede::config::Config;
-use aoede::{App, auth, db, library, playlists, scan};
+use aoede::{App, auth, backup, db, export, library, playlists, scan};
 
 const HELP: &str = "\
 Aoede: a music library and player for the browser
@@ -31,6 +31,14 @@ Usage:
   aoede scan [<name>] [--full]           scan one library or all of them;
                                          --full checks every file, not only
                                          folders that changed
+  aoede backup                           back the database up now
+  aoede backup list                      list the backups
+  aoede restore <backup>                 put a backup (a name from the list,
+                                         or a file) in place of the database;
+                                         stop Aoede first
+  aoede export <file.json>               ratings, plays and playlists as JSON
+  aoede import <file.json>               add them back (finds songs by path,
+                                         then by tags; never lowers anything)
   aoede --version
 
 Scans and the rest only read the music folders.
@@ -98,6 +106,11 @@ fn main() -> Result<()> {
         ["setup-code"] => setup_code(),
         ["network", "port", "reset"] => network_port(None),
         ["network", "port", port] => network_port(Some(port)),
+        ["backup"] => backup_cmd(),
+        ["backup", "list"] => backup_list(),
+        ["restore", from] => restore_cmd(from),
+        ["export", file] => export_cmd(file),
+        ["import", file] => import_cmd(file),
         ["scan"] => scan_cmd(None, false),
         ["scan", "--full"] => scan_cmd(None, true),
         ["scan", name] => scan_cmd(Some(name), false),
@@ -201,6 +214,64 @@ fn playlist_import(file: &str, name: Option<&str>) -> Result<()> {
         for m in &done.missing {
             println!("  {m}");
         }
+    }
+    Ok(())
+}
+
+fn backup_cmd() -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let b = backup::make(&conn, &cfg.data, "manual")?;
+    println!("Backed up to {} ({} MB).", backup::dir(&cfg.data).join(&b.name).display(), b.size.div_ceil(1_000_000));
+    Ok(())
+}
+
+fn backup_list() -> Result<()> {
+    let cfg = Config::from_env()?;
+    let all = backup::list(&cfg.data)?;
+    if all.is_empty() {
+        println!("No backups yet in {}.", backup::dir(&cfg.data).display());
+    }
+    for b in all {
+        println!("{:<48} {:<15} {:>8} MB", b.name, b.kind, b.size.div_ceil(1_000_000));
+    }
+    Ok(())
+}
+
+fn restore_cmd(from: &str) -> Result<()> {
+    let cfg = Config::from_env()?;
+    // Refuses while the server runs: it holds this lock.
+    let _lock = db::lock_data_dir(&cfg.data)?;
+    let path = match backup::find(&cfg.data, from)? {
+        Some(p) => p,
+        None if Path::new(from).is_file() => Path::new(from).to_path_buf(),
+        None => bail!("{from} is neither a backup (see aoede backup list) nor a file"),
+    };
+    let schema = backup::restore(&cfg.data, &cfg.db_path(), &path)?;
+    println!("Restored {} (schema {schema}). The database it replaced is kept as a before-restore backup.", path.display());
+    println!("Start Aoede again: systemctl start aoede");
+    Ok(())
+}
+
+fn export_cmd(file: &str) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let ex = export::export(&conn)?;
+    std::fs::write(file, serde_json::to_vec_pretty(&ex)?).with_context(|| format!("writing {file}"))?;
+    println!("Wrote {} songs' ratings and plays and {} playlists to {file}.", ex.songs.len(), ex.playlists.len());
+    Ok(())
+}
+
+fn import_cmd(file: &str) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let ex: export::Export = serde_json::from_slice(&std::fs::read(file).with_context(|| format!("reading {file}"))?)
+        .with_context(|| format!("{file} is not an Aoede export"))?;
+    let done = export::import(&conn, &ex)?;
+    println!("Songs: {} found, {} changed, {} not in the library.", done.songs_matched, done.songs_changed, done.songs_missing);
+    println!("Playlists: {} made, {} already here.", done.playlists_made, done.playlists_kept.len());
+    for m in &done.missing {
+        println!("  not found: {m}");
     }
     Ok(())
 }
@@ -331,6 +402,7 @@ async fn serve() -> Result<()> {
         addr.set_port(port);
     }
     let state = App::new(cfg, conn);
+    daily_backups(&state);
     state.net.set_router(aoede::router(state.clone()));
     state.net.open(addr).await?;
     tracing::info!("Aoede {} started", env!("CARGO_PKG_VERSION"));
@@ -338,6 +410,29 @@ async fn serve() -> Result<()> {
     state.net.shut_down().await;
     tracing::info!("stopped");
     Ok(())
+}
+
+/// Backs the database up once a day while running (see `backup`).
+fn daily_backups(state: &aoede::State) {
+    let (db_path, data) = (state.cfg.db_path(), state.cfg.data.clone());
+    tokio::spawn(async move {
+        // Not in the first minutes: an upgrade has just made one.
+        tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+        loop {
+            let (db_path, data) = (db_path.clone(), data.clone());
+            let made = tokio::task::spawn_blocking(move || -> Result<()> {
+                if backup::daily_due(&data)? {
+                    backup::make(&db::open(&db_path)?, &data, "daily")?;
+                }
+                Ok(())
+            })
+            .await;
+            if let Ok(Err(e)) = made {
+                tracing::error!("daily backup: {e:#}");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        }
+    });
 }
 
 async fn shutdown() {
