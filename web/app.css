@@ -77,6 +77,8 @@ ul.pick { list-style: none; margin: 0; padding: 0; outline: none; }
 ul.pick li { padding: .25rem 1rem; cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 ul.pick li .n { color: var(--muted); font-size: .85em; margin-left: .4em; }
 ul.pick li.sel { background: var(--select); color: var(--select-fg); }
+/* Library and Manage line up with the playlists (caret and icon width). */
+#libs li, #manage li { padding-left: 2.15rem; }
 ul.pick:focus li.sel, ul.pick:focus-within li.sel { background: var(--accent); color: var(--on-accent); }
 ul.pick:focus li.sel .n { color: inherit; }
 
