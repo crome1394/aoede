@@ -709,6 +709,7 @@ await p.keyboard.press("Escape");
 await sleep(600);
 
 // Columns resize by dragging a heading's edge, and keep their size.
+await p.waitForNetworkIdle({ idleTime: 500, timeout: 20000 }).catch(() => {});
 const titleHead = await p.$$eval(".tl-head > div", (cs) => cs.findIndex((c) => c.textContent!.startsWith("Title")));
 const grip = await p.$$(".tl-head > div .grip");
 const gb = (await grip[titleHead].boundingBox())!;

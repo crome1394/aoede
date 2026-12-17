@@ -181,6 +181,8 @@ export class TrackList {
     };
     const clear = () => { for (const h of this.head.children) h.classList.remove('col-before', 'col-after', 'col-moving'); };
     cell.addEventListener('dragstart', (e) => {
+      // Pressed on the edge: that sizes the column, it does not move it.
+      if (this.sizing) { e.preventDefault(); return; }
       e.dataTransfer.setData(COLUMN, key);
       e.dataTransfer.effectAllowed = 'move';
       cell.classList.add('col-moving');
@@ -220,9 +222,15 @@ export class TrackList {
   /// double-click to give it back its usual size.
   grip(key, cell) {
     const grip = el('span', { class: 'grip', title: 'Drag to resize; double-click for the usual width' });
+    const sizing = (e) => {
+      e.stopPropagation();
+      this.sizing = true;
+      addEventListener('pointerup', () => { this.sizing = false; }, { once: true, capture: true });
+    };
+    grip.addEventListener('mousedown', sizing);
     grip.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      e.stopPropagation();
+      sizing(e);
       grip.setPointerCapture(e.pointerId);
       const start = e.clientX;
       const from = cell.getBoundingClientRect().width;
