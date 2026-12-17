@@ -968,6 +968,25 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
     assert!(lab.music.join(format!(".aoede-trash/plan-{}/Copies/song.mp3", plan.id)).exists(), "in the trash, not deleted");
     assert!(lab.music.join(format!(".aoede-trash/plan-{}/A/desktop.ini", plan.id)).exists());
     assert_eq!(lab.id_of("Copies/song.mp3"), None);
+
+    // Manage › Trash lists it, and empties only what is in a trash folder.
+    {
+        let shared = parking_lot::Mutex::new(db::open(&lab.db()).unwrap());
+        let bins = aoede::trash::list(&shared).unwrap();
+        assert_eq!(bins.len(), 1, "{bins:?}");
+        let batch = &bins[0].plans[0];
+        assert_eq!((batch.plan, batch.what, batch.files), (Some(plan.id), "removed", 2));
+        let trash = bins[0].path.clone();
+        assert!(aoede::trash::empty(&shared, &lab.music, None).is_err(), "the library itself is not a trash folder");
+        assert!(aoede::trash::empty(&shared, &trash, Some("../Copies")).is_err());
+        assert!(aoede::trash::empty(&shared, &trash, Some("plan-999999")).is_err());
+        let kept_copy = lab.music.join(".aoede-trash/keep-me.mp3");
+        std::fs::write(&kept_copy, b"x").unwrap();
+        assert_eq!(aoede::trash::empty(&shared, &trash, Some(&format!("plan-{}", plan.id))).unwrap(), 2);
+        assert!(!lab.music.join(format!(".aoede-trash/plan-{}", plan.id)).exists() && kept_copy.exists(), "one batch only");
+        assert_eq!(aoede::trash::empty(&shared, &trash, None).unwrap(), 1);
+        assert!(trash.is_dir() && aoede::trash::list(&shared).unwrap().is_empty(), "the folder stays, empty");
+    }
     let s = stats::of(&conn, 1, kept).unwrap();
     assert_eq!((s.plays, s.rating), (1, Some(5)));
     let f = aoede::browse::Filter { members: Some(playlists::members(&conn, list).unwrap()), ..Default::default() };

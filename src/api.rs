@@ -24,6 +24,8 @@ pub fn routes(state: State) -> Router<State> {
         .route("/libraries/{id}", put(library_change).delete(library_remove).layer(from_fn(need_admin)))
         .route("/libraries/{id}/skip", put(library_skip).layer(from_fn(need_admin)))
         .route("/folders", get(folders).layer(from_fn(need_admin)))
+        .route("/trash", get(trash_list).layer(from_fn(need_admin)))
+        .route("/trash/empty", post(trash_empty).layer(from_fn(need_admin)))
         .route("/libraries/{id}/waveforms", axum::routing::put(library_waveforms).layer(from_fn(need_admin)))
         // Anyone sees a scan's progress; starting one is fixing the library.
         .route("/scan", get(scan_status).merge(post(scan_start).layer(from_fn(need_fix_library))))
@@ -288,6 +290,32 @@ struct InLibrary {
 
 /// How many songs a folder holds, and how many of them carry plays,
 /// ratings or playlist places (what forgetting them would lose).
+/// What is in the libraries' trash folders.
+async fn trash_list(AxState(state): AxState<State>) -> Response {
+    match tokio::task::spawn_blocking(move || crate::trash::list(&state.db)).await {
+        Ok(Ok(bins)) => Json(bins).into_response(),
+        Ok(Err(e)) => failed(&e),
+        Err(e) => failed(&anyhow::anyhow!(e)),
+    }
+}
+
+#[derive(Deserialize)]
+struct EmptyTrash {
+    /// The trash folder, as `/api/trash` gives it.
+    path: std::path::PathBuf,
+    /// One plan's folder in it; everything when left out.
+    name: Option<String>,
+}
+
+/// Deletes what is in a trash folder, or one plan's folder in it.
+async fn trash_empty(AxState(state): AxState<State>, Json(e): Json<EmptyTrash>) -> Response {
+    match tokio::task::spawn_blocking(move || crate::trash::empty(&state.db, &e.path, e.name.as_deref())).await {
+        Ok(Ok(files)) => Json(json!({ "files": files })).into_response(),
+        Ok(Err(e)) => bad(&e),
+        Err(e) => failed(&anyhow::anyhow!(e)),
+    }
+}
+
 async fn folder_counts(AxState(state): AxState<State>, Path(id): Path<i64>, Query(q): Query<InLibrary>) -> Response {
     match crate::scan::folder_counts(&state.db.lock(), id, &q.path) {
         Ok((songs, marked, listed)) => Json(json!({ "songs": songs, "marked": marked, "listed": listed })).into_response(),

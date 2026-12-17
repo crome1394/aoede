@@ -30,6 +30,7 @@ pub mod stats;
 pub mod serve;
 pub mod info;
 pub mod stream;
+pub mod trash;
 pub mod wave;
 pub mod tags;
 pub mod users;

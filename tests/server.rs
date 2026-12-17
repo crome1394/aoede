@@ -349,6 +349,8 @@ async fn people_have_their_own_playlists_and_only_the_permissions_given() {
         ("DELETE", "/api/libraries/1"),
         ("PUT", "/api/libraries/1/skip"),
         ("GET", "/api/folders?path=/"),
+        ("GET", "/api/trash"),
+        ("POST", "/api/trash/empty"),
         ("GET", "/api/users"),
         ("POST", "/api/users"),
         ("DELETE", "/api/users/1"),
