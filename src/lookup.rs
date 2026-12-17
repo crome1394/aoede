@@ -140,7 +140,7 @@ pub fn songs(conn: &Connection, ids: &[i64]) -> Result<Vec<Song>> {
     let mut stmt = conn.prepare(
         "SELECT id, coalesce(title, guess_title, ''), coalesce(duration_ms, 0), track_no, disc_no,
                 title, artist, album, album_artist, year, track_total, disc_total, compilation,
-                mb_recording_id, mb_track_id, mb_album_id, mb_artist_id, mb_album_artist_id, path
+                mb_recording_id, mb_track_id, mb_album_id, mb_artist_id, mb_album_artist_id, path, genre
          FROM tracks WHERE id = ?1 AND status = 'ok'",
     )?;
     let mut out = Vec::new();
@@ -157,6 +157,7 @@ pub fn songs(conn: &Connection, ids: &[i64]) -> Result<Vec<Song>> {
                 current.insert("disc_no".into(), json!(r.get::<_, Option<i64>>(4)?));
                 current.insert("disc_total".into(), json!(r.get::<_, Option<i64>>(11)?));
                 current.insert("compilation".into(), json!(r.get::<_, i64>(12)? != 0));
+                current.insert("genre".into(), json!(r.get::<_, Option<String>>(19)?));
                 for (i, field) in crate::retag::IDS.iter().enumerate() {
                     current.insert((*field).into(), json!(r.get::<_, Option<String>>(13 + i)?));
                 }
@@ -294,6 +295,10 @@ pub struct Candidate {
     /// "CD", "2×CD", "Digital Media"…
     pub format: String,
     pub track_count: usize,
+    /// Genres people gave the release (or else its album), most votes
+    /// first, as names are written in tags ("Pop Rock"); the first is
+    /// offered for the songs.
+    pub genres: Vec<String>,
     /// MusicBrainz's own score for the search (100 for one found by id).
     pub score: i64,
     /// Your songs that match one of its tracks.
@@ -390,7 +395,7 @@ pub fn album(src: &Source<'_>, songs: &[Song], artist: &str, album: &str) -> Res
     }
     let mut out = Vec::new();
     for (id, score) in ids {
-        let release = src.get(&format!("release/{id}"), &[("inc", "recordings artist-credits release-groups labels")])?;
+        let release = src.get(&format!("release/{id}"), &[("inc", "recordings artist-credits release-groups labels genres")])?;
         out.push(candidate(&release, score, songs));
     }
     out.sort_by_key(|c| (!c.exact, std::cmp::Reverse(c.matched), std::cmp::Reverse(c.score)));
@@ -406,6 +411,57 @@ fn releases(src: &Source<'_>, query: &str) -> Result<Vec<(String, i64, i64)>> {
         .flatten()
         .filter_map(|r| Some((r["id"].as_str()?.to_string(), r["score"].as_i64().unwrap_or(0), r["track-count"].as_i64().unwrap_or(0))))
         .collect())
+}
+
+/// How many genres a release offers to choose from.
+const GENRES_SHOWN: usize = 5;
+
+/// The release's genres, or its album's (release group's) when it has
+/// none: most votes first, written as in tags.
+fn genres_of(r: &Value) -> Vec<String> {
+    let pick = |v: &Value| -> Vec<(i64, String)> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|g| Some((g["count"].as_i64().unwrap_or(0), g["name"].as_str()?.trim().to_string())))
+            .filter(|(n, name)| *n > 0 && !name.is_empty())
+            .collect()
+    };
+    let mut found = pick(&r["genres"]);
+    if found.is_empty() {
+        found = pick(&r["release-group"]["genres"]);
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    found.into_iter().take(GENRES_SHOWN).map(|(_, name)| genre_name(&name)).collect()
+}
+
+/// A MusicBrainz genre ("pop rock", "synth-pop", "r&b") as tags have
+/// them: "Pop Rock", "Synth-Pop", "R&B", "Drum and Bass".
+pub fn genre_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for (i, word) in name.split(' ').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if i > 0 && ["and", "of", "the", "in", "n"].contains(&word) {
+            out.push_str(word);
+            continue;
+        }
+        if word.contains('&') {
+            out.push_str(&word.to_uppercase());
+            continue;
+        }
+        let mut up = true;
+        for c in word.chars() {
+            if up {
+                out.extend(c.to_uppercase());
+            } else {
+                out.push(c);
+            }
+            up = c == '-' || c == '/';
+        }
+    }
+    out
 }
 
 /// "Artist feat. Other": the names as credited, with their joins.
@@ -489,6 +545,7 @@ fn candidate(r: &Value, score: i64, songs: &[Song]) -> Candidate {
     let date = r["date"].as_str().filter(|d| !d.is_empty()).map(str::to_string);
     let year = year_of(date.as_deref());
     let original_year = year_of(r["release-group"]["first-release-date"].as_str());
+    let genres = genres_of(r);
 
     // Each song to a track: by its number when that fits, else by title.
     let mut used = vec![false; tracks.len()];
@@ -526,6 +583,7 @@ fn candidate(r: &Value, score: i64, songs: &[Song]) -> Candidate {
             set.insert("disc_total".into(), json!(discs));
         }
         set.insert("compilation".into(), json!(various));
+        set.insert("genre".into(), json!(genres.first()));
         set.insert("mb_recording_id".into(), json!(t.recording));
         set.insert("mb_track_id".into(), json!(t.id));
         set.insert("mb_album_id".into(), json!(r["id"].as_str()));
@@ -566,6 +624,7 @@ fn candidate(r: &Value, score: i64, songs: &[Song]) -> Candidate {
         label,
         format,
         track_count: tracks.len(),
+        genres,
         score,
         matched: found,
         exact,
@@ -634,6 +693,9 @@ mod tests {
         assert_eq!(phrase(r#"Say "hi""#), r#""Say \"hi\"""#);
         assert_eq!(encode("a b&c"), "a%20b%26c");
         assert_eq!(natural("Beatles, The"), "The Beatles");
+        assert_eq!((genre_name("pop rock"), genre_name("synth-pop"), genre_name("r&b"), genre_name("drum and bass")), ("Pop Rock".into(), "Synth-Pop".into(), "R&B".into(), "Drum and Bass".into()));
+        let r = json!({ "genres": [], "release-group": { "genres": [{ "name": "pop", "count": 11 }, { "name": "rock", "count": 25 }, { "name": "pop rock", "count": 14 }] } });
+        assert_eq!(genres_of(&r), ["Rock", "Pop Rock", "Pop"], "the album's, most votes first");
         assert_eq!(from_name("S/Tenchi/Tenchi CD 1/(01) cd1 Tenchi.mp3"), (Some(1), Some(1), "Tenchi".into()));
         assert_eq!(from_name("Rock/Queen/Live/CD2/03 - Somebody to Love.flac"), (Some(3), Some(2), "Somebody to Love".into()));
         assert_eq!(from_name("Pop/x/Untitled.mp3"), (None, None, "Untitled".into()));

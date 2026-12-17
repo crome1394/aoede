@@ -25,7 +25,7 @@ TRACKS = [
 ]
 RELEASES = {
     RIGHT: {"id": RIGHT, "title": "Hits of 1985", "date": "1985-11-01", "country": "GB", "artist-credit": VARIOUS,
-            "release-group": {"first-release-date": "1985-11-01"}, "label-info": [{"label": {"name": "Test Records"}}],
+            "release-group": {"first-release-date": "1985-11-01", "genres": [{"name": "pop", "count": 4}, {"name": "synth-pop", "count": 2}]}, "label-info": [{"label": {"name": "Test Records"}}],
             "media": [{"position": 1, "format": "Vinyl", "tracks": TRACKS}]},
     WRONG: {"id": WRONG, "title": "Hits of 1985 (Deluxe)", "date": "2005", "country": "US", "artist-credit": VARIOUS,
             "release-group": {"first-release-date": "1985-11-01"},

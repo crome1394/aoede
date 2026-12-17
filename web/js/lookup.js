@@ -15,6 +15,7 @@ const GROUPS = [
   { key: 'album', label: 'Album', fields: ['album'] },
   { key: 'album_artist', label: 'Album artist', fields: ['album_artist'] },
   { key: 'year', label: 'Year', fields: ['year'] },
+  { key: 'genre', label: 'Genre', fields: ['genre'] },
   { key: 'numbers', label: 'Track and disc numbers', fields: ['track_no', 'track_total', 'disc_no', 'disc_total'] },
   { key: 'compilation', label: 'Compilation', fields: ['compilation'] },
   { key: 'ids', label: 'MusicBrainz IDs', fields: ['mb_recording_id', 'mb_track_id', 'mb_album_id', 'mb_artist_id', 'mb_album_artist_id'] },
@@ -28,12 +29,14 @@ let after = () => {};
 // Per group: 'empty' (only where the song has none), 'replace' or 'off'.
 const modes = {};
 let yearKind = 'original';
+let genre = null;    // the genre chosen among the release's, if not its first
 
 const blank = (v) => v == null || v === '' || v === false;
 
 function reset() {
   for (const g of GROUPS) modes[g.key] = 'empty';
   yearKind = 'original';
+  genre = null;
 }
 
 /// Opens the window for the album of a song (`t`: its stored details): the
@@ -144,7 +147,7 @@ function row(c, i) {
   const b = el('button', { type: 'button', class: 'quiet' },
     el('span', { class: 'what', text: `${c.title} — ${c.artist}` }),
     fit(c),
-    el('span', { class: 'facts', text: [year, c.country, c.label, c.format, count(c.track_count, 'track')].filter(Boolean).join(' · ') }));
+    el('span', { class: 'facts', text: [year, c.country, c.label, c.format, count(c.track_count, 'track'), c.genres.slice(0, 3).join(', ')].filter(Boolean).join(' · ') }));
   b.dataset.index = i;
   b.addEventListener('click', () => choose(c));
   return el('li', {}, b);
@@ -154,6 +157,7 @@ function row(c, i) {
 
 function choose(c) {
   chosen = c;
+  genre = null;
   $('lookup-form').hidden = true;
   $('lookup-results').hidden = true;
   $('lookup-compare').hidden = false;
@@ -176,6 +180,12 @@ function drawFields() {
     sel.dataset.group = g.key;
     sel.addEventListener('change', () => { modes[g.key] = sel.value; drawRows(); });
     const parts = [el('span', { text: g.label }), sel];
+    if (g.key === 'genre' && c.genres.length > 1) {
+      const which = el('select', { 'aria-label': 'Which genre' }, ...c.genres.map((name) => el('option', { value: name, text: name })));
+      which.value = genre ?? c.genres[0];
+      which.addEventListener('change', () => { genre = which.value; drawRows(); });
+      parts.push(which);
+    }
     if (g.key === 'year' && c.original_year && c.year && c.original_year !== c.year) {
       const which = el('select', { 'aria-label': 'Which year' },
         el('option', { value: 'original', text: `first out (${c.original_year})` }),
@@ -199,6 +209,7 @@ function changes(s) {
       if (!(f in s.set)) continue;
       let v = s.set[f];
       if (f === 'year' && yearKind === 'original' && chosen.original_year) v = chosen.original_year;
+      if (f === 'genre' && genre && chosen.genres.includes(genre)) v = genre;
       const now = s.current[f];
       if (v === now || (blank(v) && blank(now))) continue;
       if (modes[g.key] === 'empty' && !blank(now)) continue;

@@ -1311,7 +1311,7 @@ fn an_album_is_looked_up_and_its_details_written() {
     let track = |n: i64, title: &str| json!({ "id": format!("aaaaaaaa-0000-0000-0000-00000000000{n}"), "position": n, "title": title, "length": 3000,
         "recording": { "id": format!("bbbbbbbb-0000-0000-0000-00000000000{n}") }, "artist-credit": beatles });
     let right = json!({ "id": RIGHT, "title": "1", "date": "2011-01-01", "country": "GB", "artist-credit": beatles,
-        "release-group": { "first-release-date": "2000-11-13" }, "label-info": [{ "label": { "name": "Apple Records" } }],
+        "genres": [], "release-group": { "first-release-date": "2000-11-13", "genres": [{ "name": "rock", "count": 2 }, { "name": "pop rock", "count": 5 }] }, "label-info": [{ "label": { "name": "Apple Records" } }],
         "media": [{ "position": 1, "format": "CD", "tracks": [track(1, "Love Me Do"), track(2, "From Me to You")] }] });
     let wrong = json!({ "id": WRONG, "title": "1+", "date": "2015", "artist-credit": beatles, "release-group": {},
         "media": [{ "position": 1, "format": "CD", "tracks": [track(1, "Love Me Do"), track(2, "From Me to You"), track(3, "She Loves You")] }] });
@@ -1375,11 +1375,15 @@ fn an_album_is_looked_up_and_its_details_written() {
     assert_eq!(asked.load(Ordering::SeqCst), 3, "the releases from the cache, no release search");
     assert!(lookup::album(&src, &songs, " ", "").is_err(), "neither album nor artist: refused");
 
-    // Written as the page would (every field, the first year), checked as
-    // any edit.
+    assert_eq!(found[0].genres, ["Pop Rock", "Rock"], "the album's genres, most votes first");
+    // Written as the page would (every field, the first year, the genre
+    // only where there is none), checked as any edit.
     let edits: Vec<(i64, serde_json::Map<String, Value>)> = found[0].songs.iter().map(|s| {
         let mut set = s.set.clone();
         set.insert("year".into(), json!(found[0].original_year));
+        if s.current["genre"].is_string() {
+            set.remove("genre");
+        }
         (s.track, set)
     }).collect();
     let plan = retag::plan(&conn, &edits).unwrap().unwrap();
@@ -1392,6 +1396,8 @@ fn an_album_is_looked_up_and_its_details_written() {
         "MusicBrainz's details, and the genre it does not give kept"
     );
     assert_eq!((m.mb_album_id.as_deref(), m.mb_recording_id.as_deref()), (Some(RIGHT), Some("bbbbbbbb-0000-0000-0000-000000000002")));
+    let first = aoede::tags::read(&lab.music.join("1/01.mp3")).unwrap();
+    assert_eq!(first.genre.as_deref(), Some("Pop Rock"), "a song with no genre gets MusicBrainz's");
     assert_eq!(lab.field(ids[1], "mb_album_id"), RIGHT, "indexed with its MusicBrainz ids");
 }
 
