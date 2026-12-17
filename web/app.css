@@ -329,6 +329,13 @@ button.link { background: none; border: none; color: var(--accent); text-decorat
 .sessions li { display: flex; gap: .8rem; align-items: baseline; padding: .3rem 0; border-bottom: 1px solid var(--line); }
 .sessions li .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 ul.sessions, ul.activity, ul.backups { list-style: none; margin: 0; padding: 0; }
+table.people { width: 100%; border-collapse: collapse; margin: .6rem 0; }
+table.people th, table.people td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.people td.actions { text-align: right; white-space: nowrap; }
+#users-msg form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.facts.small dt { font-weight: 600; }
+#users-add .checks { gap: 1.2rem; margin: .4rem 0 .8rem; flex-wrap: wrap; }
+#users-add .checks label.check { display: inline-flex; gap: .4rem; align-items: center; }
 .backups { margin: .6rem 0; max-height: 14rem; overflow: auto; }
 .backups li { display: flex; gap: .8rem; align-items: baseline; padding: .3rem 0; border-bottom: 1px solid var(--line); }
 .backups .grow { flex: 1; }

@@ -4,6 +4,7 @@ import { api, query, n, count, longDuration, el, reveal } from './api.js';
 import { TrackList, DEFAULT_COLUMNS, NEW_COLUMNS } from './tracklist.js';
 import * as marks from './marks.js';
 import { ready } from './signin.js';
+import * as who from './me.js';
 import * as pl from './playlists.js';
 import { menu } from './menu.js';
 import * as libraries from './libraries.js';
@@ -83,7 +84,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 save();
 
-await ready();
+who.set(await ready());
 
 const filter = () => ({
   library: state.library, genre: state.genre, artist: state.artist, album: state.album, q: state.q || null,
@@ -446,6 +447,9 @@ function showSidebarMarks() {
 }
 
 function showPage(page) {
+  // A page this person may not use (remembered from someone else, say).
+  const needs = { inbox: 'add_music', health: 'fix_library' }[page];
+  if (needs && !who.may(needs)) page = 'music';
   state.page = page;
   save();
   $('page-music').hidden = page !== 'music';
@@ -475,7 +479,7 @@ document.querySelector('[data-page="libraries"]').addEventListener('click', () =
 document.querySelector('[data-page="inbox"]').addEventListener('click', () => showPage('inbox'));
 document.querySelector('[data-page="health"]').addEventListener('click', () => showPage('health'));
 health.setup({ changed: () => { showSidebar(); pl.load(); refresh(); } });
-inbox.setup({
+if (who.may('add_music')) inbox.setup({
   open: () => { if (state.page !== 'inbox') showPage('inbox'); },
   // Files were added to a library: its lists and counts change.
   changed: () => { showSidebar(); pl.load(); },

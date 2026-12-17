@@ -16,6 +16,8 @@
     <h1 id="signin-title">Sign in to Aoede</h1>
     <p id="signin-intro" class="muted"></p>
     <input type="text" name="username" value="aoede" autocomplete="username" hidden>
+    <label id="signin-name-row" hidden><span>Name</span>
+      <input id="signin-name" type="text" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
     <label id="signin-code-row" hidden><span>Setup code</span>
       <input id="signin-code" type="text" autocomplete="one-time-code" spellcheck="false" placeholder="abcd-efgh-ijkl"></label>
     <label><span id="signin-password-label">Password</span>
@@ -52,7 +54,7 @@
       <button id="pl-new" type="button" class="quiet tiny" title="New playlist, smart playlist or folder" aria-label="New playlist">+</button></div>
     <ul id="playlists" class="pick tree" aria-label="Playlists"></ul>
     <h3>Manage</h3>
-    <ul class="pick"><li data-page="inbox" tabindex="-1">Inbox <span id="inbox-n" class="n"></span></li><li data-page="health" tabindex="-1">Library health</li><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li></ul>
+    <ul class="pick"><li data-page="inbox" data-needs="add_music" tabindex="-1">Inbox <span id="inbox-n" class="n"></span></li><li data-page="health" data-needs="fix_library" tabindex="-1">Library health</li><li data-page="libraries" tabindex="-1">Libraries &amp; scans</li></ul>
   </nav>
   <main class="content">
     <section id="page-music" class="music">
@@ -110,9 +112,10 @@
       <div class="row">
         <h2>Libraries</h2>
         <span class="grow"></span>
-        <button id="scan" type="button" title="Look at folders that changed since the last scan">Scan</button>
-        <button id="full" type="button" class="quiet" title="Check every file's size and time; catches tags edited elsewhere">Full scan</button>
-        <button id="stop" type="button" class="quiet" hidden>Stop</button>
+        <span data-needs="fix_library" class="row">
+          <button id="scan" type="button" title="Look at folders that changed since the last scan">Scan</button>
+          <button id="full" type="button" class="quiet" title="Check every file's size and time; catches tags edited elsewhere">Full scan</button>
+          <button id="stop" type="button" class="quiet" hidden>Stop</button></span>
       </div>
       <p id="progress" class="muted" aria-live="polite"></p>
       <table id="libraries">
@@ -168,7 +171,8 @@
     <button type="button" role="tab" data-tab="player">Player</button>
     <button type="button" role="tab" data-tab="network">Network</button>
     <button type="button" role="tab" data-tab="account">Account</button>
-    <button type="button" role="tab" data-tab="backups">Backups</button>
+    <button type="button" role="tab" data-tab="users" data-needs="admin">Users</button>
+    <button type="button" role="tab" data-tab="backups" id="tab-backups">Backups</button>
     <button type="button" role="tab" data-tab="about">About</button>
   </div>
   <section data-panel="appearance">
@@ -200,13 +204,16 @@
     <p class="muted small">Over the seek bar the wheel moves 5 seconds a notch (30 with Shift); over the volume, 5% a notch.</p>
   </section>
   <section data-panel="network" hidden>
+    <div data-needs="admin">
     <h3>This connection</h3>
     <dl id="net-you" class="facts"></dl>
+    </div>
     <h3>Connection check</h3>
     <div class="row"><button id="net-check" type="button" class="quiet">Check speed</button><span id="net-speed" class="muted small" aria-live="polite"></span></div>
     <h3>Streaming</h3>
     <label class="check"><input id="set-saver" type="checkbox"> Data saver: stream every song as 128 kbit/s Opus
       <span class="muted small">In this browser only. For slow or metered connections, such as away from home.</span></label>
+    <div data-needs="admin">
     <h3>Server port</h3>
     <div class="row"><label for="net-port">Aoede listens on port</label>
       <input id="net-port" type="number" min="1024" max="65535" class="port">
@@ -228,27 +235,60 @@
     <h3>Server settings</h3>
     <dl id="net-server" class="facts"></dl>
     <p id="net-file" class="muted small"></p>
+    </div>
   </section>
   <section data-panel="account" hidden>
+    <div class="row"><span>Signed in as <strong id="acct-name"></strong></span>
+      <span id="acct-may" class="muted small"></span></div>
     <div class="row"><button id="acct-signout" type="button">Sign out</button>
       <span class="muted small">Signs this browser out.</span></div>
     <h3>Password</h3>
     <form id="acct-password" class="fields narrow">
-      <input type="text" name="username" value="aoede" autocomplete="username" hidden>
+      <input id="acct-username" type="text" name="username" value="aoede" autocomplete="username" hidden>
       <label class="field"><span>Current password</span><input id="acct-current" type="password" autocomplete="current-password" required></label>
       <label class="field"><span>New password</span><input id="acct-new" type="password" autocomplete="new-password" minlength="10" required></label>
       <label class="field"><span>The same again</span><input id="acct-again" type="password" autocomplete="new-password" required></label>
       <div class="row"><button type="submit">Change password</button><span id="acct-password-msg" class="small" aria-live="polite"></span></div>
     </form>
-    <p class="muted small">Changing it signs every other device out. Forgotten? On the server, <code>aoede setup-code</code>, then "Forgot the password?" when signing in.</p>
+    <p class="muted small">Changing it signs every other device out. Forgotten? An admin can set a new
+      one on the Users tab. For the first admin: on the server, <code>aoede setup-code</code>, then
+      "Forgot the password?" when signing in.</p>
     <h3>Signed in</h3>
     <ul id="acct-sessions" class="sessions"></ul>
     <div class="row"><button id="acct-others" type="button" class="quiet">Sign out every other device</button></div>
     <h3>Activity</h3>
     <ul id="acct-activity" class="activity"></ul>
   </section>
+  <section data-panel="users" hidden>
+    <p class="muted small">Everyone has their own playlists, ratings, loved songs, play counts and
+      queue, and sees the whole library. What else each person may do:</p>
+    <dl class="facts small">
+      <dt>Add music</dt><dd>Upload to the inbox and add files to a library; set naming.</dd>
+      <dt>Fix the library</dt><dd>Scan, Library health: check for damage, merge duplicates, move files to the trash.</dd>
+      <dt>Admin</dt><dd>All of that, plus people, backups and the server's port.</dd>
+    </dl>
+    <table class="people"><thead><tr><th>Name</th><th>Add music</th><th>Fix the library</th><th>Admin</th><th></th></tr></thead>
+      <tbody id="users-list"></tbody></table>
+    <p id="users-msg" class="small" aria-live="polite"></p>
+    <h3>Add someone</h3>
+    <form id="users-add" autocomplete="off">
+      <div class="fields narrow">
+        <label class="field"><span>Name</span><input id="users-name" type="text" maxlength="40" required autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>Password</span><input id="users-password" type="password" minlength="10" required autocomplete="new-password"></label>
+      </div>
+      <div class="row checks">
+        <label class="check"><input id="users-add-music" type="checkbox"> May add music</label>
+        <label class="check"><input id="users-fix" type="checkbox"> May fix the library</label>
+        <label class="check"><input id="users-admin" type="checkbox"> Admin</label>
+      </div>
+      <div class="row"><button type="submit">Add</button></div>
+    </form>
+    <p class="muted small">They sign in with this name and password, and can change the password
+      themselves under Account.</p>
+  </section>
   <section data-panel="backups" hidden>
-    <p class="muted small">A backup is a copy of Aoede's database: plays, ratings, loved songs,
+    <div data-needs="admin">
+    <p class="muted small">A backup is a copy of Aoede's database: everyone's plays, ratings, loved songs,
       playlists and settings. The music itself is never in it. One is made every day and before every
       upgrade; the last 7 daily and 10 made here are kept.</p>
     <div class="row"><button id="bk-now" type="button">Back up now</button>
@@ -257,6 +297,7 @@
     <p class="muted small">To restore one, on the server: <code>systemctl stop aoede</code>, then
       <code>aoede restore &lt;name&gt;</code>, then <code>systemctl start aoede</code>. The database it
       replaces is kept as a backup too.</p>
+    </div>
     <h3>Export and import</h3>
     <p class="muted small">Your ratings, loved songs, play counts, places in mixes and playlists as one
       JSON file, which another Aoede (or this one, rebuilt) can take back. Songs are found by their path,

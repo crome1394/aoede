@@ -18,7 +18,7 @@ use crate::users::{Permission, User};
 use crate::{State, changes, health, inbox, library};
 
 pub fn routes() -> Router<State> {
-    use crate::account::{need_add_music, need_add_or_fix, need_admin, need_fix_library};
+    use crate::account::{need_add_music, need_add_or_fix, need_fix_library};
     use axum::middleware::from_fn;
     // Adding music: the inbox and plans to add its files.
     let adding = Router::new()
@@ -45,7 +45,8 @@ pub fn routes() -> Router<State> {
         .merge(adding)
         .merge(fixing)
         .merge(either)
-        .route("/libraries/{id}/template", put(template).layer(from_fn(need_admin)))
+        // Naming templates decide where added files go: part of adding music.
+        .route("/libraries/{id}/template", put(template).layer(from_fn(need_add_music)))
 }
 
 fn refuse(status: StatusCode, message: &str) -> Response {

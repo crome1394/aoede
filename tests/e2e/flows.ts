@@ -931,6 +931,71 @@ const libs = await texts("#libraries tbody tr td:first-child");
 check("libraries page lists both", libs.includes("Music") && libs.includes("Big"), libs);
 await shot("libraries");
 
+// People: the admin adds someone who may only listen; she signs in by
+// name, sees no Manage pages, and has her own playlists and ratings.
+await p.click("#settings-button");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="users"]') as HTMLElement).click());
+await p.waitForSelector("#users-list tr", { timeout: 5000 });
+await p.type("#users-name", "Daughter");
+await p.type("#users-password", "her own password");
+await p.click('#users-add button[type="submit"]');
+await p.waitForFunction(() => document.getElementById("users-list")!.textContent!.includes("Daughter"), { timeout: 5000 }).catch(() => {});
+check("an admin adds a person on the Users tab", (await text("#users-list")).includes("Daughter") && /Added Daughter/.test(await text("#users-msg")), await text("#users-msg"));
+await shot("users");
+await p.keyboard.press("Escape");
+await sleep(300);
+
+const other = await browser.createBrowserContext();
+const q = await other.newPage();
+await q.setViewport({ width: 1400, height: 900 });
+await q.goto(BASE, { waitUntil: "networkidle0" });
+const qText = (sel: string) => q.$eval(sel, (e) => e.textContent || "");
+check("with two people, signing in asks for a name", await q.$eval("#signin-name-row", (e) => !(e as HTMLElement).hidden));
+await q.type("#signin-name", "daughter");
+await q.type("#signin-password", "her own password");
+await q.click("#signin-go");
+await q.waitForFunction(() => document.getElementById("signin")!.hidden, { timeout: 10000 }).catch(() => {});
+await sleep(1500);
+const hidden = await q.evaluate(() => ({
+  inbox: (document.querySelector('[data-page="inbox"]') as HTMLElement).hidden,
+  health: (document.querySelector('[data-page="health"]') as HTMLElement).hidden,
+  libraries: (document.querySelector('[data-page="libraries"]') as HTMLElement).hidden,
+  scan: document.getElementById("scan")!.offsetParent === null,
+}));
+check("a listener sees no Inbox, Library health or Scan", hidden.inbox && hidden.health && !hidden.libraries && hidden.scan, hidden);
+const refused = await q.evaluate(async () => {
+  const h = { "x-aoede": "1", "content-type": "application/json" };
+  return [
+    (await fetch("api/inbox")).status,
+    (await fetch("api/health/report")).status,
+    (await fetch("api/health/trash", { method: "POST", headers: h, body: JSON.stringify({ tracks: [1], leftovers: [] }) })).status,
+    (await fetch("api/scan", { method: "POST", headers: h, body: "{}" })).status,
+    (await fetch("api/backups")).status,
+  ];
+});
+check("the server refuses her the library-wide changes", refused.every((s) => s === 403), refused);
+const herLists = await q.$$eval("#playlists li", (ls) => ls.map((l) => l.textContent));
+check("the admin's playlists are not hers", !herLists.some((t) => t!.includes("Workout")) && herLists.some((t) => t!.includes("Recently added")), herLists);
+await q.evaluate(() => fetch("api/playlists", { method: "POST", headers: { "x-aoede": "1", "content-type": "application/json" }, body: JSON.stringify({ name: "Her mix", kind: "list" }) }));
+await q.reload({ waitUntil: "networkidle0" });
+await sleep(1000);
+const herNow = await q.$$eval("#playlists li", (ls) => ls.map((l) => l.textContent));
+check("she makes her own playlist", herNow.some((t) => t!.includes("Her mix")), herNow);
+const adminLists = await p.evaluate(async () => (await (await fetch("api/playlists")).json()).map((x: { name: string }) => x.name));
+check("hers is not in the admin's list", !adminLists.includes("Her mix") && adminLists.includes("Workout"), adminLists);
+const rated = async (page: typeof p) => page.evaluate(async () => (await (await fetch("api/tracks?sort=rating&desc=true&limit=1")).json()).rows[0].rating);
+check("ratings are each person's own", (await rated(p)) != null && (await rated(q)) == null, [await rated(p), await rated(q)]);
+await q.click("#settings-button");
+const tabsShown = await q.$$eval("#settings [role=tab]", (ts) => ts.filter((t) => !(t as HTMLElement).hidden).map((t) => t.textContent));
+check("her Settings have no Users tab, and Export for Backups", !tabsShown.includes("Users") && tabsShown.includes("Export"), tabsShown);
+await q.evaluate(() => (document.querySelector('#settings [data-tab="account"]') as HTMLElement).click());
+await q.waitForFunction(() => document.getElementById("acct-name")!.textContent, { timeout: 5000 }).catch(() => {});
+check("Account says who is signed in", (await qText("#acct-name")) === "Daughter" && /listen/.test(await qText("#acct-may")), await qText("#acct-may"));
+await q.screenshot({ path: `${OUT}/listener-account.png` });
+await q.keyboard.press("Escape");
+await q.screenshot({ path: `${OUT}/listener.png` });
+await other.close();
+
 // Dark mode.
 await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
 await p.evaluate(() => (document.querySelector('.side li') as HTMLElement).click());

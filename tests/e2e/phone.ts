@@ -34,6 +34,8 @@ p.on("pageerror", (e) => { console.log("PAGEERROR:", e.message); failed++; });
 p.on("console", (m) => { if (m.type() === "error" || m.type() === "warn") console.log("console:", m.text()); });
 
 await p.goto(BASE, { waitUntil: "networkidle0" });
+// flows.ts added a second person, so the name is asked.
+if (await p.$eval("#signin-name-row", (e) => !(e as HTMLElement).hidden)) await p.type("#signin-name", "admin");
 await p.type("#signin-password", "a test password");
 await p.keyboard.press("Enter");
 await p.waitForSelector(".tl-row:not(.loading)", { timeout: 10000 }).catch(() => {});

@@ -1,7 +1,8 @@
 // The sign-in screen. Nothing else in the page runs until it is passed.
 //
-// The first time (no password yet), and when the password is forgotten,
-// a setup code from the server (`aoede setup-code`) lets you choose one.
+// The first time (no password yet), and when the admin's password is
+// forgotten, a setup code from the server (`aoede setup-code`) lets you
+// choose one. Once there is more than one person, it asks for a name too.
 
 import { api, el } from './api.js';
 
@@ -15,10 +16,15 @@ function show(m) {
   $('signin-title').textContent = setup ? (info.password_set ? 'Set a new password' : 'Welcome to Aoede') : 'Sign in to Aoede';
   $('signin-intro').replaceChildren(...(setup
     ? [
-      info.password_set ? 'You need a setup code from the server. ' : 'First, choose a password. You need a setup code from the server: ',
+      info.password_set ? 'This sets the first admin\'s password; anyone else asks an admin for a new one. You need a setup code from the server: '
+        : 'First, choose a password. You need a setup code from the server: ',
       'as root on the Aoede server, run:', el('code', { class: 'block', text: 'runuser -u aoede -- aoede setup-code' }),
     ]
     : []));
+  const named = !setup && info.people > 1;
+  $('signin-name-row').hidden = !named;
+  $('signin-name').required = named;
+  if (named && !$('signin-name').value) $('signin-name').value = localStorage.getItem('aoede.name') ?? '';
   $('signin-code-row').hidden = !setup;
   $('signin-again-row').hidden = !setup;
   $('signin-code').required = setup;
@@ -31,7 +37,7 @@ function show(m) {
   $('signin-switch').hidden = setup && !info.password_set;
   $('signin-error').textContent = '';
   $('signin-https').hidden = info.https || location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname);
-  (setup ? $('signin-code') : $('signin-password')).focus();
+  (setup ? $('signin-code') : named && !$('signin-name').value ? $('signin-name') : $('signin-password')).focus();
 }
 
 async function submit(e, done) {
@@ -44,8 +50,10 @@ async function submit(e, done) {
   }
   $('signin-go').disabled = true;
   try {
-    const body = { password, keep: $('signin-keep').checked, ...(setup ? { code: $('signin-code').value } : {}) };
+    const name = $('signin-name-row').hidden ? '' : $('signin-name').value.trim();
+    const body = { password, keep: $('signin-keep').checked, ...(setup ? { code: $('signin-code').value } : { name }) };
     await api(setup ? 'setup' : 'login', { method: 'POST', body: JSON.stringify(body), signingIn: true });
+    if (name) localStorage.setItem('aoede.name', name);
     $('signin-form').reset();
     $('signin').hidden = true;
     document.body.classList.remove('signing-in');
@@ -58,13 +66,13 @@ async function submit(e, done) {
   }
 }
 
-/// Resolves once signed in.
+/// Resolves once signed in, with who it is.
 export async function ready() {
   // A session that ends while the page is open (signed out elsewhere, the
   // password changed): start the page again, which asks for it.
   addEventListener('aoede-signed-out', () => location.reload());
   info = await api('session', { signingIn: true });
-  if (info.signed_in) return;
+  if (info.signed_in) return info.user;
   document.body.classList.add('signing-in');
   $('signin').hidden = false;
   await new Promise((resolve) => {
@@ -72,6 +80,7 @@ export async function ready() {
     $('signin-switch').addEventListener('click', () => show(mode === 'setup' ? 'login' : 'setup'));
     show(info.password_set ? 'login' : 'setup');
   });
+  return (await api('session', { signingIn: true })).user;
 }
 
 export async function signOut() {

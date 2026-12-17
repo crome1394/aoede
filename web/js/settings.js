@@ -7,6 +7,7 @@ import { signOut } from './signin.js';
 import * as visual from './visual.js';
 import { tabs } from './tabs.js';
 import * as player from './player.js';
+import * as who from './me.js';
 
 const $ = (id) => document.getElementById(id);
 const look = window.AoedeLook;
@@ -173,6 +174,10 @@ const WHAT = {
   'setup-code-made': 'Setup code made',
   'device-signed-out': 'A device signed out',
   'devices-signed-out': 'Other devices signed out',
+  'user-added': 'Person added',
+  'user-changed': 'Permissions changed',
+  'user-removed': 'Person removed',
+  imported: 'Imported',
 };
 const BAD = new Set(['wrong-password', 'wrong-setup-code']);
 const when = (secs) => new Date(secs * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -212,10 +217,118 @@ async function drawAccount() {
     return li;
   }));
   $('acct-others').disabled = a.sessions.length < 2;
+  $('acct-name').textContent = a.user.name;
+  $('acct-username').value = a.user.name;
+  $('acct-may').textContent = mayText(a.user);
   $('acct-activity').replaceChildren(...(a.activity.length ? a.activity.map((x) => el('li', { class: BAD.has(x.what) ? 'bad' : '' },
     el('span', { text: when(x.at) }),
     el('span', { text: WHAT[x.what] ?? x.what }),
-    el('span', { class: 'muted', text: [x.detail, x.ip, x.agent && device(x.agent)].filter(Boolean).join(' · ') }))) : [el('li', { text: 'Nothing yet.' })]));
+    el('span', { class: 'muted', text: [who.me().admin && x.who, x.detail, x.ip, x.agent && device(x.agent)].filter(Boolean).join(' · ') }))) : [el('li', { text: 'Nothing yet.' })]));
+}
+
+/// "may add music and fix the library", in words.
+function mayText(u) {
+  if (u.admin) return 'an admin: may do everything';
+  const may = [u.add_music && 'add music', u.fix_library && 'fix the library'].filter(Boolean);
+  return may.length ? `may ${may.join(' and ')}` : 'may listen and keep playlists';
+}
+
+// ---- Users tab (admins) ----------------------------------------------------
+
+async function drawUsers() {
+  let got;
+  try {
+    got = await api('users');
+  } catch (e) {
+    $('users-msg').textContent = e.message;
+    return;
+  }
+  const say = (text, ok = false) => { $('users-msg').textContent = text; $('users-msg').className = ok ? 'small ok' : 'small'; };
+  $('users-list').replaceChildren(...got.users.map((u) => {
+    const box = (field, label) => {
+      const b = el('input', { type: 'checkbox', 'aria-label': `${label} for ${u.name}` });
+      b.checked = u[field];
+      // An admin may do everything: the other two follow.
+      if (field !== 'admin' && u.admin) b.disabled = true;
+      b.addEventListener('change', async () => {
+        try {
+          await api(`users/${u.id}`, { method: 'PUT', body: JSON.stringify({ [field]: b.checked }) });
+          say(`✓ ${u.name}: changed.`, true);
+          drawUsers();
+        } catch (e) {
+          b.checked = !b.checked;
+          say(e.message);
+        }
+      });
+      return el('td', {}, b);
+    };
+    const reset = el('button', { type: 'button', class: 'quiet', text: 'New password…' });
+    reset.addEventListener('click', () => newPassword(u, say));
+    const remove = el('button', { type: 'button', class: 'quiet', text: 'Remove…' });
+    remove.disabled = u.id === who.me().id;
+    if (remove.disabled) remove.title = 'You cannot remove yourself';
+    remove.addEventListener('click', async () => {
+      const ok = await confirmBox(`Remove ${u.name}?`, 'Remove', {
+        note: 'Their playlists, ratings, play counts and queue are deleted with them, and their devices are signed out. The music is not touched.',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api(`users/${u.id}`, { method: 'DELETE' });
+        say(`✓ ${u.name} removed.`, true);
+      } catch (e) {
+        say(e.message);
+      }
+      drawUsers();
+    });
+    const you = u.id === who.me().id ? ' (you)' : '';
+    return el('tr', {},
+      el('td', {}, el('strong', { text: u.name }), you, u.has_password ? '' : el('div', { class: 'muted small', text: 'no password yet' })),
+      box('add_music', 'May add music'), box('fix_library', 'May fix the library'), box('admin', 'Admin'),
+      el('td', { class: 'actions' }, reset, remove));
+  }));
+}
+
+/// Sets someone's password: an inline form in the message line.
+function newPassword(u, say) {
+  const input = el('input', { type: 'password', autocomplete: 'new-password', minLength: 10, required: true, 'aria-label': `New password for ${u.name}` });
+  const go = el('button', { type: 'submit', text: 'Set' });
+  const cancel = el('button', { type: 'button', class: 'quiet', text: 'Cancel' });
+  const form = el('form', { class: 'row' }, el('span', { text: `New password for ${u.name}:` }), input, go, cancel);
+  cancel.addEventListener('click', () => $('users-msg').replaceChildren());
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api(`users/${u.id}/password`, { method: 'POST', body: JSON.stringify({ password: input.value }) });
+      say(`✓ ${u.name}'s password is set; their devices were signed out.`, true);
+    } catch (err) {
+      say(err.message);
+    }
+  });
+  $('users-msg').className = 'small';
+  $('users-msg').replaceChildren(form);
+  input.focus();
+}
+
+async function addUser(e) {
+  e.preventDefault();
+  const body = {
+    name: $('users-name').value.trim(),
+    password: $('users-password').value,
+    add_music: $('users-add-music').checked,
+    fix_library: $('users-fix').checked,
+    admin: $('users-admin').checked,
+  };
+  try {
+    const u = await api('users', { method: 'POST', body: JSON.stringify(body) });
+    $('users-add').reset();
+    $('users-msg').className = 'small ok';
+    $('users-msg').textContent = `✓ Added ${u.name}. They sign in with that name and password.`;
+  } catch (err) {
+    $('users-msg').className = 'small';
+    $('users-msg').textContent = err.message;
+  }
+  drawUsers();
 }
 
 async function changePassword(e) {
@@ -244,6 +357,7 @@ export function open() {
   if (tabber.current() === 'account') drawAccount();
   if (tabber.current() === 'about') drawAbout();
   if (tabber.current() === 'backups') drawBackups();
+  if (tabber.current() === 'users') drawUsers();
   $('settings').querySelector(`[role="tab"][aria-selected="true"]`)?.focus();
 }
 
@@ -253,6 +367,7 @@ const KINDS = { manual: 'made here', daily: 'daily', 'before-upgrade': 'before a
 const megabytes = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 
 async function drawBackups() {
+  if (!who.may('admin')) return;
   let got;
   try {
     got = await api('backups');
@@ -326,8 +441,12 @@ export function setup(hooks = {}) {
       if (tab === 'account') drawAccount();
       if (tab === 'about') drawAbout();
       if (tab === 'backups') drawBackups();
+      if (tab === 'users') drawUsers();
     },
   });
+  $('users-add').addEventListener('submit', addUser);
+  // Without backups, that tab holds only your own export.
+  if (!who.may('admin')) $('tab-backups').textContent = 'Export';
   $('acct-signout').addEventListener('click', signOut);
   $('acct-password').addEventListener('submit', changePassword);
   $('acct-others').addEventListener('click', async () => {

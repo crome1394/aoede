@@ -1,5 +1,6 @@
 // The Libraries & scans page.
 
+import * as who from './me.js';
 import { api, n } from './api.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +25,8 @@ function waveSwitch(l) {
   const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: l.waveforms });
   box.title = 'Scans also work out seek-bar waveforms, one song at a time at low priority. Without, each is made the first time its song plays.';
   box.setAttribute('aria-label', `Waveforms for ${l.name}`);
+  // Only an admin changes this (the server checks too).
+  box.disabled = !who.may('admin');
   box.addEventListener('change', async () => {
     try {
       await api(`libraries/${l.id}/waveforms`, { method: 'PUT', body: JSON.stringify({ on: box.checked }) });
