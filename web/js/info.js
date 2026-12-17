@@ -142,20 +142,21 @@ function file(t, f) {
 
 // ---- Editing the details ----------------------------------------------------
 
-// The fields, in the form's order; `album`: offered for the whole album too.
+// The fields, in the form's order; `own`: each song's own, never set on
+// the whole album (with the album box ticked, every other changed field is).
 const EDITABLE = [
-  { key: 'title', label: 'Title', wide: true },
+  { key: 'title', label: 'Title', wide: true, own: true },
   { key: 'artist', label: 'Artist', wide: true },
-  { key: 'album_artist', label: 'Album artist', wide: true, album: true },
-  { key: 'album', label: 'Album', wide: true, album: true },
+  { key: 'album_artist', label: 'Album artist', wide: true },
+  { key: 'album', label: 'Album', wide: true },
   { key: 'composer', label: 'Composer', wide: true },
-  { key: 'genre', label: 'Genre', album: true },
-  { key: 'year', label: 'Year', number: true, album: true },
-  { key: 'track_no', label: 'Track', number: true },
-  { key: 'track_total', label: 'of', number: true, album: true },
-  { key: 'disc_no', label: 'Disc', number: true },
-  { key: 'disc_total', label: 'of', number: true, album: true },
-  { key: 'compilation', label: 'Compilation', check: true, album: true },
+  { key: 'genre', label: 'Genre' },
+  { key: 'year', label: 'Year', number: true },
+  { key: 'track_no', label: 'Track', number: true, own: true },
+  { key: 'track_total', label: 'of', number: true },
+  { key: 'disc_no', label: 'Disc', number: true, own: true },
+  { key: 'disc_total', label: 'of', number: true },
+  { key: 'compilation', label: 'Compilation', check: true },
   { key: 'comment', label: 'Comment', wide: true },
 ];
 
@@ -163,6 +164,9 @@ const asText = (v) => (v == null ? '' : String(v));
 
 function editForm(t) {
   const inputs = {};
+  // Fields typed in (a value guessed from this file's name is not set on
+  // the album's other songs unless it was).
+  const touched = new Set();
   const input = (f) => {
     // An empty tag shows the name guessed from the file name, marked as a
     // guess: saved, it is written into the file like a typed value.
@@ -171,6 +175,7 @@ function editForm(t) {
       ? el('input', { type: 'checkbox', checked: !!t.compilation })
       : el('input', { type: f.number ? 'number' : 'text', value: asText(t[f.key] ?? guess), spellcheck: false, min: 1, ...(f.number ? { inputMode: 'numeric' } : {}) });
     i.dataset.field = f.key;
+    i.addEventListener(f.check ? 'change' : 'input', () => touched.add(f.key));
     if (guess) {
       i.classList.add('guessed');
       i.title = 'Guessed from the file name; saving writes it into the file';
@@ -181,11 +186,11 @@ function editForm(t) {
   };
   const row = (f) => el('label', { class: `field${f.wide ? ' wide' : ''}` }, el('span', { text: f.label }), input(f));
   const pair = (a, b, label) => el('label', { class: 'field' }, el('span', { text: label }),
-    el('span', { class: 'row pair' }, input(a), el('span', { class: 'muted', text: b.album ? 'of ◆' : 'of' }), input(b)));
+    el('span', { class: 'row pair' }, input(a), el('span', { class: 'muted', text: 'of' }), input(b)));
   const by = Object.fromEntries(EDITABLE.map((f) => [f.key, f]));
   const whole = el('input', { type: 'checkbox', id: 'info-whole' });
-  const wholeLabel = el('label', { class: 'check wide' }, whole, el('span', { id: 'info-whole-text', text: ' Also set the album’s details on every song of this album' }));
-  const note = el('p', { class: 'muted small wide', text: `Fields marked ◆ are the album’s: with the box above ticked, they are set on all its songs. An empty field is taken out of the file.${t.guess_title || t.guess_artist || t.guess_album ? ' Slanted, colored values are guessed from the file name, for fields the file has no tag for; they are written in when you save, unless you clear them.' : ''}` });
+  const wholeLabel = el('label', { class: 'check wide' }, whole, el('span', { id: 'info-whole-text', text: ' Apply my changes to every song of this album' }));
+  const note = el('p', { class: 'muted small wide', text: `With the box above ticked, every field you change is set on all the album’s songs, except Title, Track and Disc, which stay this song’s. An empty field is taken out of the file.${t.guess_title || t.guess_artist || t.guess_album ? ' Slanted, colored values are guessed from the file name, for fields the file has no tag for; they are written in when you save, unless you clear them.' : ''}` });
   const save = el('button', { type: 'submit', text: 'Save…' });
   const cancel = el('button', { type: 'button', class: 'quiet', text: 'Cancel' });
   const msg = el('span', { class: 'small', 'aria-live': 'polite' });
@@ -195,13 +200,12 @@ function editForm(t) {
     row(by.compilation), row(by.comment), wholeLabel, note,
     el('div', { class: 'row wide' }, save, cancel, msg));
   // The totals are marked beside their box (the row's label is the song's number).
-  for (const f of EDITABLE.filter((x) => x.album && !x.key.endsWith('_total'))) inputs[f.key].closest('label').querySelector('span').append(' ◆');
   // How many songs the album has (as Aoede groups it).
   let albumIds = [t.id];
   if (t.group_album) {
     api(`tracks/ids?${query({ artist: t.group_artist ?? '', album: t.group_album })}`).then((ids) => {
       albumIds = ids.includes(t.id) ? ids : [t.id, ...ids];
-      $('info-whole-text').textContent = ` Also set the album’s details on all ${count(albumIds.length, 'song')} of “${t.group_album}”`;
+      $('info-whole-text').textContent = ` Apply my changes to all ${count(albumIds.length, 'song')} of “${t.group_album}”`;
       if (albumIds.length < 2) wholeLabel.hidden = true;
     }).catch(() => { wholeLabel.hidden = true; });
   } else {
@@ -218,7 +222,7 @@ function editForm(t) {
       const was = f.check ? !!t.compilation : asText(t[f.key]);
       if (now === was) continue;
       const v = f.check ? now : now === '' ? null : f.number ? Number(now) : now;
-      (f.album && whole.checked ? album : mine)[f.key] = v;
+      (whole.checked && !f.own && touched.has(f.key) ? album : mine)[f.key] = v;
     }
     if (!Object.keys(mine).length && !Object.keys(album).length) {
       msg.textContent = 'Nothing changed.';

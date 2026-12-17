@@ -374,6 +374,38 @@ await p.evaluate(() => (document.querySelector('#info [data-tab="details"]') as 
 await shot("info-details");
 await p.keyboard.press("Escape");
 
+// The whole album: a changed artist goes to every song of the album, the
+// title to this song only (as in the report: "Beatles, The" → "The Beatles").
+await pick("genre", "All");
+await p.focus("#q");
+await p.keyboard.type("crazy for you");
+await p.waitForFunction(() => document.getElementById("count")!.textContent!.startsWith("1 song,"), { timeout: 5000 }).catch(() => {});
+await p.click(".tl-row:not(.loading)");
+await p.keyboard.press("i");
+await p.waitForFunction(() => !document.getElementById("info")!.classList.contains("loading") && !(document.getElementById("info-edit") as HTMLElement).hidden, { timeout: 5000 }).catch(() => {});
+await p.click("#info-edit");
+await p.waitForFunction(() => /all 2 songs of/.test(document.getElementById("info-whole-text")?.textContent ?? ""), { timeout: 5000 }).catch(() => {});
+check("the album box counts the album's songs", /Apply my changes to all 2 songs of “Hits of 1985/.test(await text("#info-whole-text")), await text("#info-whole-text"));
+const typeInto = async (key: string, value: string) => {
+  await p.click(`#info-details [data-field="${key}"]`, { clickCount: 3 });
+  await p.keyboard.type(value);
+};
+await typeInto("artist", "Various");
+await typeInto("title", "Crazy For You (Single)");
+await p.click("#info-whole");
+await p.click('#info-details form.info-edit button[type="submit"]');
+await p.waitForSelector("#plan[open]", { timeout: 5000 });
+await p.waitForFunction(() => document.querySelectorAll("#plan-steps li").length === 2, { timeout: 5000 }).catch(() => {});
+const albumSteps = await p.$$eval("#plan-steps li", (ls) => ls.map((l) => l.textContent!));
+check("a changed artist goes to the whole album, the title to this song", albumSteps.length === 2
+  && albumSteps.some((l) => l.includes("Hits/01.mp3") && l.includes("→ “Various”") && !l.includes("Title"))
+  && albumSteps.some((l) => l.includes("Hits/02.mp3") && l.includes("→ “Various”") && l.includes("→ “Crazy For You (Single)”")), albumSteps);
+await p.click("#plan-cancel");
+await p.keyboard.press("Escape");
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await sleep(600);
+
 // Guessed: only the songs with names guessed from their file names.
 await pick("genre", "All");
 await p.click("#toggle-guessed");
