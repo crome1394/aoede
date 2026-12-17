@@ -102,7 +102,7 @@ const list = new TrackList($('songs'), {
   columns: state.columns,
   sort: state.sort,
   desc: state.desc,
-  fetchPage: (offset, limit) => api(`tracks?${query({ ...filter(), sort: state.sort, desc: state.desc, offset, limit })}`),
+  fetchPage: (offset, limit, { signal, count }) => api(`tracks?${query({ ...filter(), sort: state.sort, desc: state.desc, offset, limit, count })}`, { signal }),
   onSort: (sort, desc) => {
     Object.assign(state, { sort, desc });
     state.sorts[sortContext()] = { sort, desc };

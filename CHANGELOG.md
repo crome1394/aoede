@@ -43,6 +43,14 @@ All notable changes to Aoede. The format follows
 - Library names are unique whatever their case.
 - Database schema 11.
 
+### Fixed
+
+- Scrolling fast through a big library: the rows where you stop now show
+  in about half a second. The list no longer asks for every page it flies
+  past (pages load once scrolling settles, those scrolled past are
+  cancelled), counts the songs only once, and a page that failed to load
+  is tried again instead of staying blank.
+
 ## [0.1.0] - 2026-12-16
 
 The first release: a self-hosted music library and player for the

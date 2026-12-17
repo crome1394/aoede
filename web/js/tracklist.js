@@ -1,6 +1,9 @@
 // The song list. Only the rows on screen exist in the page; the rest are
 // fetched from the server a page at a time as you scroll, so a list of
-// 150,000 songs scrolls as smoothly as one of 20.
+// 150,000 songs scrolls as smoothly as one of 20. A fast fling does not
+// ask for every page it passes: pages next to ones already shown load at
+// once, others once the scrolling settles, and pages scrolled past before
+// they arrived are cancelled.
 
 import { duration, el } from './api.js';
 import { ago } from './marks.js';
@@ -8,6 +11,10 @@ import { ago } from './marks.js';
 const GUESSED = "From the file name: the file's tags have none";
 
 const PAGE = 200;
+// How long scrolling must pause before pages far from those loaded are fetched.
+const SETTLE = 150;
+// A page that could not be fetched is tried again this much later.
+const RETRY = 1500;
 
 const TRACKS = 'application/x-aoede-tracks';
 
@@ -50,7 +57,8 @@ export const DEFAULT_COLUMNS = ['starred', 'track_no', 'title', 'duration_ms', '
 export const NEW_COLUMNS = { 2: ['starred', 'rating', 'plays'] };
 
 export class TrackList {
-  // fetchPage(offset, limit) → { total, seconds, rows }
+  // fetchPage(offset, limit, { signal, count }) → { total, seconds, rows };
+  // total and seconds come only when count is true.
   constructor(root, { fetchPage, columns, widths, sort, desc, onSort, onColumns, onWidths, onCount, onActivate, onMark, onMenu, onRemove, canReorder, onReorder }) {
     this.fetchPage = fetchPage;
     Object.assign(this, { onSort, onColumns, onWidths, onCount, onActivate, onMark, onMenu, onRemove, canReorder, onReorder });
@@ -64,7 +72,10 @@ export class TrackList {
     this.rowsEl = el('div', { class: 'tl-rows' });
     this.body.append(this.spacer, this.rowsEl);
     root.replaceChildren(this.head, this.body);
-    this.body.addEventListener('scroll', () => this.render());
+    this.body.addEventListener('scroll', () => {
+      this.render();
+      this.scrolledAt = performance.now();
+    });
     new ResizeObserver(() => this.render()).observe(this.body);
     this.body.addEventListener('keydown', (e) => this.key(e));
     this.rowsEl.addEventListener('mousedown', (e) => {
@@ -92,7 +103,7 @@ export class TrackList {
   /// Forget everything loaded and start again from the top (new filter).
   reset() {
     this.generation = (this.generation ?? 0) + 1;
-    this.pages = new Map();
+    this.forget();
     this.total = null;
     this.selected = -1;
     this.body.scrollTop = 0;
@@ -103,7 +114,7 @@ export class TrackList {
   /// keeping the scroll position and selection.
   reload() {
     this.generation += 1;
-    this.pages = new Map();
+    this.forget();
     this.render(true);
   }
 
@@ -205,23 +216,70 @@ export class TrackList {
     setTimeout(() => document.addEventListener('mousedown', close));
   }
 
+  /// Drops every page, cancelling those on their way; the next page
+  /// fetched counts the songs again.
+  forget() {
+    for (const c of this.fetching?.values() ?? []) c.abort();
+    clearTimeout(this.settleTimer);
+    this.pages = new Map();
+    this.fetching = new Map();
+    this.counted = false;
+  }
+
   async load(page) {
     if (this.pages.has(page)) return;
     const generation = this.generation;
+    const control = new AbortController();
     this.pages.set(page, null); // being fetched
+    this.fetching.set(page, control);
     try {
-      const res = await this.fetchPage(page * PAGE, PAGE);
-      if (generation !== this.generation) return;
+      const res = await this.fetchPage(page * PAGE, PAGE, { signal: control.signal, count: !this.counted });
+      if (generation !== this.generation || control.signal.aborted) return;
       this.pages.set(page, res.rows);
-      if (this.total !== res.total) {
-        this.total = res.total;
-        this.onCount(res.total, res.seconds);
+      if (res.total != null) {
+        this.counted = true;
+        if (this.total !== res.total) {
+          this.total = res.total;
+          this.onCount(res.total, res.seconds);
+        }
       }
       this.render(true);
     } catch (e) {
-      if (generation === this.generation) this.pages.delete(page);
+      if (generation !== this.generation || control.signal.aborted) return;
+      this.pages.delete(page);
       console.error(e);
+      // Try again if it is still on screen.
+      setTimeout(() => { if (generation === this.generation) this.render(true); }, RETRY);
+    } finally {
+      if (this.fetching.get(page) === control) this.fetching.delete(page);
     }
+  }
+
+  /// Fetches the pages from `lo` to `hi`: at once those next to a page
+  /// already here (scrolling along), the rest when scrolling pauses.
+  /// Pages on their way that are no longer near the view are cancelled.
+  want(lo, hi) {
+    for (const [page, control] of this.fetching) {
+      if (page < lo - 1 || page > hi + 1) {
+        control.abort();
+        this.fetching.delete(page);
+        this.pages.delete(page);
+      }
+    }
+    const here = (p) => Array.isArray(this.pages.get(p));
+    let later = false;
+    for (let p = lo; p <= hi; p++) {
+      if (this.pages.has(p)) continue;
+      if (this.total == null || here(p - 1) || here(p + 1) || !this.scrolling()) this.load(p);
+      else later = true;
+    }
+    clearTimeout(this.settleTimer);
+    if (later) this.settleTimer = setTimeout(() => this.render(true), SETTLE);
+  }
+
+  /// Whether the list scrolled a moment ago (and so may still be moving).
+  scrolling() {
+    return performance.now() - (this.scrolledAt ?? 0) < SETTLE;
   }
 
   row(i) {
@@ -237,7 +295,7 @@ export class TrackList {
     if (!force && first === this.first && last === this.last) return;
     this.first = first;
     this.last = last;
-    for (let p = Math.floor(first / PAGE); p <= Math.floor(Math.max(first, last - 1) / PAGE); p++) this.load(p);
+    this.want(Math.floor(first / PAGE), Math.floor(Math.max(first, last - 1) / PAGE));
     if (this.total === 0) {
       this.rowsEl.replaceChildren(el('div', { class: 'tl-empty', text: 'No songs here.' }));
       return;
