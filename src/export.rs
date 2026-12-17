@@ -100,17 +100,18 @@ fn song_ref(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<SongRef> {
 
 const REF_COLUMNS: &str = "l.name, t.path, t.artist, t.title, t.album, t.duration_ms";
 
-pub fn export(conn: &Connection) -> Result<Export> {
+/// Someone's ratings, plays and playlists.
+pub fn export(conn: &Connection, user: i64) -> Result<Export> {
     let mut stmt = conn.prepare("SELECT id, name FROM libraries ORDER BY id")?;
     let libraries = stmt.query_map([], |r| Ok(LibraryName { id: r.get(0)?, name: r.get(1)? }))?.collect::<rusqlite::Result<_>>()?;
     let mut stmt = conn.prepare(&format!(
         "SELECT {REF_COLUMNS}, u.rating, u.starred, u.plays, u.skips, u.last_played, u.resume_ms
          FROM user_tracks u JOIN tracks t ON t.id = u.track_id JOIN libraries l ON l.id = t.library_id
-         WHERE u.rating IS NOT NULL OR u.starred IS NOT NULL OR u.plays > 0 OR u.skips > 0 OR u.resume_ms IS NOT NULL
+         WHERE u.user_id = ?1 AND (u.rating IS NOT NULL OR u.starred IS NOT NULL OR u.plays > 0 OR u.skips > 0 OR u.resume_ms IS NOT NULL)
          ORDER BY l.name, t.path"
     ))?;
     let songs = stmt
-        .query_map([], |r| {
+        .query_map([user], |r| {
             Ok(SongData {
                 song: song_ref(r, 0)?,
                 rating: r.get(6)?,
@@ -123,7 +124,7 @@ pub fn export(conn: &Connection) -> Result<Export> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     let mut lists = Vec::new();
-    for p in playlists::list(conn)? {
+    for p in playlists::list(conn, user)? {
         let songs = if p.kind == Kind::List {
             let mut stmt = conn.prepare(&format!(
                 "SELECT {REF_COLUMNS} FROM playlist_items i JOIN tracks t ON t.id = i.track_id JOIN libraries l ON l.id = t.library_id
@@ -234,7 +235,8 @@ fn map_rules(v: &mut Value, libraries: &HashMap<i64, i64>, lists: &HashMap<i64, 
     Ok(())
 }
 
-pub fn import(conn: &Connection, ex: &Export) -> Result<Imported> {
+/// Adds an export to someone's ratings, plays and playlists.
+pub fn import(conn: &Connection, user: i64, ex: &Export) -> Result<Imported> {
     if ex.aoede_export != FORMAT {
         bail!("this is an Aoede export of a format this version does not know ({})", ex.aoede_export);
     }
@@ -254,9 +256,9 @@ pub fn import(conn: &Connection, ex: &Export) -> Result<Imported> {
             };
             done.songs_matched += 1;
             let changed = conn.execute(
-                "INSERT INTO user_tracks (track_id, rating, starred, plays, skips, last_played, resume_ms, resume_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?7 IS NULL THEN NULL ELSE ?8 END)
-                 ON CONFLICT (track_id) DO UPDATE SET
+                "INSERT INTO user_tracks (track_id, rating, starred, plays, skips, last_played, resume_ms, resume_at, user_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?7 IS NULL THEN NULL ELSE ?8 END, ?9)
+                 ON CONFLICT (user_id, track_id) DO UPDATE SET
                    rating = coalesce(rating, excluded.rating),
                    starred = coalesce(starred, excluded.starred),
                    plays = max(plays, excluded.plays),
@@ -269,14 +271,14 @@ pub fn import(conn: &Connection, ex: &Export) -> Result<Imported> {
                     OR plays < excluded.plays OR skips < excluded.skips
                     OR coalesce(last_played, 0) < coalesce(excluded.last_played, 0)
                     OR resume_ms IS NULL AND excluded.resume_ms IS NOT NULL",
-                params![id, s.rating, s.loved, s.plays, s.skips, s.last_played, s.resume_ms, db::now()],
+                params![id, s.rating, s.loved, s.plays, s.skips, s.last_played, s.resume_ms, db::now(), user],
             )?;
             if changed > 0 {
                 done.songs_changed += 1;
             }
         }
         // `last_played` 0 means never.
-        conn.execute("UPDATE user_tracks SET last_played = NULL WHERE last_played = 0", [])?;
+        conn.execute("UPDATE user_tracks SET last_played = NULL WHERE last_played = 0 AND user_id = ?1", [user])?;
 
         let mut libraries = HashMap::new();
         for l in &ex.libraries {
@@ -284,7 +286,7 @@ pub fn import(conn: &Connection, ex: &Export) -> Result<Imported> {
                 libraries.insert(l.id, id);
             }
         }
-        let existing: HashMap<(String, Option<i64>), i64> = playlists::list(conn)?.into_iter().map(|p| ((p.name, p.parent), p.id)).collect();
+        let existing: HashMap<(String, Option<i64>), i64> = playlists::list(conn, user)?.into_iter().map(|p| ((p.name, p.parent), p.id)).collect();
         let mut lists: HashMap<i64, i64> = HashMap::new();
         // Folders before what is in them, and smart playlists once what their
         // rules name exists; a few rounds settle any order.
@@ -319,7 +321,7 @@ pub fn import(conn: &Connection, ex: &Export) -> Result<Imported> {
                     }
                     _ => None,
                 };
-                let id = playlists::create(conn, &p.name, p.kind, parent, rules.as_ref())?;
+                let id = playlists::create(conn, user, &p.name, p.kind, parent, rules.as_ref())?;
                 lists.insert(p.id, id);
                 done.playlists_made += 1;
                 if p.kind == Kind::List {

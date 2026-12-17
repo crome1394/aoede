@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -122,8 +122,57 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 10 {
         conn.execute_batch(&format!("BEGIN;{SCHEMA_10}PRAGMA user_version = 10;COMMIT;"))?;
     }
+    if version < 11 {
+        conn.execute_batch(&format!("BEGIN;{SCHEMA_11}PRAGMA user_version = 11;COMMIT;"))?;
+    }
     Ok(())
 }
+
+/// People (after 0.1): each signs in with a name and has their own plays,
+/// ratings, loved songs, places in mixes, queue and playlists. What there
+/// was becomes the first person's, an admin named `admin` (renamed on the
+/// Users page). Permissions: `admin` (people, libraries, settings,
+/// backups: everything), `add_music` (the inbox), `fix_library` (scans and
+/// library health).
+const SCHEMA_11: &str = "
+CREATE TABLE users (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password    TEXT,                                   -- Argon2id hash; NULL until set
+    admin       INTEGER NOT NULL DEFAULT 0,
+    add_music   INTEGER NOT NULL DEFAULT 0,
+    fix_library INTEGER NOT NULL DEFAULT 0,
+    created     INTEGER NOT NULL
+) STRICT;
+INSERT INTO users (id, name, password, admin, add_music, fix_library, created)
+    VALUES (1, 'admin', (SELECT value FROM settings WHERE key = 'auth.password'), 1, 1, 1, unixepoch());
+DELETE FROM settings WHERE key = 'auth.password';
+ALTER TABLE sessions ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE user_tracks_by_user (
+    user_id     INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+    track_id    INTEGER NOT NULL REFERENCES tracks ON DELETE CASCADE,
+    rating      INTEGER CHECK (rating BETWEEN 1 AND 5),
+    starred     INTEGER,
+    plays       INTEGER NOT NULL DEFAULT 0,
+    skips       INTEGER NOT NULL DEFAULT 0,
+    last_played INTEGER,
+    resume_ms   INTEGER,
+    resume_at   INTEGER,
+    PRIMARY KEY (user_id, track_id)
+) STRICT;
+INSERT INTO user_tracks_by_user (user_id, track_id, rating, starred, plays, skips, last_played, resume_ms, resume_at)
+    SELECT 1, track_id, rating, starred, plays, skips, last_played, resume_ms, resume_at FROM user_tracks;
+DROP TABLE user_tracks;
+ALTER TABLE user_tracks_by_user RENAME TO user_tracks;
+CREATE INDEX user_tracks_track ON user_tracks (track_id);
+ALTER TABLE plays ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE playlists ADD COLUMN owner INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX playlists_owner ON playlists (owner);
+ALTER TABLE activity ADD COLUMN user_id INTEGER;
+UPDATE activity SET user_id = 1;
+UPDATE settings SET key = 'queue.tracks.1' WHERE key = 'queue.tracks';
+UPDATE settings SET key = 'queue.place.1' WHERE key = 'queue.place';
+";
 
 /// Volume levelling (step 9): loudness measured by the file check, for songs
 /// without ReplayGain tags. `silent`: measured, but nothing to measure.
@@ -301,11 +350,20 @@ CREATE INDEX activity_at ON activity (at);
 
 /// Writes a line to the activity log (Settings → Account), keeping a year.
 pub fn log(conn: &Connection, what: &str, detail: &str, ip: &str, agent: &str) {
+    write_log(conn, None, what, detail, ip, agent);
+}
+
+/// `log`, for something a person did.
+pub fn log_as(conn: &Connection, user: i64, what: &str, detail: &str, ip: &str, agent: &str) {
+    write_log(conn, Some(user), what, detail, ip, agent);
+}
+
+fn write_log(conn: &Connection, user: Option<i64>, what: &str, detail: &str, ip: &str, agent: &str) {
     let now = now();
     let done = conn
         .execute(
-            "INSERT INTO activity (at, what, detail, ip, agent) VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![now, what, detail, ip, agent.chars().take(300).collect::<String>()],
+            "INSERT INTO activity (at, what, detail, ip, agent, user_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![now, what, detail, ip, agent.chars().take(300).collect::<String>(), user],
         )
         .and_then(|_| conn.execute("DELETE FROM activity WHERE at < ?1", [now - 365 * 86400]));
     if let Err(e) = done {

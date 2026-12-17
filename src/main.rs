@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use aoede::config::Config;
-use aoede::{App, auth, backup, db, export, library, playlists, scan};
+use aoede::{App, auth, backup, db, export, library, playlists, scan, users};
 
 const HELP: &str = "\
 Aoede: a music library and player for the browser
@@ -24,10 +24,14 @@ Usage:
                                          finding its songs in the libraries
   aoede network port <port>|reset        port to listen on after a restart
                                          (reset: the one in the settings file)
-  aoede password                         set the password (signs every
-                                         device out)
-  aoede setup-code                       a one-time code to set the password
-                                         in the browser, for a day
+  aoede password [<name>]                set someone's password (the first
+                                         admin's when no name is given);
+                                         signs their devices out
+  aoede user list                        list the people and what they may do
+  aoede user add <name> [--admin]        add someone (asks for a password)
+  aoede setup-code                       a one-time code to set the first
+                                         admin's password in the browser,
+                                         for a day
   aoede scan [<name>] [--full]           scan one library or all of them;
                                          --full checks every file, not only
                                          folders that changed
@@ -42,6 +46,9 @@ Usage:
   aoede --version
 
 Scans and the rest only read the music folders.
+
+Playlists, export and import are each person's own: these commands act for
+the first admin, or for AOEDE_USER=<name>.
 
 Settings come from AOEDE_* environment variables; see aoede.env.example.";
 
@@ -102,7 +109,11 @@ fn main() -> Result<()> {
         ["playlist", "list"] => playlist_list(),
         ["playlist", "import", file] => playlist_import(file, None),
         ["playlist", "import", file, name] => playlist_import(file, Some(name)),
-        ["password"] => password(),
+        ["password"] => password(None),
+        ["password", name] => password(Some(name)),
+        ["user", "list"] => user_list(),
+        ["user", "add", name] => user_add(name, false),
+        ["user", "add", name, "--admin"] => user_add(name, true),
         ["setup-code"] => setup_code(),
         ["network", "port", "reset"] => network_port(None),
         ["network", "port", port] => network_port(Some(port)),
@@ -187,10 +198,19 @@ fn library_skip(name: &str, folder: &str, skip: bool) -> Result<()> {
 /// Sets the port in the database (as Settings → Network does), or takes it
 /// out so the settings file's port is used again: the way back if a change
 /// from the page ever locks you out. Takes effect when Aoede restarts.
+/// Whom the playlist, export and import commands act for: the person
+/// `AOEDE_USER` names, or else the first admin.
+fn cli_user(conn: &rusqlite::Connection) -> Result<users::User> {
+    match std::env::var("AOEDE_USER").ok().filter(|n| !n.trim().is_empty()) {
+        Some(n) => users::by_name(conn, &n)?.with_context(|| format!("AOEDE_USER: there is no one called {n:?} (see aoede user list)")),
+        None => users::first_admin(conn)?.context("there is no admin"),
+    }
+}
+
 fn playlist_list() -> Result<()> {
     let cfg = Config::from_env()?;
     let conn = open_db(&cfg)?;
-    for p in playlists::list(&conn)? {
+    for p in playlists::list(&conn, cli_user(&conn)?.id)? {
         let kind = match p.kind {
             playlists::Kind::List => "",
             playlists::Kind::Smart => " (smart)",
@@ -208,7 +228,7 @@ fn playlist_import(file: &str, name: Option<&str>) -> Result<()> {
     // .m3u files from Windows players are often not UTF-8.
     let text = String::from_utf8(bytes.clone()).unwrap_or_else(|_| bytes.iter().map(|&b| char::from(b)).collect());
     let stem = Path::new(file).file_stem().map_or_else(|| "Imported".into(), |s| s.to_string_lossy().into_owned());
-    let done = playlists::import_m3u(&conn, name.unwrap_or(&stem), &text, None)?;
+    let done = playlists::import_m3u(&conn, cli_user(&conn)?.id, name.unwrap_or(&stem), &text, None)?;
     println!("Made playlist {:?} with {} songs.", name.unwrap_or(&stem), done.added);
     if !done.missing.is_empty() {
         println!("Not found ({}):", done.missing.len());
@@ -264,9 +284,10 @@ fn restore_cmd(from: &str) -> Result<()> {
 fn export_cmd(file: &str) -> Result<()> {
     let cfg = Config::from_env()?;
     let conn = open_db(&cfg)?;
-    let ex = export::export(&conn)?;
+    let who = cli_user(&conn)?;
+    let ex = export::export(&conn, who.id)?;
     std::fs::write(file, serde_json::to_vec_pretty(&ex)?).with_context(|| format!("writing {file}"))?;
-    println!("Wrote {} songs' ratings and plays and {} playlists to {file}.", ex.songs.len(), ex.playlists.len());
+    println!("Wrote {}'s ratings and plays of {} songs and {} playlists to {file}.", who.name, ex.songs.len(), ex.playlists.len());
     Ok(())
 }
 
@@ -275,7 +296,9 @@ fn import_cmd(file: &str) -> Result<()> {
     let conn = open_db(&cfg)?;
     let ex: export::Export = serde_json::from_slice(&std::fs::read(file).with_context(|| format!("reading {file}"))?)
         .with_context(|| format!("{file} is not an Aoede export"))?;
-    let done = export::import(&conn, &ex)?;
+    let who = cli_user(&conn)?;
+    println!("Importing for {}.", who.name);
+    let done = export::import(&conn, who.id, &ex)?;
     println!("Songs: {} found, {} changed, {} not in the library.", done.songs_matched, done.songs_changed, done.songs_missing);
     println!("Playlists: {} made, {} already here.", done.playlists_made, done.playlists_kept.len());
     for m in &done.missing {
@@ -285,10 +308,9 @@ fn import_cmd(file: &str) -> Result<()> {
 }
 
 /// Asks twice on a terminal; reads one line when piped (for scripts).
-fn password() -> Result<()> {
-    let cfg = Config::from_env()?;
-    let conn = open_db(&cfg)?;
-    let password = if std::io::stdin().is_terminal() {
+/// A new password, asked twice on a terminal; one line when piped.
+fn read_password() -> Result<String> {
+    Ok(if std::io::stdin().is_terminal() {
         let first = rpassword::prompt_password("New password: ")?;
         let second = rpassword::prompt_password("Again: ")?;
         if first != second {
@@ -299,10 +321,58 @@ fn password() -> Result<()> {
         let mut line = String::new();
         std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut line)?;
         line.trim_end_matches(['\r', '\n']).to_string()
+    })
+}
+
+/// Sets someone's password: the first admin's when no name is given.
+fn password(name: Option<&str>) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let user = match name {
+        Some(n) => users::by_name(&conn, n)?.with_context(|| format!("there is no one called {n:?} (see aoede user list)"))?,
+        None => users::first_admin(&conn)?.context("there is no admin")?,
     };
-    auth::set_password(&conn, &password)?;
-    db::log(&conn, "password-set", "on the server", "", "aoede password");
-    println!("Password set. Every device was signed out.");
+    if name.is_none() {
+        println!("Setting the password of {} (an admin).", user.name);
+    }
+    auth::set_password(&conn, user.id, &read_password()?)?;
+    db::log_as(&conn, user.id, "password-set", "on the server", "", "aoede password");
+    println!("Password set. {}'s devices were signed out.", user.name);
+    Ok(())
+}
+
+fn user_list() -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    for u in users::list(&conn)? {
+        let mut may = Vec::new();
+        if u.admin {
+            may.push("admin");
+        } else {
+            if u.add_music {
+                may.push("add music");
+            }
+            if u.fix_library {
+                may.push("fix the library");
+            }
+        }
+        let password = if u.has_password { "" } else { "  (no password yet)" };
+        println!("{:<24} {}{password}", u.name, if may.is_empty() { "listens".into() } else { may.join(", ") });
+    }
+    Ok(())
+}
+
+fn user_add(name: &str, admin: bool) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let password = read_password()?;
+    if password.chars().count() < auth::MIN_PASSWORD {
+        bail!("use at least {} characters", auth::MIN_PASSWORD);
+    }
+    let hash = auth::hash_password(&password)?;
+    let u = users::create(&conn, name, Some(&hash), admin, admin, admin)?;
+    db::log(&conn, "user-added", &u.name, "", "aoede user add");
+    println!("Added {}{}. Change what they may do on the Users page.", u.name, if admin { " (an admin)" } else { "" });
     Ok(())
 }
 

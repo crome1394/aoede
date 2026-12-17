@@ -30,6 +30,7 @@ pub mod info;
 pub mod stream;
 pub mod wave;
 pub mod tags;
+pub mod users;
 pub mod web;
 
 use std::sync::Arc;

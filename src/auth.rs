@@ -1,13 +1,13 @@
-//! Signing in. Aoede has one user, so one password and no user name.
+//! Signing in: a name and a password per person (see `users`).
 //!
 //! The same building blocks as Davit: Argon2id for the password, 256-bit
 //! random session tokens of which the database keeps only a SHA-256 hash,
 //! and a wrong-guess limit per address.
 //!
-//! The first password (or a new one, if it is forgotten) is set in the
-//! browser with a one-time setup code that only someone on the server can
-//! make (`aoede setup-code`), or straight from a terminal there
-//! (`aoede password`).
+//! The first admin's password (or a new one, if it is forgotten) is set in
+//! the browser with a one-time setup code that only someone on the server
+//! can make (`aoede setup-code`), or straight from a terminal there
+//! (`aoede password [<name>]`). Admins set everyone else's.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -68,29 +68,17 @@ pub fn new_token() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random_bytes::<32>())
 }
 
-// ---- The password --------------------------------------------------------
+// ---- Passwords --------------------------------------------------------------
 
-pub fn password_hash(conn: &Connection) -> Result<Option<String>> {
-    db::setting(conn, "auth.password")
-}
-
-/// Sets the password and signs every device out: whoever had the old one
-/// is out too.
-pub fn set_password(conn: &Connection, password: &str) -> Result<()> {
+/// Sets someone's password and signs them out everywhere: whoever had the
+/// old one is out too.
+pub fn set_password(conn: &Connection, user: i64, password: &str) -> Result<()> {
     if password.chars().count() < MIN_PASSWORD {
         anyhow::bail!("use at least {MIN_PASSWORD} characters");
     }
-    store_password_hash(conn, &hash_password(password)?)
-}
-
-/// `set_password` with the slow hashing done already.
-pub fn store_password_hash(conn: &Connection, hash: &str) -> Result<()> {
-    db::atomic(conn, || -> Result<()> {
-        db::set_setting(conn, "auth.password", hash)?;
-        conn.execute("DELETE FROM sessions", [])?;
-        conn.execute("DELETE FROM settings WHERE key = 'auth.setup'", [])?;
-        Ok(())
-    })
+    crate::users::set_password_hash(conn, user, &hash_password(password)?)?;
+    conn.execute("DELETE FROM settings WHERE key = 'auth.setup'", [])?;
+    Ok(())
 }
 
 // ---- Setup codes -----------------------------------------------------------
@@ -124,6 +112,7 @@ pub fn setup_code_ok(conn: &Connection, code: &str) -> Result<bool> {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Session {
     pub id: i64,
+    pub user_id: i64,
     pub created: i64,
     pub last_seen: i64,
     pub expires: i64,
@@ -132,14 +121,14 @@ pub struct Session {
     pub agent: String,
 }
 
-/// Starts a session; returns the token for the cookie.
-pub fn start_session(conn: &Connection, long: bool, ip: &str, agent: &str) -> Result<String> {
+/// Starts a session for someone; returns the token for the cookie.
+pub fn start_session(conn: &Connection, user: i64, long: bool, ip: &str, agent: &str) -> Result<String> {
     let token = new_token();
     let now = db::now();
     let life = if long { LONG_SESSION } else { SHORT_SESSION };
     conn.execute(
-        "INSERT INTO sessions (token_hash, created, last_seen, expires, long, ip, agent) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6)",
-        params![sha256_hex(&token), now, now + life, long, ip, agent.chars().take(300).collect::<String>()],
+        "INSERT INTO sessions (token_hash, created, last_seen, expires, long, ip, agent, user_id) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![sha256_hex(&token), now, now + life, long, ip, agent.chars().take(300).collect::<String>(), user],
     )?;
     Ok(token)
 }
@@ -147,6 +136,7 @@ pub fn start_session(conn: &Connection, long: bool, ip: &str, agent: &str) -> Re
 fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     Ok(Session {
         id: r.get("id")?,
+        user_id: r.get("user_id")?,
         created: r.get("created")?,
         last_seen: r.get("last_seen")?,
         expires: r.get("expires")?,
@@ -177,9 +167,10 @@ pub fn session_for(conn: &Connection, token: &str, ip: &str) -> Result<Option<Se
     Ok(Some(s))
 }
 
-pub fn sessions(conn: &Connection) -> Result<Vec<Session>> {
-    let mut stmt = conn.prepare("SELECT * FROM sessions WHERE expires > ?1 ORDER BY last_seen DESC")?;
-    let rows = stmt.query_map([db::now()], session_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+/// Someone's signed-in devices.
+pub fn sessions(conn: &Connection, user: i64) -> Result<Vec<Session>> {
+    let mut stmt = conn.prepare("SELECT * FROM sessions WHERE expires > ?1 AND user_id = ?2 ORDER BY last_seen DESC")?;
+    let rows = stmt.query_map(params![db::now(), user], session_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -197,8 +188,8 @@ pub fn prune(conn: &Connection) -> Result<()> {
 
 /// Slows down password guessing. Five misses are free; after that each miss
 /// locks the address out for a doubling time, up to an hour. A success
-/// clears it. Counted per address: there is only one account, and a lock
-/// on it would let anyone keep its owner out.
+/// clears it. Counted per address, not per name: a lock on a name would
+/// let anyone keep that person out.
 #[derive(Default)]
 pub struct Limiter {
     entries: Mutex<HashMap<String, Entry>>,
@@ -269,12 +260,12 @@ mod tests {
     #[test]
     fn setting_the_password_signs_everyone_out() {
         let c = conn();
-        assert!(set_password(&c, "short").is_err());
-        set_password(&c, "a long enough password").unwrap();
-        let token = start_session(&c, true, "1.2.3.4", "test").unwrap();
+        assert!(set_password(&c, 1, "short").is_err());
+        set_password(&c, 1, "a long enough password").unwrap();
+        let token = start_session(&c, 1, true, "1.2.3.4", "test").unwrap();
         assert!(session_for(&c, &token, "1.2.3.4").unwrap().is_some());
         assert!(session_for(&c, "nonsense", "1.2.3.4").unwrap().is_none());
-        set_password(&c, "another long password").unwrap();
+        set_password(&c, 1, "another long password").unwrap();
         assert!(session_for(&c, &token, "1.2.3.4").unwrap().is_none());
     }
 
@@ -288,7 +279,7 @@ mod tests {
         assert!(!setup_code_ok(&c, "abcd-efgh-ijkm").unwrap());
         let newer = new_setup_code(&c).unwrap();
         assert!(!setup_code_ok(&c, &code).unwrap(), "a new code replaces the old");
-        set_password(&c, "a long enough password").unwrap();
+        set_password(&c, 1, "a long enough password").unwrap();
         assert!(!setup_code_ok(&c, &newer).unwrap(), "used up by setting the password");
     }
 

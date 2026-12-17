@@ -25,6 +25,10 @@ pub struct Filter {
     /// A plain playlist being shown, for sorting by its order ("position").
     #[serde(skip)]
     pub list: Option<i64>,
+    /// Whose ratings, plays and loved songs the rows show (set from the
+    /// session, never from the request).
+    #[serde(skip)]
+    pub user: i64,
 }
 
 /// The search box's text as an FTS5 query, or `None` when it has no words.
@@ -157,7 +161,7 @@ pub fn tracks(conn: &Connection, f: &Filter, sort: &str, descending: bool, offse
         params_from_iter(&w.args),
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let sql = format!("SELECT {ROW} FROM {FROM} WHERE {} ORDER BY {} LIMIT ? OFFSET ?", w.sql, ordering(f, sort, descending));
+    let sql = format!("SELECT {ROW} FROM {} WHERE {} ORDER BY {} LIMIT ? OFFSET ?", from(f.user), w.sql, ordering(f, sort, descending));
     let mut args = w.args;
     args.push(limit.clamp(1, 1000).into());
     args.push(offset.max(0).into());
@@ -173,8 +177,11 @@ const ROW: &str = "t.id, coalesce(t.title, t.guess_title), t.path, coalesce(t.ar
     (t.title IS NULL) | ((t.artist IS NULL AND t.guess_artist IS NOT NULL) << 1) | ((t.album IS NULL AND t.guess_album IS NOT NULL) << 2),
     u.rating, u.starred IS NOT NULL, coalesce(u.plays, 0), u.last_played,
     (SELECT c.problem FROM track_checks c WHERE c.track_id = t.id AND c.ok = 0 AND c.mtime = t.mtime)";
-/// What `ROW` reads from: a track and what you have done with it.
-const FROM: &str = "tracks t LEFT JOIN user_tracks u ON u.track_id = t.id";
+/// What `ROW` reads from: a track and what this person has done with it.
+/// (The id is a number from the session, not text from the request.)
+pub fn from(user: i64) -> String {
+    format!("tracks t LEFT JOIN user_tracks u ON u.track_id = t.id AND u.user_id = {user}")
+}
 
 fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
     let path: String = r.get(2)?;
@@ -207,18 +214,18 @@ fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
 /// Every track id in the view, in its order (what "play" queues up).
 pub fn ids(conn: &Connection, f: &Filter, sort: &str, descending: bool) -> Result<Vec<i64>> {
     let w = f.clause(&[]);
-    let mut stmt = conn.prepare(&format!("SELECT t.id FROM {FROM} WHERE {} ORDER BY {}", w.sql, ordering(f, sort, descending)))?;
+    let mut stmt = conn.prepare(&format!("SELECT t.id FROM {} WHERE {} ORDER BY {}", from(f.user), w.sql, ordering(f, sort, descending)))?;
     let ids = stmt.query_map(params_from_iter(&w.args), |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(ids)
 }
 
 /// Tracks by id, in the order asked for; ids of tracks that are gone or not
 /// playable are left out.
-pub fn by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<TrackRow>> {
+pub fn by_ids(conn: &Connection, user: i64, ids: &[i64]) -> Result<Vec<TrackRow>> {
     let mut found = std::collections::HashMap::new();
     for chunk in ids.chunks(500) {
         let marks = vec!["?"; chunk.len()].join(",");
-        let mut stmt = conn.prepare(&format!("SELECT {ROW} FROM {FROM} WHERE t.status = 'ok' AND t.id IN ({marks})"))?;
+        let mut stmt = conn.prepare(&format!("SELECT {ROW} FROM {} WHERE t.status = 'ok' AND t.id IN ({marks})", from(user)))?;
         for row in stmt.query_map(params_from_iter(chunk), track_row)? {
             let row = row?;
             found.insert(row.id, row);

@@ -215,7 +215,7 @@ fn browsing_searching_and_art() {
     library::add(&conn, "Test", &lab.music, "music").unwrap();
     lab.scan(false);
 
-    let all = Filter::default();
+    let all = yours();
     let cols = browse::columns(&conn, &all).unwrap();
     let names = |v: &[browse::Entry]| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&cols.genres), ["Pop", "Soundtrack", ""]);
@@ -226,18 +226,18 @@ fn browsing_searching_and_art() {
     assert_eq!((hits.artist.as_str(), hits.tracks, hits.year), ("Various Artists", 2, Some(1985)));
 
     // Narrowing: artists follow the genre, albums follow genre and artist.
-    let pop = Filter { genre: Some("pop".into()), ..Filter::default() };
+    let pop = Filter { genre: Some("pop".into()), ..yours() };
     let cols = browse::columns(&conn, &pop).unwrap();
     assert_eq!(names(&cols.artists), ["Various Artists"]);
     assert_eq!(cols.genres.len(), 3, "the genre column itself is not narrowed");
-    let none = Filter { genre: Some(String::new()), ..Filter::default() };
+    let none = Filter { genre: Some(String::new()), ..yours() };
     let page = browse::tracks(&conn, &none, "artist", false, 0, 50).unwrap();
     assert_eq!(page.total, 1);
     assert_eq!((page.rows[0].title.as_str(), page.rows[0].artist.as_str()), ("Forever Hardcore", "DJ Scorch"));
     assert_eq!(page.rows[0].guessed, 1 | 2, "title and artist guessed, album not");
 
     // Search: word starts, any field, file names included.
-    let search = |q: &str| browse::tracks(&conn, &Filter { q: Some(q.into()), ..Filter::default() }, "title", false, 0, 50).unwrap();
+    let search = |q: &str| browse::tracks(&conn, &Filter { q: Some(q.into()), ..yours() }, "title", false, 0, 50).unwrap();
     assert_eq!(search("crazy").total, 1);
     assert_eq!(search("say you").rows[0].artist, "Lionel Richie");
     assert_eq!(search("hardc").total, 1);
@@ -438,7 +438,7 @@ fn scans_work_out_waveforms_when_switched_on() {
 /// The whole router, with every request signed in and sent as Aoede's page
 /// sends it.
 fn signed_in(conn: rusqlite::Connection, cfg: aoede::config::Config) -> (aoede::State, axum::Router) {
-    let token = aoede::auth::start_session(&conn, false, "127.0.0.1", "test").unwrap();
+    let token = aoede::auth::start_session(&conn, 1, false, "127.0.0.1", "test").unwrap();
     let state = aoede::App::new(cfg, conn);
     let cookie = format!("{}={token}", aoede::auth::SESSION_COOKIE);
     let app = aoede::router(state.clone()).layer(axum::middleware::map_request(move |mut req: axum::http::Request<axum::body::Body>| {
@@ -464,37 +464,51 @@ fn plays_skips_ratings_and_loved() {
     library::add(&conn, "Test", &lab.music, "music").unwrap();
     lab.scan(false);
     let id = lab.id_of("a.mp3").unwrap();
-    let row = |conn: &rusqlite::Connection| stats::of(conn, id).unwrap();
+    let row = |conn: &rusqlite::Connection| stats::of(conn, 1, id).unwrap();
     // The test song is 3 seconds long, so it counts after 1.
 
     // Under 2 seconds is not even kept.
-    assert_eq!(stats::report(&conn, id, None, 1, true, true).unwrap(), stats::Reported { play: None, counted: false });
+    assert_eq!(stats::report(&conn, 1, id, None, 1, true, true).unwrap(), stats::Reported { play: None, counted: false });
     // A listen that reaches the rule counts once, however often it reports.
-    let first = stats::report(&conn, id, None, 2, false, false).unwrap();
+    let first = stats::report(&conn, 1, id, None, 2, false, false).unwrap();
     assert!(first.counted);
-    stats::report(&conn, id, first.play, 3, true, false).unwrap();
+    stats::report(&conn, 1, id, first.play, 3, true, false).unwrap();
     assert_eq!((row(&conn).plays, row(&conn).recent.len()), (1, 1));
     // Nonsense lengths are cut to the song's length.
-    stats::report(&conn, id, None, 99_999, true, false).unwrap();
+    stats::report(&conn, 1, id, None, 99_999, true, false).unwrap();
     let s = row(&conn);
     assert_eq!(s.plays, 2);
     assert_eq!(s.recent.iter().map(|r| r.1).max(), Some(8), "3 s song + 5 s slack");
     assert!(s.last_played.is_some());
     // Unknown songs are refused.
-    assert!(stats::report(&conn, 999_999, None, 10, true, false).is_err());
+    assert!(stats::report(&conn, 1, 999_999, None, 10, true, false).is_err());
 
     // Rating and loving; neither touches play counts.
-    assert_eq!(stats::rate(&conn, &[id, 999_999], 4).unwrap(), 1);
-    assert!(stats::rate(&conn, &[id], 6).is_err());
-    stats::star(&conn, &[id], true).unwrap();
+    assert_eq!(stats::rate(&conn, 1, &[id, 999_999], 4).unwrap(), 1);
+    assert!(stats::rate(&conn, 1, &[id], 6).is_err());
+    stats::star(&conn, 1, &[id], true).unwrap();
     let loved_at = row(&conn).starred.unwrap();
-    stats::star(&conn, &[id], true).unwrap();
+    stats::star(&conn, 1, &[id], true).unwrap();
     assert_eq!(row(&conn).starred, Some(loved_at), "loving again keeps the first date");
-    let page = aoede::browse::tracks(&conn, &aoede::browse::Filter::default(), "plays", true, 0, 10).unwrap();
+    let page = aoede::browse::tracks(&conn, &yours(), "plays", true, 0, 10).unwrap();
     let r = &page.rows[0];
     assert_eq!((r.rating, r.starred, r.plays), (Some(4), true, 2));
-    stats::rate(&conn, &[id], 0).unwrap();
-    stats::star(&conn, &[id], false).unwrap();
+    // Someone else in the house has their own: none of this shows for them,
+    // and what they do leaves the first person's alone.
+    let other = aoede::users::create(&conn, "Other", None, false, false, false).unwrap().id;
+    let theirs = aoede::browse::Filter { user: other, ..yours() };
+    let r = aoede::browse::tracks(&conn, &theirs, "plays", true, 0, 10).unwrap().rows.remove(0);
+    assert_eq!((r.rating, r.starred, r.plays), (None, false, 0));
+    stats::rate(&conn, other, &[id], 1).unwrap();
+    stats::report(&conn, other, id, None, 3, true, false).unwrap();
+    assert_eq!((stats::of(&conn, other, id).unwrap().plays, stats::of(&conn, other, id).unwrap().rating), (1, Some(1)));
+    assert_eq!((row(&conn).plays, row(&conn).rating, row(&conn).recent.len()), (2, Some(4), 2));
+    // Smart playlists read their owner's ratings.
+    let rules: aoede::playlists::Rules = serde_json::from_str(r#"{"rules": [{"field": "rating", "op": "is", "value": 4}]}"#).unwrap();
+    assert_eq!(aoede::playlists::check_rules(&conn, 1, &rules).unwrap(), 1);
+    assert_eq!(aoede::playlists::check_rules(&conn, other, &rules).unwrap(), 0);
+    stats::rate(&conn, 1, &[id], 0).unwrap();
+    stats::star(&conn, 1, &[id], false).unwrap();
     let s = row(&conn);
     assert_eq!((s.rating, s.starred, s.plays), (None, None, 2));
 
@@ -514,10 +528,10 @@ fn skips_count_only_early_moves_on() {
     library::add(&conn, "Test", &lab.music, "music").unwrap();
     lab.scan(false);
     let id = lab.id_of("long.mp3").unwrap();
-    stats::report(&conn, id, None, 5, true, true).unwrap();
-    stats::report(&conn, id, None, 25, true, true).unwrap();
-    stats::report(&conn, id, None, 5, true, false).unwrap();
-    let s = stats::of(&conn, id).unwrap();
+    stats::report(&conn, 1, id, None, 5, true, true).unwrap();
+    stats::report(&conn, 1, id, None, 25, true, true).unwrap();
+    stats::report(&conn, 1, id, None, 5, true, false).unwrap();
+    let s = stats::of(&conn, 1, id).unwrap();
     assert_eq!((s.skips, s.plays, s.recent.len()), (1, 0, 3), "only a hand skip in the first 20 s is a skip");
 }
 
@@ -536,7 +550,7 @@ fn playlists_folders_smart_rules_and_m3u() {
     let [a, b, c, d] = ["Pop/a.mp3", "Pop/b.mp3", "Rock/c.mp3", "Rock/d.mp3"].map(|p| lab.id_of(p).unwrap());
 
     // The starters exist, and a fresh library has nothing in most of them.
-    let all = playlists::list(&conn).unwrap();
+    let all = playlists::list(&conn, 1).unwrap();
     let never = all.iter().find(|p| p.name == "Never played").unwrap();
     assert_eq!((never.kind, never.count), (Kind::Smart, 4));
 
@@ -545,13 +559,13 @@ fn playlists_folders_smart_rules_and_m3u() {
         let filter = Filter {
             members: Some(playlists::members(conn, id).unwrap()),
             list: (playlists::get(conn, id).unwrap().unwrap().1 == Kind::List).then_some(id),
-            ..Filter::default()
+            ..yours()
         };
         browse::ids(conn, &filter, sort, false).unwrap()
     };
 
     // A plain playlist: order kept, a song once, moves and removals.
-    let gym = playlists::create(&conn, "Gym", Kind::List, None, None).unwrap();
+    let gym = playlists::create(&conn, 1, "Gym", Kind::List, None, None).unwrap();
     assert_eq!(playlists::add(&conn, gym, &[c, a, c], None).unwrap(), playlists::Added { added: 2, already: 1 });
     playlists::add(&conn, gym, &[b, a], Some(1)).unwrap();
     assert_eq!(shown(&conn, gym, "position"), [c, b, a]);
@@ -566,8 +580,8 @@ fn playlists_folders_smart_rules_and_m3u() {
     assert_eq!(shown(&conn, gym, "position"), [b, a]);
 
     // A folder holds the songs of what is in it; deleting it keeps them.
-    let folder = playlists::create(&conn, "Sport", Kind::Folder, None, None).unwrap();
-    let run = playlists::create(&conn, "Run", Kind::List, Some(folder), None).unwrap();
+    let folder = playlists::create(&conn, 1, "Sport", Kind::Folder, None, None).unwrap();
+    let run = playlists::create(&conn, 1, "Run", Kind::List, Some(folder), None).unwrap();
     playlists::add(&conn, run, &[d], None).unwrap();
     playlists::change(&conn, gym, &serde_json::from_str(&format!(r#"{{"parent": {folder}}}"#)).unwrap()).unwrap();
     let mut in_folder = shown(&conn, folder, "title");
@@ -582,7 +596,7 @@ fn playlists_folders_smart_rules_and_m3u() {
 
     // Smart rules: text, numbers, dates, nested groups, other playlists.
     let rules = |json: &str| -> Rules { serde_json::from_str(json).unwrap() };
-    let count = |json: &str| playlists::check_rules(&conn, &rules(json)).unwrap();
+    let count = |json: &str| playlists::check_rules(&conn, 1, &rules(json)).unwrap();
     assert_eq!(count(r#"{"rules": [{"field": "genre", "op": "is", "value": "pop"}]}"#), 2);
     assert_eq!(count(r#"{"rules": [{"field": "title", "op": "contains", "value": "100%"}]}"#), 1, "% is not a wildcard");
     assert_eq!(count(r#"{"rules": [{"field": "title", "op": "contains", "value": "_"}]}"#), 1, "nor is _");
@@ -598,30 +612,30 @@ fn playlists_folders_smart_rules_and_m3u() {
         "Ann, or rock after 2000 (Cat)"
     );
     assert_eq!(count(&format!(r#"{{"rules": [{{"field": "playlist", "op": "is_not", "value": {gym}}}]}}"#)), 2);
-    assert!(playlists::check_rules(&conn, &rules(r#"{"rules": [{"field": "nonsense", "op": "is", "value": 1}]}"#)).is_err());
-    assert!(playlists::check_rules(&conn, &rules(r#"{"rules": [{"field": "year", "op": "contains", "value": 1}]}"#)).is_err());
+    assert!(playlists::check_rules(&conn, 1, &rules(r#"{"rules": [{"field": "nonsense", "op": "is", "value": 1}]}"#)).is_err());
+    assert!(playlists::check_rules(&conn, 1, &rules(r#"{"rules": [{"field": "year", "op": "contains", "value": 1}]}"#)).is_err());
 
     // Limits: songs by an order, time, and a random pick that holds still.
     assert_eq!(count(r#"{"limit": {"count": 2, "unit": "songs", "by": "title"}}"#), 2);
     assert_eq!(count(r#"{"limit": {"count": 0.12, "unit": "minutes", "by": "title"}}"#), 2, "two 3-second songs (a little over, with MP3 padding) fit in 7.2 s");
-    let random = playlists::create(&conn, "Two at random", Kind::Smart, None, Some(&rules(r#"{"limit": {"count": 2, "unit": "songs", "by": "random"}, "seed": 7}"#))).unwrap();
+    let random = playlists::create(&conn, 1, "Two at random", Kind::Smart, None, Some(&rules(r#"{"limit": {"count": 2, "unit": "songs", "by": "random"}, "seed": 7}"#))).unwrap();
     assert_eq!(shown(&conn, random, "title"), shown(&conn, random, "title"));
     // Loved and played.
-    aoede::stats::star(&conn, &[c], true).unwrap();
-    aoede::stats::report(&conn, d, None, 3, true, false).unwrap();
+    aoede::stats::star(&conn, 1, &[c], true).unwrap();
+    aoede::stats::report(&conn, 1, d, None, 3, true, false).unwrap();
     assert_eq!(count(r#"{"rules": [{"field": "loved", "op": "is", "value": true}]}"#), 1);
-    let top = playlists::list(&conn).unwrap().into_iter().find(|p| p.name == "Top 25 most played").unwrap();
+    let top = playlists::list(&conn, 1).unwrap().into_iter().find(|p| p.name == "Top 25 most played").unwrap();
     assert_eq!(shown(&conn, top.id, "title"), [d]);
 
     // A smart playlist cannot include itself.
-    let me = playlists::create(&conn, "Me", Kind::Smart, None, None).unwrap();
+    let me = playlists::create(&conn, 1, "Me", Kind::Smart, None, None).unwrap();
     let selfish = format!(r#"{{"rules": [{{"rules": [{{"field": "playlist", "op": "is", "value": {me}}}]}}]}}"#);
     assert!(playlists::change(&conn, me, &serde_json::from_str(&format!(r#"{{"rules": {selfish}}}"#)).unwrap()).is_err());
     assert!(playlists::members(&conn, me).is_ok(), "the bad rules were not kept");
 
     // .m3u: Windows paths from another machine, matched by their tail.
     let m3u = "#EXTM3U\r\n#EXTINF:3,Ann - Alpha\r\nC:\\Old Music\\Pop\\a.mp3\r\n/elsewhere/Rock/d.mp3\r\nnot/here.mp3\r\n";
-    let done = playlists::import_m3u(&conn, "Old", m3u, None).unwrap();
+    let done = playlists::import_m3u(&conn, 1, "Old", m3u, None).unwrap();
     assert_eq!((done.added, done.missing), (2, vec!["not/here.mp3".to_string()]));
     assert_eq!(shown(&conn, done.id, "position"), [a, d]);
     let out = playlists::export_m3u(&conn, done.id).unwrap();
@@ -688,18 +702,18 @@ fn chapters_from_cue_sheets_and_files_and_resume() {
     // Resume: a 10-minute song in a music library does not; in a mixes
     // library it does.
     assert!(!stats::resumes(&conn, inside).unwrap());
-    assert_eq!(stats::remember(&conn, inside, 100_000).unwrap(), None);
+    assert_eq!(stats::remember(&conn, 1, inside, 100_000).unwrap(), None);
     conn.execute("UPDATE libraries SET kind = 'mixes'", []).unwrap();
     assert!(stats::resumes(&conn, inside).unwrap());
-    assert_eq!(stats::remember(&conn, inside, 100_000).unwrap(), Some(100_000));
-    assert_eq!(stats::resume_point(&conn, inside).unwrap(), Some(100_000));
-    let unfinished = aoede::playlists::list(&conn).unwrap().into_iter().find(|p| p.name == "Mixes I didn't finish").unwrap();
-    let f = aoede::browse::Filter { members: Some(aoede::playlists::members(&conn, unfinished.id).unwrap()), ..Default::default() };
+    assert_eq!(stats::remember(&conn, 1, inside, 100_000).unwrap(), Some(100_000));
+    assert_eq!(stats::resume_point(&conn, 1, inside).unwrap(), Some(100_000));
+    let unfinished = aoede::playlists::list(&conn, 1).unwrap().into_iter().find(|p| p.name == "Mixes I didn't finish").unwrap();
+    let f = aoede::browse::Filter { members: Some(aoede::playlists::members(&conn, unfinished.id).unwrap()), ..yours() };
     assert_eq!(aoede::browse::ids(&conn, &f, "title", false).unwrap(), vec![inside]);
     // Near the start or the end forgets it.
-    assert_eq!(stats::remember(&conn, inside, 590_000).unwrap(), None);
-    assert_eq!(stats::resume_point(&conn, inside).unwrap(), None);
-    assert_eq!(stats::remember(&conn, inside, 5_000).unwrap(), None);
+    assert_eq!(stats::remember(&conn, 1, inside, 590_000).unwrap(), None);
+    assert_eq!(stats::resume_point(&conn, 1, inside).unwrap(), None);
+    assert_eq!(stats::remember(&conn, 1, inside, 5_000).unwrap(), None);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -912,9 +926,9 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
 
     // Trash one copy; its plays and playlist place go to the copy kept.
     let (copy, kept) = (lab.id_of("Copies/song.mp3").unwrap(), lab.id_of("Good/song.mp3").unwrap());
-    stats::report(&conn, copy, None, 40, true, false).unwrap();
-    stats::rate(&conn, &[copy], 5).unwrap();
-    let list = playlists::create(&conn, "Mine", playlists::Kind::List, None, None).unwrap();
+    stats::report(&conn, 1, copy, None, 40, true, false).unwrap();
+    stats::rate(&conn, 1, &[copy], 5).unwrap();
+    let list = playlists::create(&conn, 1, "Mine", playlists::Kind::List, None, None).unwrap();
     playlists::add(&conn, list, &[copy], None).unwrap();
     let plan = match changes::plan_trash(&conn, &[(copy, Some(kept))], &[(lib.id, "A/desktop.ini".into())]).unwrap() {
         Ok(p) => p,
@@ -929,7 +943,7 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
     assert!(lab.music.join(format!(".aoede-trash/plan-{}/Copies/song.mp3", plan.id)).exists(), "in the trash, not deleted");
     assert!(lab.music.join(format!(".aoede-trash/plan-{}/A/desktop.ini", plan.id)).exists());
     assert_eq!(lab.id_of("Copies/song.mp3"), None);
-    let s = stats::of(&conn, kept).unwrap();
+    let s = stats::of(&conn, 1, kept).unwrap();
     assert_eq!((s.plays, s.rating), (1, Some(5)));
     let f = aoede::browse::Filter { members: Some(playlists::members(&conn, list).unwrap()), ..Default::default() };
     assert_eq!(aoede::browse::ids(&conn, &f, "title", false).unwrap(), vec![kept]);
@@ -965,13 +979,13 @@ async fn backups_export_import_and_downloads_only_read() {
     library::add(&conn, "Music", &lab.music, "music").unwrap();
     lab.scan(false);
     let (one, two, three) = (lab.id_of("A/1.mp3").unwrap(), lab.id_of("A/2.mp3").unwrap(), lab.id_of("B/3.mp3").unwrap());
-    stats::rate(&conn, &[one], 4).unwrap();
-    stats::star(&conn, &[three], true).unwrap();
+    stats::rate(&conn, 1, &[one], 4).unwrap();
+    stats::star(&conn, 1, &[three], true).unwrap();
     conn.execute("UPDATE user_tracks SET plays = 7, last_played = 1000 WHERE track_id = ?1", [one]).unwrap();
-    let list = playlists::create(&conn, "Run: fast", playlists::Kind::List, None, None).unwrap();
+    let list = playlists::create(&conn, 1, "Run: fast", playlists::Kind::List, None, None).unwrap();
     playlists::add(&conn, list, &[three, one], None).unwrap();
     let smart_rules: playlists::Rules = serde_json::from_value(serde_json::json!({ "rules": [{ "field": "playlist", "op": "is", "value": list }] })).unwrap();
-    playlists::create(&conn, "From Run", playlists::Kind::Smart, None, Some(&smart_rules)).unwrap();
+    playlists::create(&conn, 1, "From Run", playlists::Kind::Smart, None, Some(&smart_rules)).unwrap();
 
     // Backups: made, checked, listed; a restore puts one back and keeps the
     // database it replaced.
@@ -979,18 +993,18 @@ async fn backups_export_import_and_downloads_only_read() {
     assert_eq!(backup::check(&backup::dir(&lab.dir).join(&made.name)).unwrap(), db::SCHEMA_VERSION);
     assert_eq!(backup::list(&lab.dir).unwrap()[0].name, made.name);
     assert_eq!(backup::find(&lab.dir, "../aoede.db").unwrap(), None, "only backups by name");
-    stats::rate(&conn, &[two], 1).unwrap();
+    stats::rate(&conn, 1, &[two], 1).unwrap();
     drop(conn);
     backup::restore(&lab.dir, &lab.db(), &backup::dir(&lab.dir).join(&made.name)).unwrap();
     let conn = db::open(&lab.db()).unwrap();
-    assert_eq!(stats::of(&conn, two).unwrap().rating, None, "the rating made after the backup is gone");
-    assert_eq!(stats::of(&conn, one).unwrap().rating, Some(4));
+    assert_eq!(stats::of(&conn, 1, two).unwrap().rating, None, "the rating made after the backup is gone");
+    assert_eq!(stats::of(&conn, 1, one).unwrap().rating, Some(4));
     assert!(backup::list(&lab.dir).unwrap().iter().any(|b| b.kind == "before-restore"));
     assert!(backup::restore(&lab.dir, &lab.db(), &lab.music.join("A/1.mp3")).is_err(), "not a database");
 
     // Export, then a database rebuilt from scratch, with a song moved: the
     // import finds everything again.
-    let ex = export::export(&conn).unwrap();
+    let ex = export::export(&conn, 1).unwrap();
     assert_eq!(ex.songs.len(), 2);
     let text = serde_json::to_string(&ex).unwrap();
     drop(conn);
@@ -1003,15 +1017,15 @@ async fn backups_export_import_and_downloads_only_read() {
     library::add(&conn, "Music", &lab.music, "music").unwrap();
     lab.scan(false);
     let ex: export::Export = serde_json::from_str(&text).unwrap();
-    let done = export::import(&conn, &ex).unwrap();
+    let done = export::import(&conn, 1, &ex).unwrap();
     assert_eq!((done.songs_matched, done.songs_missing, done.playlists_made, done.playlist_songs_missing), (2, 0, 2, 0), "{done:?}");
     let moved = lab.id_of("Moved/one.mp3").unwrap();
-    let s = stats::of(&conn, moved).unwrap();
+    let s = stats::of(&conn, 1, moved).unwrap();
     assert_eq!((s.rating, s.plays), (Some(4), 7), "found by its tags after moving");
-    let again = export::import(&conn, &ex).unwrap();
+    let again = export::import(&conn, 1, &ex).unwrap();
     assert_eq!((again.songs_changed, again.playlists_made), (0, 0), "importing twice changes nothing");
-    let run = playlists::list(&conn).unwrap().into_iter().find(|p| p.name == "Run: fast").unwrap();
-    let from = playlists::list(&conn).unwrap().into_iter().find(|p| p.name == "From Run").unwrap();
+    let run = playlists::list(&conn, 1).unwrap().into_iter().find(|p| p.name == "Run: fast").unwrap();
+    let from = playlists::list(&conn, 1).unwrap().into_iter().find(|p| p.name == "From Run").unwrap();
     assert_eq!(serde_json::to_value(from.rules.unwrap()).unwrap()["rules"][0]["value"], run.id, "the smart rule names the new playlist");
 
     // Downloads: a zip of the playlist in order, with a playlist file; the
@@ -1088,4 +1102,9 @@ fn restoring_a_file_copy_takes_its_write_ahead_log() {
     backup::restore(&lab.dir, &lab.db(), &from).unwrap();
     let conn = db::open(&lab.db()).unwrap();
     assert_eq!(db::setting(&conn, "wal.test").unwrap().as_deref(), Some("newest"));
+}
+
+/// A view as the first admin (who has every song's ratings in these tests).
+fn yours() -> aoede::browse::Filter {
+    aoede::browse::Filter { user: 1, ..aoede::browse::Filter::default() }
 }

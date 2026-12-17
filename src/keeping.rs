@@ -1,7 +1,7 @@
 //! The API for keeping things safe and taking them along: backups, export
 //! and import, and downloads (see `backup`, `export`, `download`).
 
-use axum::Json;
+use axum::{Extension, Json};
 use axum::Router;
 use axum::extract::{Path, State as AxState};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -9,12 +9,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::json;
 
+use crate::users::User;
 use crate::{State, backup, browse, db, download, export, playlists, stream};
 
 pub fn routes() -> Router<State> {
     Router::new()
-        .route("/backups", get(backups).post(back_up))
-        .route("/backups/{name}", get(fetch_backup).delete(remove_backup))
+        // A backup holds everyone's data: admins only.
+        .route("/backups", get(backups).post(back_up).layer(axum::middleware::from_fn(crate::account::need_admin)))
+        .route("/backups/{name}", get(fetch_backup).delete(remove_backup).layer(axum::middleware::from_fn(crate::account::need_admin)))
         .route("/export", get(export_data))
         .route("/import", post(import_data).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)))
         .route("/playlists/{id}/download", get(download_playlist))
@@ -90,8 +92,9 @@ async fn remove_backup(AxState(state): AxState<State>, Path(name): Path<String>)
 
 // ---- Export and import ------------------------------------------------------
 
-async fn export_data(AxState(state): AxState<State>) -> Response {
-    let made = export::export(&state.db.lock());
+/// Your own ratings, plays and playlists.
+async fn export_data(AxState(state): AxState<State>, Extension(me): Extension<User>) -> Response {
+    let made = export::export(&state.db.lock(), me.id);
     match made.and_then(|ex| Ok(serde_json::to_vec_pretty(&ex)?)) {
         Ok(bytes) => {
             let stamp = crate::backup::civil(db::now().div_euclid(86_400));
@@ -102,15 +105,15 @@ async fn export_data(AxState(state): AxState<State>) -> Response {
     }
 }
 
-async fn import_data(AxState(state): AxState<State>, body: axum::body::Bytes) -> Response {
+async fn import_data(AxState(state): AxState<State>, Extension(me): Extension<User>, body: axum::body::Bytes) -> Response {
     let ex: export::Export = match serde_json::from_slice(&body) {
         Ok(ex) => ex,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, &format!("That is not an Aoede export: {e}")),
     };
     let conn = state.db.lock();
-    match export::import(&conn, &ex) {
+    match export::import(&conn, me.id, &ex) {
         Ok(done) => {
-            db::log(&conn, "imported", &format!("{} songs, {} playlists", done.songs_changed, done.playlists_made), "", "");
+            db::log_as(&conn, me.id, "imported", &format!("{} songs, {} playlists", done.songs_changed, done.playlists_made), "", "");
             Json(done).into_response()
         }
         Err(e) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
@@ -119,8 +122,14 @@ async fn import_data(AxState(state): AxState<State>, body: axum::body::Bytes) ->
 
 // ---- Downloads --------------------------------------------------------------
 
-fn playlist_songs(state: &State, id: i64) -> Result<Option<(String, Vec<playlists::Listed>)>, Response> {
+/// One of `me`'s playlists and its songs; `None` for anyone else's.
+fn playlist_songs(state: &State, me: &User, id: i64) -> Result<Option<(String, Vec<playlists::Listed>)>, Response> {
     let conn = state.db.lock();
+    match playlists::owner_of(&conn, id) {
+        Ok(Some(owner)) if owner == me.id => {}
+        Ok(_) => return Ok(None),
+        Err(e) => return Err(failed(&e)),
+    }
     let name = match playlists::get(&conn, id) {
         Ok(Some((name, playlists::Kind::Folder, _))) => return Err(refuse(StatusCode::BAD_REQUEST, &format!("“{name}” is a folder."))),
         Ok(Some((name, _, _))) => name,
@@ -133,8 +142,8 @@ fn playlist_songs(state: &State, id: i64) -> Result<Option<(String, Vec<playlist
     }
 }
 
-async fn download_size(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
-    match playlist_songs(&state, id) {
+async fn download_size(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>) -> Response {
+    match playlist_songs(&state, &me, id) {
         Ok(Some((name, songs))) => {
             let bytes: i64 = songs.iter().map(|s| s.size).sum();
             Json(json!({ "name": name, "songs": songs.len(), "bytes": bytes })).into_response()
@@ -144,8 +153,8 @@ async fn download_size(AxState(state): AxState<State>, Path(id): Path<i64>) -> R
     }
 }
 
-async fn download_playlist(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
-    match playlist_songs(&state, id) {
+async fn download_playlist(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>) -> Response {
+    match playlist_songs(&state, &me, id) {
         Ok(Some((name, songs))) => {
             let file = format!("{}.zip", crate::names::clean_part(&name).trim());
             let res = ([(header::CONTENT_TYPE, "application/zip"), (header::CACHE_CONTROL, "private, no-cache")], download::playlist_zip(&name, songs)).into_response();
@@ -156,10 +165,10 @@ async fn download_playlist(AxState(state): AxState<State>, Path(id): Path<i64>) 
     }
 }
 
-async fn download_track(AxState(state): AxState<State>, Path(id): Path<i64>, headers: HeaderMap) -> Response {
+async fn download_track(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>, headers: HeaderMap) -> Response {
     let found = {
         let conn = state.db.lock();
-        stream::locate(&conn, id).and_then(|src| Ok((src, browse::by_ids(&conn, &[id])?)))
+        stream::locate(&conn, id).and_then(|src| Ok((src, browse::by_ids(&conn, me.id, &[id])?)))
     };
     let (src, mut rows) = match found {
         Ok((Some(src), rows)) if !rows.is_empty() => (src, rows),

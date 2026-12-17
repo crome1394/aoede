@@ -153,7 +153,7 @@ async fn speed_check_bytes_are_capped() {
 /// The whole router, with every request signed in and sent as Aoede's page
 /// sends it.
 fn signed_in(conn: rusqlite::Connection, cfg: aoede::config::Config) -> (aoede::State, axum::Router) {
-    let token = aoede::auth::start_session(&conn, false, "127.0.0.1", "test").unwrap();
+    let token = aoede::auth::start_session(&conn, 1, false, "127.0.0.1", "test").unwrap();
     let state = aoede::App::new(cfg, conn);
     let cookie = format!("{}={token}", aoede::auth::SESSION_COOKIE);
     let app = aoede::router(state.clone()).layer(axum::middleware::map_request(move |mut req: axum::http::Request<axum::body::Body>| {
@@ -266,7 +266,7 @@ async fn wrong_passwords_are_slowed_down() {
     let dir = std::env::temp_dir().join(format!("aoede-limit-test-{}-{}", std::process::id(), rand_suffix()));
     std::fs::create_dir_all(&dir).unwrap();
     let conn = db::open(&dir.join("aoede.db")).unwrap();
-    aoede::auth::set_password(&conn, "the right password").unwrap();
+    aoede::auth::set_password(&conn, 1, "the right password").unwrap();
     let app = aoede::router(aoede::App::new(Config::for_tests(dir), conn));
     for _ in 0..6 {
         let res = bare(&app, "POST", "/api/login", serde_json::json!({ "password": "guess guess guess" }), &[("x-aoede", "1")]).await;
@@ -275,4 +275,127 @@ async fn wrong_passwords_are_slowed_down() {
     // Even the right password waits now.
     let res = bare(&app, "POST", "/api/login", serde_json::json!({ "password": "the right password" }), &[("x-aoede", "1")]).await;
     assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+async fn json_of(res: axum::response::Response) -> serde_json::Value {
+    serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap_or(serde_json::Value::Null)
+}
+
+/// Signs in by name and returns the cookie.
+async fn sign_in(app: &axum::Router, name: &str, password: &str) -> String {
+    let res = bare(app, "POST", "/api/login", serde_json::json!({ "name": name, "password": password }), &[("x-aoede", "1")]).await;
+    assert_eq!(res.status(), StatusCode::OK, "signing in as {name}");
+    res.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn people_have_their_own_playlists_and_only_the_permissions_given() {
+    let dir = std::env::temp_dir().join(format!("aoede-people-test-{}-{}", std::process::id(), rand_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conn = db::open(&dir.join("aoede.db")).unwrap();
+    aoede::auth::set_password(&conn, 1, "the admin's password").unwrap();
+    let app = aoede::router(aoede::App::new(Config::for_tests(dir.clone()), conn));
+
+    // With one person, the name may be left out.
+    let res = bare(&app, "POST", "/api/login", serde_json::json!({ "password": "the admin's password" }), &[("x-aoede", "1")]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let admin = sign_in(&app, "admin", "the admin's password").await;
+    let as_admin = [("cookie", admin.as_str()), ("x-aoede", "1")];
+
+    // The admin adds someone who may only listen.
+    let res = bare(&app, "POST", "/api/users", serde_json::json!({ "name": "Daughter", "password": "her own password" }), &as_admin).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let her_id = json_of(res).await["id"].as_i64().unwrap();
+    let res = bare(&app, "POST", "/api/users", serde_json::json!({ "name": "daughter", "password": "another password" }), &as_admin).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "names differ by more than case");
+
+    // Now the name is needed, and a wrong one says no more than a wrong password.
+    let res = bare(&app, "POST", "/api/login", serde_json::json!({ "password": "her own password" }), &[("x-aoede", "1")]).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let res = bare(&app, "POST", "/api/login", serde_json::json!({ "name": "Nobody", "password": "her own password" }), &[("x-aoede", "1")]).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let her = sign_in(&app, "daughter", "her own password").await;
+    let as_her = [("cookie", her.as_str()), ("x-aoede", "1")];
+
+    let session = json_of(bare(&app, "GET", "/api/session", serde_json::Value::Null, &as_her).await).await;
+    assert_eq!(session["user"]["name"], "Daughter");
+    assert_eq!(session["user"]["admin"], false);
+
+    // Nothing that changes the whole library, or other people.
+    for (method, path) in [
+        ("GET", "/api/inbox"),
+        ("POST", "/api/plans"),
+        ("POST", "/api/scan"),
+        ("GET", "/api/health/report"),
+        ("POST", "/api/health/trash"),
+        ("POST", "/api/health/check"),
+        ("GET", "/api/changes"),
+        ("GET", "/api/backups"),
+        ("POST", "/api/backups"),
+        ("GET", "/api/network"),
+        ("PUT", "/api/libraries/1/template"),
+        ("GET", "/api/users"),
+        ("POST", "/api/users"),
+        ("DELETE", "/api/users/1"),
+        ("POST", "/api/users/1/password"),
+    ] {
+        let res = bare(&app, method, path, serde_json::json!({}), &as_her).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method} {path}");
+    }
+    // But listening is fine.
+    for path in ["/api/libraries", "/api/tracks", "/api/queue", "/api/scan", "/api/account"] {
+        assert_eq!(bare(&app, "GET", path, serde_json::Value::Null, &as_her).await.status(), StatusCode::OK, "{path}");
+    }
+
+    // Each has their own playlists: she makes, renames and deletes hers,
+    // and cannot see or touch the admin's.
+    let res = bare(&app, "POST", "/api/playlists", serde_json::json!({ "name": "Dad's", "kind": "list" }), &as_admin).await;
+    let his = json_of(res).await["id"].as_i64().unwrap();
+    let res = bare(&app, "POST", "/api/playlists", serde_json::json!({ "name": "Mine", "kind": "list" }), &as_her).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let mine = json_of(res).await["id"].as_i64().unwrap();
+    let names = |v: serde_json::Value| v.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let hers = names(json_of(bare(&app, "GET", "/api/playlists", serde_json::Value::Null, &as_her).await).await);
+    assert!(hers.contains(&"Mine".to_string()) && hers.contains(&"Recently added".to_string()), "{hers:?}");
+    assert!(!hers.contains(&"Dad's".to_string()), "{hers:?}");
+    let res = bare(&app, "PUT", &format!("/api/playlists/{mine}"), serde_json::json!({ "name": "Still mine" }), &as_her).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    for (method, path) in [("PUT", format!("/api/playlists/{his}")), ("DELETE", format!("/api/playlists/{his}")), ("POST", format!("/api/playlists/{his}/add"))] {
+        let res = bare(&app, method, &path, serde_json::json!({ "name": "Taken", "ids": [] }), &as_her).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    for path in [format!("/api/tracks?playlist={his}"), format!("/api/playlists/{his}/m3u"), format!("/api/playlists/{his}/download/size")] {
+        assert_eq!(bare(&app, "GET", &path, serde_json::Value::Null, &as_her).await.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let res = bare(&app, "DELETE", &format!("/api/playlists/{mine}"), serde_json::Value::Null, &as_her).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let admins = names(json_of(bare(&app, "GET", "/api/playlists", serde_json::Value::Null, &as_admin).await).await);
+    assert!(admins.contains(&"Dad's".to_string()), "{admins:?}");
+
+    // Her queue is her own.
+    let res = bare(&app, "PUT", "/api/queue", serde_json::json!({ "tracks": [7, 8], "current": 0, "position_ms": 0 }), &as_her).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let q = json_of(bare(&app, "GET", "/api/queue", serde_json::Value::Null, &as_admin).await).await;
+    assert_eq!(q["tracks"], serde_json::json!([]));
+
+    // She sees her own activity only; the admin sees everyone's, with names.
+    let a = json_of(bare(&app, "GET", "/api/account", serde_json::Value::Null, &as_her).await).await;
+    assert!(a["activity"].as_array().unwrap().iter().all(|e| e["who"] == "Daughter"), "{a}");
+    let a = json_of(bare(&app, "GET", "/api/account", serde_json::Value::Null, &as_admin).await).await;
+    assert!(a["activity"].as_array().unwrap().iter().any(|e| e["who"] == "Daughter"));
+
+    // The admin lets her add music; then the inbox opens, and the health page still does not.
+    let res = bare(&app, "PUT", &format!("/api/users/{her_id}"), serde_json::json!({ "add_music": true }), &as_admin).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(bare(&app, "GET", "/api/inbox", serde_json::Value::Null, &as_her).await.status(), StatusCode::OK);
+    assert_eq!(bare(&app, "GET", "/api/health/report", serde_json::Value::Null, &as_her).await.status(), StatusCode::FORBIDDEN);
+
+    // The last admin cannot be demoted or removed; removing her signs her out.
+    let res = bare(&app, "PUT", "/api/users/1", serde_json::json!({ "admin": false }), &as_admin).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let res = bare(&app, "DELETE", "/api/users/1", serde_json::Value::Null, &as_admin).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    let res = bare(&app, "DELETE", &format!("/api/users/{her_id}"), serde_json::Value::Null, &as_admin).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(bare(&app, "GET", "/api/libraries", serde_json::Value::Null, &as_her).await.status(), StatusCode::UNAUTHORIZED);
 }

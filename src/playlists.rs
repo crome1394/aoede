@@ -197,6 +197,9 @@ fn like_escape(s: &str) -> String {
 
 struct Builder<'a> {
     conn: &'a Connection,
+    /// Whose playlist: its rules read their ratings and plays, and it may
+    /// name only their playlists.
+    owner: i64,
     args: Vec<Sql>,
     count: usize,
     /// Playlists being expanded, to stop a playlist that includes itself.
@@ -315,7 +318,7 @@ impl Builder<'_> {
         ensure!(self.visiting.len() < MAX_DEPTH, "playlists are nested too deeply");
         let Some((kind, rules)) = self
             .conn
-            .query_row("SELECT kind, rules FROM playlists WHERE id = ?1", [id], |r| {
+            .query_row("SELECT kind, rules FROM playlists WHERE id = ?1 AND owner = ?2", [id, self.owner], |r| {
                 Ok((Kind::parse(&r.get::<_, String>(0)?), r.get::<_, Option<String>>(1)?))
             })
             .optional()?
@@ -351,7 +354,7 @@ impl Builder<'_> {
 
     fn smart(&mut self, rules: &Rules) -> Result<String> {
         let cond = self.group(rules.matching, &rules.rules, 0)?;
-        let from = "tracks t LEFT JOIN user_tracks u ON u.track_id = t.id";
+        let from = crate::browse::from(self.owner);
         let Some(limit) = &rules.limit else {
             return Ok(format!("SELECT t.id FROM {from} WHERE t.status = 'ok' AND {cond}"));
         };
@@ -392,14 +395,15 @@ impl Builder<'_> {
 /// The track ids of a playlist (of any kind) as a subquery and its
 /// parameters, for `browse::Filter`.
 pub fn members(conn: &Connection, id: i64) -> Result<(String, Vec<Sql>)> {
-    let mut b = Builder { conn, args: Vec::new(), count: 0, visiting: Vec::new() };
+    let Some(owner) = owner_of(conn, id)? else { bail!("no such playlist") };
+    let mut b = Builder { conn, owner, args: Vec::new(), count: 0, visiting: Vec::new() };
     let sql = b.members(id)?;
     Ok((sql, b.args))
 }
 
 /// Checks rules without saving them, so the editor can say what is wrong.
-pub fn check_rules(conn: &Connection, rules: &Rules) -> Result<i64> {
-    let mut b = Builder { conn, args: Vec::new(), count: 0, visiting: Vec::new() };
+pub fn check_rules(conn: &Connection, owner: i64, rules: &Rules) -> Result<i64> {
+    let mut b = Builder { conn, owner, args: Vec::new(), count: 0, visiting: Vec::new() };
     let sql = b.smart(rules)?;
     Ok(conn.query_row(&format!("SELECT count(*) FROM ({sql})"), rusqlite::params_from_iter(&b.args), |r| r.get(0))?)
 }
@@ -415,13 +419,14 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
 
 /// Every playlist, folders first, then smart, then plain, each by name;
 /// with how many playable songs each holds.
-pub fn list(conn: &Connection) -> Result<Vec<Playlist>> {
+/// Someone's playlists.
+pub fn list(conn: &Connection, owner: i64) -> Result<Vec<Playlist>> {
     let rows: Vec<_> = conn
         .prepare(
-            "SELECT id, name, kind, parent, rules FROM playlists
+            "SELECT id, name, kind, parent, rules FROM playlists WHERE owner = ?1
              ORDER BY CASE kind WHEN 'folder' THEN 0 WHEN 'smart' THEN 1 ELSE 2 END, name COLLATE NOCASE, id",
         )?
-        .query_map([], row)?
+        .query_map([owner], row)?
         .collect::<rusqlite::Result<_>>()?;
     let mut out = Vec::with_capacity(rows.len());
     for (id, name, kind, parent, rules) in rows {
@@ -440,6 +445,11 @@ pub fn list(conn: &Connection) -> Result<Vec<Playlist>> {
     Ok(out)
 }
 
+/// Whose playlist this is.
+pub fn owner_of(conn: &Connection, id: i64) -> Result<Option<i64>> {
+    Ok(conn.query_row("SELECT owner FROM playlists WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+}
+
 pub fn get(conn: &Connection, id: i64) -> Result<Option<(String, Kind, Option<i64>)>> {
     Ok(conn
         .query_row("SELECT name, kind, parent FROM playlists WHERE id = ?1", [id], |r| {
@@ -455,11 +465,12 @@ fn check_name(name: &str) -> Result<String> {
     Ok(name.to_string())
 }
 
-fn check_parent(conn: &Connection, parent: Option<i64>, moving: Option<i64>) -> Result<()> {
+fn check_parent(conn: &Connection, owner: i64, parent: Option<i64>, moving: Option<i64>) -> Result<()> {
     let mut at = parent;
     let mut steps = 0;
     while let Some(p) = at {
         ensure!(Some(p) != moving, "a folder cannot go inside itself");
+        ensure!(owner_of(conn, p)? == Some(owner), "no such folder");
         let Some((_, kind, up)) = get(conn, p)? else { bail!("no such folder") };
         ensure!(kind == Kind::Folder, "playlists go in folders only");
         at = up;
@@ -469,12 +480,12 @@ fn check_parent(conn: &Connection, parent: Option<i64>, moving: Option<i64>) -> 
     Ok(())
 }
 
-pub fn create(conn: &Connection, name: &str, kind: Kind, parent: Option<i64>, rules: Option<&Rules>) -> Result<i64> {
+pub fn create(conn: &Connection, owner: i64, name: &str, kind: Kind, parent: Option<i64>, rules: Option<&Rules>) -> Result<i64> {
     let name = check_name(name)?;
-    check_parent(conn, parent, None)?;
+    check_parent(conn, owner, parent, None)?;
     let rules = match (kind, rules) {
         (Kind::Smart, Some(r)) => {
-            check_rules(conn, r)?;
+            check_rules(conn, owner, r)?;
             Some(serde_json::to_string(r)?)
         }
         (Kind::Smart, None) => Some(serde_json::to_string(&Rules::default())?),
@@ -482,8 +493,8 @@ pub fn create(conn: &Connection, name: &str, kind: Kind, parent: Option<i64>, ru
     };
     let now = db::now();
     conn.execute(
-        "INSERT INTO playlists (name, kind, parent, rules, created, changed) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-        params![name, kind.text(), parent, rules, now],
+        "INSERT INTO playlists (name, kind, parent, rules, created, changed, owner) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+        params![name, kind.text(), parent, rules, now, owner],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -512,7 +523,8 @@ pub fn change(conn: &Connection, id: i64, c: &Change) -> Result<()> {
             conn.execute("UPDATE playlists SET name = ?2 WHERE id = ?1", params![id, check_name(name)?])?;
         }
         if let Some(parent) = c.parent {
-            check_parent(conn, parent, Some(id))?;
+            let owner = owner_of(conn, id)?.unwrap_or_default();
+            check_parent(conn, owner, parent, Some(id))?;
             conn.execute("UPDATE playlists SET parent = ?2 WHERE id = ?1", params![id, parent])?;
         }
         if let Some(rules) = &c.rules {
@@ -640,7 +652,7 @@ pub struct Imported {
 /// matched to songs by their path, from the most of it that matches down
 /// to the file name alone (when only one song has it), so a playlist made
 /// on another machine, or before the music moved, still finds its songs.
-pub fn import_m3u(conn: &Connection, name: &str, text: &str, parent: Option<i64>) -> Result<Imported> {
+pub fn import_m3u(conn: &Connection, owner: i64, name: &str, text: &str, parent: Option<i64>) -> Result<Imported> {
     let mut by_tail: HashMap<String, Vec<i64>> = HashMap::new();
     {
         let mut stmt = conn.prepare("SELECT t.id, l.path || '/' || t.path FROM tracks t JOIN libraries l ON l.id = t.library_id WHERE t.status = 'ok'")?;
@@ -672,7 +684,7 @@ pub fn import_m3u(conn: &Connection, name: &str, text: &str, parent: Option<i64>
         }
     }
     db::atomic(conn, || -> Result<Imported> {
-        let id = create(conn, name, Kind::List, parent, None)?;
+        let id = create(conn, owner, name, Kind::List, parent, None)?;
         let added = add(conn, id, &found, None)?.added;
         Ok(Imported { id, added, missing })
     })
@@ -736,6 +748,19 @@ pub fn m3u(songs: &[Listed], path: impl Fn(usize, &Listed) -> String) -> String 
 
 pub fn export_m3u(conn: &Connection, id: i64) -> Result<String> {
     Ok(m3u(&in_order(conn, id)?, |_, s| s.full_path.clone()))
+}
+
+/// Someone's starter smart playlists (each person has their own).
+pub fn add_starters(conn: &Connection, owner: i64) -> Result<()> {
+    let mut starters: Vec<(String, Value)> = serde_json::from_str(STARTERS)?;
+    starters.push(("Mixes I didn't finish".into(), serde_json::from_str(UNFINISHED)?));
+    for (name, rules) in starters {
+        conn.execute(
+            "INSERT INTO playlists (name, kind, rules, created, changed, owner) VALUES (?1, 'smart', ?2, ?3, ?3, ?4)",
+            params![name, rules.to_string(), db::now(), owner],
+        )?;
+    }
+    Ok(())
 }
 
 /// The smart playlists a new library starts with.

@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, bail};
 use parking_lot::Mutex;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::{db, library, names};
@@ -369,10 +369,10 @@ pub struct Report {
 }
 
 const SONG: &str = "SELECT t.id, l.name, t.path, t.title, t.artist, t.format, t.bitrate, t.duration_ms, t.size,
-    coalesce(c.problem, t.problem), coalesce(c.ok = 0, 0), coalesce(u.plays, 0), t.missing_since
+    coalesce(c.problem, t.problem), coalesce(c.ok = 0, 0), (SELECT coalesce(sum(u.plays), 0) FROM user_tracks u WHERE u.track_id = t.id),
+    t.missing_since
     FROM tracks t JOIN libraries l ON l.id = t.library_id
-    LEFT JOIN track_checks c ON c.track_id = t.id AND c.mtime = t.mtime
-    LEFT JOIN user_tracks u ON u.track_id = t.id";
+    LEFT JOIN track_checks c ON c.track_id = t.id AND c.mtime = t.mtime";
 
 fn song(r: &rusqlite::Row) -> rusqlite::Result<Song> {
     Ok(Song {
@@ -629,29 +629,29 @@ pub fn forget_missing(conn: &Connection, ids: &[i64]) -> Result<usize> {
     })
 }
 
-/// Rating, loved, plays, skips, last played.
-type Yours = (Option<i64>, Option<i64>, i64, i64, Option<i64>);
+/// Whose, rating, loved, plays, skips, last played.
+type Theirs = (i64, Option<i64>, Option<i64>, i64, i64, Option<i64>);
 
-/// Moves what was yours of a duplicate onto the copy kept: plays, skips,
-/// the higher rating, loved, playlist places, the place you stopped.
+/// Moves what each person had of a duplicate onto the copy kept: plays,
+/// skips, the higher rating, loved, playlist places.
 pub fn merge_into(conn: &Connection, from: i64, to: i64) -> Result<()> {
     if from == to {
         bail!("a song cannot be merged into itself");
     }
-    let mine: Option<Yours> = conn
-        .query_row("SELECT rating, starred, plays, skips, last_played FROM user_tracks WHERE track_id = ?1", [from], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })
-        .optional()?;
-    if let Some((rating, starred, plays, skips, last)) = mine {
-        conn.execute("INSERT INTO user_tracks (track_id) VALUES (?1) ON CONFLICT DO NOTHING", [to])?;
+    let everyone: Vec<Theirs> = conn
+        .prepare("SELECT user_id, rating, starred, plays, skips, last_played FROM user_tracks WHERE track_id = ?1")?
+        .query_map([from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (user, rating, starred, plays, skips, last) in everyone {
+        conn.execute("INSERT INTO user_tracks (user_id, track_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING", [user, to])?;
         conn.execute(
             "UPDATE user_tracks SET rating = max(coalesce(rating, 0), coalesce(?2, 0)), starred = coalesce(min(starred, ?3), starred, ?3),
-               plays = plays + ?4, skips = skips + ?5, last_played = max(coalesce(last_played, 0), coalesce(?6, 0)) WHERE track_id = ?1",
-            params![to, rating, starred, plays, skips, last],
+               plays = plays + ?4, skips = skips + ?5, last_played = max(coalesce(last_played, 0), coalesce(?6, 0))
+             WHERE track_id = ?1 AND user_id = ?7",
+            params![to, rating, starred, plays, skips, last, user],
         )?;
-        conn.execute("UPDATE user_tracks SET rating = NULL WHERE track_id = ?1 AND rating = 0", [to])?;
-        conn.execute("UPDATE user_tracks SET last_played = NULL WHERE track_id = ?1 AND last_played = 0", [to])?;
+        conn.execute("UPDATE user_tracks SET rating = NULL WHERE track_id = ?1 AND user_id = ?2 AND rating = 0", [to, user])?;
+        conn.execute("UPDATE user_tracks SET last_played = NULL WHERE track_id = ?1 AND user_id = ?2 AND last_played = 0", [to, user])?;
     }
     conn.execute("UPDATE plays SET track_id = ?2 WHERE track_id = ?1", [from, to])?;
     // A playlist that has both keeps the kept copy where it was.

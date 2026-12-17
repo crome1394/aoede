@@ -43,7 +43,7 @@ pub struct Reported {
 /// Records a report of a listen. `play` is the row an earlier report of the
 /// same listen returned. `done` is the last report; `skipped` says the
 /// listener moved on by hand.
-pub fn report(conn: &Connection, track: i64, play: Option<i64>, heard: i64, done: bool, skipped: bool) -> Result<Reported> {
+pub fn report(conn: &Connection, user: i64, track: i64, play: Option<i64>, heard: i64, done: bool, skipped: bool) -> Result<Reported> {
     let Some((duration, mixes)) = conn
         .query_row(
             "SELECT t.duration_ms, l.kind = 'mixes' FROM tracks t JOIN libraries l ON l.id = t.library_id WHERE t.id = ?1",
@@ -61,7 +61,7 @@ pub fn report(conn: &Connection, track: i64, play: Option<i64>, heard: i64, done
     db::atomic(conn, || -> Result<Reported> {
         let existing = match play {
             Some(id) => conn
-                .query_row("SELECT heard, counted FROM plays WHERE id = ?1 AND track_id = ?2", [id, track], |r| {
+                .query_row("SELECT heard, counted FROM plays WHERE id = ?1 AND track_id = ?2 AND user_id = ?3", [id, track, user], |r| {
                     Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?))
                 })
                 .optional()?
@@ -75,8 +75,8 @@ pub fn report(conn: &Connection, track: i64, play: Option<i64>, heard: i64, done
             }
             None => {
                 conn.execute(
-                    "INSERT INTO plays (track_id, at, heard, counted) VALUES (?1, ?2, ?3, 0)",
-                    params![track, now - heard, heard],
+                    "INSERT INTO plays (track_id, at, heard, counted, user_id) VALUES (?1, ?2, ?3, 0, ?4)",
+                    params![track, now - heard, heard, user],
                 )?;
                 (conn.last_insert_rowid(), 0, false)
             }
@@ -84,12 +84,15 @@ pub fn report(conn: &Connection, track: i64, play: Option<i64>, heard: i64, done
         let heard = heard.max(before);
         let counted = was_counted || heard >= reach;
         conn.execute("UPDATE plays SET heard = ?2, counted = ?3 WHERE id = ?1", params![id, heard, counted])?;
-        ensure_row(conn, track)?;
+        ensure_row(conn, user, track)?;
         if counted && !was_counted {
-            conn.execute("UPDATE user_tracks SET plays = plays + 1, last_played = ?2 WHERE track_id = ?1", params![track, now])?;
+            conn.execute(
+                "UPDATE user_tracks SET plays = plays + 1, last_played = ?2 WHERE track_id = ?1 AND user_id = ?3",
+                params![track, now, user],
+            )?;
         }
         if done && skipped && !counted && (SKIP_FROM..=SKIP_UNTIL).contains(&heard) {
-            conn.execute("UPDATE user_tracks SET skips = skips + 1 WHERE track_id = ?1", [track])?;
+            conn.execute("UPDATE user_tracks SET skips = skips + 1 WHERE track_id = ?1 AND user_id = ?2", [track, user])?;
         }
         Ok(Reported { play: Some(id), counted })
     })
@@ -117,44 +120,44 @@ pub fn resumes(conn: &Connection, track: i64) -> Result<bool> {
 
 /// Remembers where a song was stopped, if it resumes; a place near either
 /// end forgets it (finished, or barely started). Returns the place kept.
-pub fn remember(conn: &Connection, track: i64, position_ms: i64) -> Result<Option<i64>> {
+pub fn remember(conn: &Connection, user: i64, track: i64, position_ms: i64) -> Result<Option<i64>> {
     if !resumes(conn, track)? {
         return Ok(None);
     }
     let duration: Option<i64> = conn.query_row("SELECT duration_ms FROM tracks WHERE id = ?1", [track], |r| r.get(0))?;
     let near_end = duration.is_some_and(|d| position_ms >= d - RESUME_UNTIL_LEFT_MS);
     let keep = (position_ms >= RESUME_AFTER_MS && !near_end).then_some(position_ms);
-    ensure_row(conn, track)?;
+    ensure_row(conn, user, track)?;
     conn.execute(
-        "UPDATE user_tracks SET resume_ms = ?2, resume_at = CASE WHEN ?2 IS NULL THEN NULL ELSE ?3 END WHERE track_id = ?1",
-        params![track, keep, db::now()],
+        "UPDATE user_tracks SET resume_ms = ?2, resume_at = CASE WHEN ?2 IS NULL THEN NULL ELSE ?3 END WHERE track_id = ?1 AND user_id = ?4",
+        params![track, keep, db::now(), user],
     )?;
     Ok(keep)
 }
 
 /// Where to start a song: the place it was stopped, if it resumes.
-pub fn resume_point(conn: &Connection, track: i64) -> Result<Option<i64>> {
+pub fn resume_point(conn: &Connection, user: i64, track: i64) -> Result<Option<i64>> {
     Ok(conn
-        .query_row("SELECT resume_ms FROM user_tracks WHERE track_id = ?1", [track], |r| r.get::<_, Option<i64>>(0))
+        .query_row("SELECT resume_ms FROM user_tracks WHERE track_id = ?1 AND user_id = ?2", [track, user], |r| r.get::<_, Option<i64>>(0))
         .optional()?
         .flatten())
 }
 
-fn ensure_row(conn: &Connection, track: i64) -> rusqlite::Result<()> {
-    conn.execute("INSERT INTO user_tracks (track_id) VALUES (?1) ON CONFLICT DO NOTHING", [track])?;
+fn ensure_row(conn: &Connection, user: i64, track: i64) -> rusqlite::Result<()> {
+    conn.execute("INSERT INTO user_tracks (user_id, track_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING", [user, track])?;
     Ok(())
 }
 
 /// Rates songs 1 to 5 stars; 0 clears the rating. Returns how many changed.
-pub fn rate(conn: &Connection, tracks: &[i64], rating: u8) -> Result<usize> {
+pub fn rate(conn: &Connection, user: i64, tracks: &[i64], rating: u8) -> Result<usize> {
     anyhow::ensure!(rating <= 5, "a rating is 0 to 5 stars");
     let value = (rating > 0).then_some(rating);
     db::atomic(conn, || -> Result<usize> {
         let mut n = 0;
         for &t in tracks {
             if exists(conn, t)? {
-                ensure_row(conn, t)?;
-                n += conn.execute("UPDATE user_tracks SET rating = ?2 WHERE track_id = ?1", params![t, value])?;
+                ensure_row(conn, user, t)?;
+                n += conn.execute("UPDATE user_tracks SET rating = ?2 WHERE track_id = ?1 AND user_id = ?3", params![t, value, user])?;
             }
         }
         Ok(n)
@@ -162,17 +165,18 @@ pub fn rate(conn: &Connection, tracks: &[i64], rating: u8) -> Result<usize> {
 }
 
 /// Loves songs, or stops loving them.
-pub fn star(conn: &Connection, tracks: &[i64], on: bool) -> Result<usize> {
+pub fn star(conn: &Connection, user: i64, tracks: &[i64], on: bool) -> Result<usize> {
     let value = on.then(db::now);
     db::atomic(conn, || -> Result<usize> {
         let mut n = 0;
         for &t in tracks {
             if exists(conn, t)? {
-                ensure_row(conn, t)?;
+                ensure_row(conn, user, t)?;
                 // Loving a loved song keeps the date it was first loved.
                 n += conn.execute(
-                    "UPDATE user_tracks SET starred = CASE WHEN ?2 IS NULL THEN NULL ELSE coalesce(starred, ?2) END WHERE track_id = ?1",
-                    params![t, value],
+                    "UPDATE user_tracks SET starred = CASE WHEN ?2 IS NULL THEN NULL ELSE coalesce(starred, ?2) END
+                     WHERE track_id = ?1 AND user_id = ?3",
+                    params![t, value, user],
                 )?;
             }
         }
@@ -196,15 +200,15 @@ pub struct Stats {
 }
 
 /// One song's numbers, for the info window.
-pub fn of(conn: &Connection, track: i64) -> Result<Stats> {
+pub fn of(conn: &Connection, user: i64, track: i64) -> Result<Stats> {
     let (rating, starred, plays, skips, last_played) = conn
-        .query_row("SELECT rating, starred, plays, skips, last_played FROM user_tracks WHERE track_id = ?1", [track], |r| {
+        .query_row("SELECT rating, starred, plays, skips, last_played FROM user_tracks WHERE track_id = ?1 AND user_id = ?2", [track, user], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .optional()?
         .unwrap_or((None, None, 0, 0, None));
-    let mut stmt = conn.prepare("SELECT at, heard, counted FROM plays WHERE track_id = ?1 ORDER BY at DESC LIMIT 20")?;
-    let recent = stmt.query_map([track], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare("SELECT at, heard, counted FROM plays WHERE track_id = ?1 AND user_id = ?2 ORDER BY at DESC LIMIT 20")?;
+    let recent = stmt.query_map([track, user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
     Ok(Stats { rating, starred, plays, skips, last_played, recent })
 }
 

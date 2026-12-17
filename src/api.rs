@@ -3,7 +3,7 @@
 //! Everything but `/health` and signing in (see `account`) needs a session;
 //! anything that changes something must also come from Aoede's own page.
 
-use axum::Json;
+use axum::{Extension, Json};
 use axum::Router;
 use axum::extract::{Path, Query, State as AxState};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -13,14 +13,18 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::browse::{self, Filter};
+use crate::users::User;
 use crate::{State, art, db, info, library, playlists, stats, stream, wave};
 
 pub fn routes(state: State) -> Router<State> {
+    use crate::account::{need_admin, need_fix_library};
+    use axum::middleware::from_fn;
     Router::new()
         .route("/libraries", get(libraries))
-        .route("/libraries/{id}/waveforms", axum::routing::put(library_waveforms))
-        .route("/scan", get(scan_status).post(scan_start))
-        .route("/scan/stop", post(scan_stop))
+        .route("/libraries/{id}/waveforms", axum::routing::put(library_waveforms).layer(from_fn(need_admin)))
+        // Anyone sees a scan's progress; starting one is fixing the library.
+        .route("/scan", get(scan_status).merge(post(scan_start).layer(from_fn(need_fix_library))))
+        .route("/scan/stop", post(scan_stop).layer(from_fn(need_fix_library)))
         .route("/tracks", get(tracks))
         .route("/browse", get(columns))
         .route("/albums", get(albums))
@@ -32,10 +36,10 @@ pub fn routes(state: State) -> Router<State> {
         .route("/play/{track}", get(play))
         .route("/stream/{track}", get(stream_track))
         .route("/queue", get(queue_get).put(queue_put))
-        .route("/network", get(network))
-        .route("/network/port", post(port_try))
-        .route("/network/port/finish", post(port_finish))
-        .route("/network/port/cancel", post(port_cancel))
+        .route("/network", get(network).layer(from_fn(need_admin)))
+        .route("/network/port", post(port_try).layer(from_fn(need_admin)))
+        .route("/network/port/finish", post(port_finish).layer(from_fn(need_admin)))
+        .route("/network/port/cancel", post(port_cancel).layer(from_fn(need_admin)))
         .route("/speed", get(speed))
         .route("/queue/position", axum::routing::put(queue_position))
         .route("/plays", post(plays))
@@ -77,8 +81,8 @@ struct PlayReport {
     skipped: bool,
 }
 
-async fn plays(AxState(state): AxState<State>, Json(p): Json<PlayReport>) -> Response {
-    match stats::report(&state.db.lock(), p.track, p.play, p.heard, p.done, p.skipped) {
+async fn plays(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(p): Json<PlayReport>) -> Response {
+    match stats::report(&state.db.lock(), me.id, p.track, p.play, p.heard, p.done, p.skipped) {
         Ok(r) => Json(r).into_response(),
         Err(e) => refuse(StatusCode::NOT_FOUND, &format!("{e:#}")),
     }
@@ -90,11 +94,11 @@ struct Rating {
     rating: u8,
 }
 
-async fn rate(AxState(state): AxState<State>, Json(r): Json<Rating>) -> Response {
+async fn rate(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(r): Json<Rating>) -> Response {
     if r.rating > 5 {
         return refuse(StatusCode::BAD_REQUEST, "A rating is 0 to 5 stars.");
     }
-    match stats::rate(&state.db.lock(), &r.ids, r.rating) {
+    match stats::rate(&state.db.lock(), me.id, &r.ids, r.rating) {
         Ok(n) => Json(json!({ "changed": n })).into_response(),
         Err(e) => failed(&e),
     }
@@ -106,8 +110,8 @@ struct Star {
     on: bool,
 }
 
-async fn star(AxState(state): AxState<State>, Json(s): Json<Star>) -> Response {
-    match stats::star(&state.db.lock(), &s.ids, s.on) {
+async fn star(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(s): Json<Star>) -> Response {
+    match stats::star(&state.db.lock(), me.id, &s.ids, s.on) {
         Ok(n) => Json(json!({ "changed": n })).into_response(),
         Err(e) => failed(&e),
     }
@@ -120,8 +124,8 @@ struct Resume {
 }
 
 /// Where a long song was stopped, so it starts there next time.
-async fn resume(AxState(state): AxState<State>, Json(r): Json<Resume>) -> Response {
-    match stats::remember(&state.db.lock(), r.track, r.position_ms) {
+async fn resume(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(r): Json<Resume>) -> Response {
+    match stats::remember(&state.db.lock(), me.id, r.track, r.position_ms) {
         Ok(kept) => Json(json!({ "resume_ms": kept })).into_response(),
         Err(e) => failed(&e),
     }
@@ -134,8 +138,8 @@ async fn track_chapters(AxState(state): AxState<State>, Path(track): Path<i64>) 
     }
 }
 
-async fn track_stats(AxState(state): AxState<State>, Path(track): Path<i64>) -> Response {
-    match stats::of(&state.db.lock(), track) {
+async fn track_stats(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(track): Path<i64>) -> Response {
+    match stats::of(&state.db.lock(), me.id, track) {
         Ok(s) => Json(s).into_response(),
         Err(e) => failed(&e),
     }
@@ -213,7 +217,11 @@ struct ListQuery {
 }
 
 impl ListQuery {
-    fn filter(&self, conn: &rusqlite::Connection) -> anyhow::Result<Filter> {
+    /// `user`: who is asking; only their own playlists can be shown.
+    fn filter(&self, conn: &rusqlite::Connection, user: i64) -> anyhow::Result<Filter> {
+        if let Some(id) = self.playlist {
+            anyhow::ensure!(playlists::owner_of(conn, id)? == Some(user), "no such playlist");
+        }
         let members = self.playlist.map(|id| playlists::members(conn, id)).transpose()?;
         let list = match self.playlist {
             Some(id) => playlists::get(conn, id)?.filter(|p| p.1 == playlists::Kind::List).map(|_| id),
@@ -227,29 +235,45 @@ impl ListQuery {
             q: self.q.clone(),
             members,
             list,
+            user,
         })
     }
 }
 
-async fn tracks(AxState(state): AxState<State>, Query(q): Query<ListQuery>) -> Response {
+async fn tracks(AxState(state): AxState<State>, Extension(me): Extension<User>, Query(q): Query<ListQuery>) -> Response {
     let conn = state.db.lock();
-    match q.filter(&conn).and_then(|f| browse::tracks(&conn, &f, &q.sort, q.desc, q.offset, q.limit.unwrap_or(200))) {
+    if let Some(id) = q.playlist
+        && let Err(no) = mine(&conn, id, &me)
+    {
+        return no;
+    }
+    match q.filter(&conn, me.id).and_then(|f| browse::tracks(&conn, &f, &q.sort, q.desc, q.offset, q.limit.unwrap_or(200))) {
         Ok(page) => Json(page).into_response(),
         Err(e) => failed(&e),
     }
 }
 
-async fn columns(AxState(state): AxState<State>, Query(q): Query<ListQuery>) -> Response {
+async fn columns(AxState(state): AxState<State>, Extension(me): Extension<User>, Query(q): Query<ListQuery>) -> Response {
     let conn = state.db.lock();
-    match q.filter(&conn).and_then(|f| browse::columns(&conn, &f)) {
+    if let Some(id) = q.playlist
+        && let Err(no) = mine(&conn, id, &me)
+    {
+        return no;
+    }
+    match q.filter(&conn, me.id).and_then(|f| browse::columns(&conn, &f)) {
         Ok(c) => Json(c).into_response(),
         Err(e) => failed(&e),
     }
 }
 
-async fn albums(AxState(state): AxState<State>, Query(q): Query<ListQuery>) -> Response {
+async fn albums(AxState(state): AxState<State>, Extension(me): Extension<User>, Query(q): Query<ListQuery>) -> Response {
     let conn = state.db.lock();
-    match q.filter(&conn).and_then(|f| browse::albums(&conn, &f, &[])) {
+    if let Some(id) = q.playlist
+        && let Err(no) = mine(&conn, id, &me)
+    {
+        return no;
+    }
+    match q.filter(&conn, me.id).and_then(|f| browse::albums(&conn, &f, &[])) {
         Ok(a) => Json(a).into_response(),
         Err(e) => failed(&e),
     }
@@ -293,9 +317,14 @@ async fn art(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): Q
     }
 }
 
-async fn track_ids(AxState(state): AxState<State>, Query(q): Query<ListQuery>) -> Response {
+async fn track_ids(AxState(state): AxState<State>, Extension(me): Extension<User>, Query(q): Query<ListQuery>) -> Response {
     let conn = state.db.lock();
-    match q.filter(&conn).and_then(|f| browse::ids(&conn, &f, &q.sort, q.desc)) {
+    if let Some(id) = q.playlist
+        && let Err(no) = mine(&conn, id, &me)
+    {
+        return no;
+    }
+    match q.filter(&conn, me.id).and_then(|f| browse::ids(&conn, &f, &q.sort, q.desc)) {
         Ok(ids) => Json(ids).into_response(),
         Err(e) => failed(&e),
     }
@@ -307,9 +336,9 @@ struct IdsQuery {
     ids: String,
 }
 
-async fn tracks_by_id(AxState(state): AxState<State>, Query(q): Query<IdsQuery>) -> Response {
+async fn tracks_by_id(AxState(state): AxState<State>, Extension(me): Extension<User>, Query(q): Query<IdsQuery>) -> Response {
     let ids: Vec<i64> = q.ids.split(',').filter_map(|s| s.trim().parse().ok()).take(1000).collect();
-    match browse::by_ids(&state.db.lock(), &ids) {
+    match browse::by_ids(&state.db.lock(), me.id, &ids) {
         Ok(rows) => Json(rows).into_response(),
         Err(e) => failed(&e),
     }
@@ -318,17 +347,17 @@ async fn tracks_by_id(AxState(state): AxState<State>, Query(q): Query<IdsQuery>)
 /// What the player needs to start a track: its details, where to stream
 /// it from, and whether that stream is converted (then seeking asks for a
 /// new stream with `?start=` instead of jumping within it).
-async fn play(AxState(state): AxState<State>, Path(track): Path<i64>, Query(q): Query<StreamQuery>) -> Response {
+async fn play(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(track): Path<i64>, Query(q): Query<StreamQuery>) -> Response {
     let (row, source, chapters, resumes, resume_ms, gain) = {
         let conn = state.db.lock();
-        let (row, source) = match (browse::by_ids(&conn, &[track]), stream::locate(&conn, track)) {
+        let (row, source) = match (browse::by_ids(&conn, me.id, &[track]), stream::locate(&conn, track)) {
             (Ok(mut rows), Ok(Some(src))) if !rows.is_empty() => (rows.remove(0), src),
             (Err(e), _) | (_, Err(e)) => return failed(&e),
             _ => return StatusCode::NOT_FOUND.into_response(),
         };
         let extra = (|| -> anyhow::Result<_> {
             let resumes = stats::resumes(&conn, track)?;
-            let point = if resumes { stats::resume_point(&conn, track)? } else { None };
+            let point = if resumes { stats::resume_point(&conn, me.id, track)? } else { None };
             Ok((crate::chapters::of(&conn, track)?, resumes, point, crate::levels::of(&conn, track)?))
         })();
         match extra {
@@ -394,11 +423,11 @@ struct Place {
 /// Longest queue kept: the whole of a large library.
 const MAX_QUEUE: usize = 250_000;
 
-async fn queue_get(AxState(state): AxState<State>) -> Response {
+async fn queue_get(AxState(state): AxState<State>, Extension(me): Extension<User>) -> Response {
     let conn = state.db.lock();
     let read = || -> anyhow::Result<Queue> {
-        let tracks = db::setting(&conn, "queue.tracks")?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let place: Place = db::setting(&conn, "queue.place")?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let tracks = db::setting(&conn, &format!("queue.tracks.{}", me.id))?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let place: Place = db::setting(&conn, &format!("queue.place.{}", me.id))?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         Ok(Queue { tracks, current: place.current, position_ms: place.position_ms })
     };
     match read() {
@@ -407,15 +436,15 @@ async fn queue_get(AxState(state): AxState<State>) -> Response {
     }
 }
 
-async fn queue_put(AxState(state): AxState<State>, Json(q): Json<Queue>) -> Response {
+async fn queue_put(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(q): Json<Queue>) -> Response {
     if q.tracks.len() > MAX_QUEUE {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "error": "the queue is too long" }))).into_response();
     }
     let conn = state.db.lock();
     let write = || -> anyhow::Result<()> {
         db::atomic(&conn, || -> anyhow::Result<()> {
-            db::set_setting(&conn, "queue.tracks", &serde_json::to_string(&q.tracks)?)?;
-            db::set_setting(&conn, "queue.place", &serde_json::to_string(&Place { current: q.current, position_ms: q.position_ms })?)
+            db::set_setting(&conn, &format!("queue.tracks.{}", me.id), &serde_json::to_string(&q.tracks)?)?;
+            db::set_setting(&conn, &format!("queue.place.{}", me.id), &serde_json::to_string(&Place { current: q.current, position_ms: q.position_ms })?)
         })
     };
     match write() {
@@ -424,8 +453,8 @@ async fn queue_put(AxState(state): AxState<State>, Json(q): Json<Queue>) -> Resp
     }
 }
 
-async fn queue_position(AxState(state): AxState<State>, Json(p): Json<Place>) -> Response {
-    let saved = serde_json::to_string(&p).map_err(anyhow::Error::from).and_then(|text| db::set_setting(&state.db.lock(), "queue.place", &text));
+async fn queue_position(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(p): Json<Place>) -> Response {
+    let saved = serde_json::to_string(&p).map_err(anyhow::Error::from).and_then(|text| db::set_setting(&state.db.lock(), &format!("queue.place.{}", me.id), &text));
     match saved {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => failed(&e),
@@ -633,8 +662,18 @@ fn bad(e: &anyhow::Error) -> Response {
     refuse(StatusCode::BAD_REQUEST, &format!("{e:#}"))
 }
 
-async fn playlist_list(AxState(state): AxState<State>) -> Response {
-    match playlists::list(&state.db.lock()) {
+/// `Err` with a 404 unless playlist `id` is `me`'s: other people's
+/// playlists are not there for them at all.
+fn mine(conn: &rusqlite::Connection, id: i64, me: &User) -> Result<(), Response> {
+    match playlists::owner_of(conn, id) {
+        Ok(Some(owner)) if owner == me.id => Ok(()),
+        Ok(_) => Err(refuse(StatusCode::NOT_FOUND, "No such playlist.")),
+        Err(e) => Err(failed(&e)),
+    }
+}
+
+async fn playlist_list(AxState(state): AxState<State>, Extension(me): Extension<User>) -> Response {
+    match playlists::list(&state.db.lock(), me.id) {
         Ok(list) => Json(list).into_response(),
         Err(e) => failed(&e),
     }
@@ -651,10 +690,10 @@ struct NewPlaylist {
     tracks: Vec<i64>,
 }
 
-async fn playlist_create(AxState(state): AxState<State>, Json(n): Json<NewPlaylist>) -> Response {
+async fn playlist_create(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(n): Json<NewPlaylist>) -> Response {
     let conn = state.db.lock();
     let made = db::atomic(&conn, || -> anyhow::Result<i64> {
-        let id = playlists::create(&conn, &n.name, n.kind, n.parent, n.rules.as_ref())?;
+        let id = playlists::create(&conn, me.id, &n.name, n.kind, n.parent, n.rules.as_ref())?;
         if !n.tracks.is_empty() {
             playlists::add(&conn, id, &n.tracks, None)?;
         }
@@ -667,22 +706,30 @@ async fn playlist_create(AxState(state): AxState<State>, Json(n): Json<NewPlayli
 }
 
 /// How many songs rules would pick, or what is wrong with them.
-async fn playlist_check(AxState(state): AxState<State>, Json(rules): Json<playlists::Rules>) -> Response {
-    match playlists::check_rules(&state.db.lock(), &rules) {
+async fn playlist_check(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(rules): Json<playlists::Rules>) -> Response {
+    match playlists::check_rules(&state.db.lock(), me.id, &rules) {
         Ok(n) => Json(json!({ "count": n })).into_response(),
         Err(e) => bad(&e),
     }
 }
 
-async fn playlist_change(AxState(state): AxState<State>, Path(id): Path<i64>, Json(c): Json<playlists::Change>) -> Response {
-    match playlists::change(&state.db.lock(), id, &c) {
+async fn playlist_change(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>, Json(c): Json<playlists::Change>) -> Response {
+    let conn = state.db.lock();
+    if let Err(no) = mine(&conn, id, &me) {
+        return no;
+    }
+    match playlists::change(&conn, id, &c) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => bad(&e),
     }
 }
 
-async fn playlist_delete(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
-    match playlists::delete(&state.db.lock(), id) {
+async fn playlist_delete(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>) -> Response {
+    let conn = state.db.lock();
+    if let Err(no) = mine(&conn, id, &me) {
+        return no;
+    }
+    match playlists::delete(&conn, id) {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => refuse(StatusCode::NOT_FOUND, "No such playlist."),
         Err(e) => failed(&e),
@@ -696,22 +743,34 @@ struct Songs {
     at: Option<usize>,
 }
 
-async fn playlist_add(AxState(state): AxState<State>, Path(id): Path<i64>, Json(s): Json<Songs>) -> Response {
-    match playlists::add(&state.db.lock(), id, &s.ids, s.at) {
+async fn playlist_add(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>, Json(s): Json<Songs>) -> Response {
+    let conn = state.db.lock();
+    if let Err(no) = mine(&conn, id, &me) {
+        return no;
+    }
+    match playlists::add(&conn, id, &s.ids, s.at) {
         Ok(a) => Json(a).into_response(),
         Err(e) => bad(&e),
     }
 }
 
-async fn playlist_remove(AxState(state): AxState<State>, Path(id): Path<i64>, Json(s): Json<Songs>) -> Response {
-    match playlists::remove(&state.db.lock(), id, &s.ids) {
+async fn playlist_remove(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>, Json(s): Json<Songs>) -> Response {
+    let conn = state.db.lock();
+    if let Err(no) = mine(&conn, id, &me) {
+        return no;
+    }
+    match playlists::remove(&conn, id, &s.ids) {
         Ok(n) => Json(json!({ "removed": n })).into_response(),
         Err(e) => bad(&e),
     }
 }
 
-async fn playlist_move(AxState(state): AxState<State>, Path(id): Path<i64>, Json(s): Json<Songs>) -> Response {
-    match playlists::reorder(&state.db.lock(), id, &s.ids, s.at.unwrap_or(usize::MAX)) {
+async fn playlist_move(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>, Json(s): Json<Songs>) -> Response {
+    let conn = state.db.lock();
+    if let Err(no) = mine(&conn, id, &me) {
+        return no;
+    }
+    match playlists::reorder(&conn, id, &s.ids, s.at.unwrap_or(usize::MAX)) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => bad(&e),
     }
@@ -724,15 +783,18 @@ struct Import {
     parent: Option<i64>,
 }
 
-async fn playlist_import(AxState(state): AxState<State>, Json(i): Json<Import>) -> Response {
-    match playlists::import_m3u(&state.db.lock(), &i.name, &i.text, i.parent) {
+async fn playlist_import(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(i): Json<Import>) -> Response {
+    match playlists::import_m3u(&state.db.lock(), me.id, &i.name, &i.text, i.parent) {
         Ok(done) => (StatusCode::CREATED, Json(done)).into_response(),
         Err(e) => bad(&e),
     }
 }
 
-async fn playlist_m3u(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
+async fn playlist_m3u(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>) -> Response {
     let conn = state.db.lock();
+    if let Err(no) = mine(&conn, id, &me) {
+        return no;
+    }
     let name = match playlists::get(&conn, id) {
         Ok(Some((name, _, _))) => name,
         Ok(None) => return refuse(StatusCode::NOT_FOUND, "No such playlist."),

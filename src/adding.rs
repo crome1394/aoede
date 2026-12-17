@@ -3,7 +3,7 @@
 //! health (step 8: the report, the damage check, forgetting and trashing). Nested under `/api` with the
 //! rest, so it needs a session and Aoede's own page.
 
-use axum::Json;
+use axum::{Extension, Json};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, State as AxState};
@@ -14,23 +14,38 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::users::{Permission, User};
 use crate::{State, changes, health, inbox, library};
 
 pub fn routes() -> Router<State> {
-    Router::new()
+    use crate::account::{need_add_music, need_add_or_fix, need_admin, need_fix_library};
+    use axum::middleware::from_fn;
+    // Adding music: the inbox and plans to add its files.
+    let adding = Router::new()
         .route("/inbox", get(list).post(upload).layer(axum::extract::DefaultBodyLimit::disable()))
         .route("/inbox/place", put(place))
         .route("/inbox/remove", post(remove))
         .route("/plans", post(make_plan))
-        .route("/plans/{id}", get(plan).delete(cancel))
-        .route("/plans/{id}/apply", post(apply))
-        .route("/changes", get(history))
-        .route("/libraries/{id}/template", put(template))
+        .layer(from_fn(need_add_music));
+    // Fixing the library: the health page and plans to move files to the trash.
+    let fixing = Router::new()
         .route("/health/report", get(health_report))
         .route("/health/check", get(check_status).post(check_start))
         .route("/health/check/stop", post(check_stop))
         .route("/health/forget", post(forget))
         .route("/health/trash", post(trash))
+        .layer(from_fn(need_fix_library));
+    // Either; applying a plan checks which kind it is (see `apply`).
+    let either = Router::new()
+        .route("/plans/{id}", get(plan).delete(cancel))
+        .route("/plans/{id}/apply", post(apply))
+        .route("/changes", get(history))
+        .layer(from_fn(need_add_or_fix));
+    Router::new()
+        .merge(adding)
+        .merge(fixing)
+        .merge(either)
+        .route("/libraries/{id}/template", put(template).layer(from_fn(need_admin)))
 }
 
 fn refuse(status: StatusCode, message: &str) -> Response {
@@ -180,7 +195,18 @@ async fn cancel(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response
 }
 
 /// Starts applying a plan; the page follows it with `GET /plans/{id}`.
-async fn apply(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
+/// A plan that moves files to the trash needs "fix the library"; one that
+/// only adds files needs "add music".
+async fn apply(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>) -> Response {
+    let trashes = match changes::get(&state.db.lock(), id) {
+        Ok(Some(p)) => p.steps.iter().any(|s| s.op == "trash"),
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(e) => return failed(&e),
+    };
+    let allowed = if trashes { me.may(Permission::FixLibrary) } else { me.may(Permission::AddMusic) };
+    if !allowed {
+        return refuse(StatusCode::FORBIDDEN, "You do not have permission for that. An admin can give it on the Users page.");
+    }
     match changes::claim(&state.db.lock(), id) {
         Ok(true) => {}
         Ok(false) => return refuse(StatusCode::CONFLICT, "This plan is not waiting to be applied."),

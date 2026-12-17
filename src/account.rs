@@ -1,7 +1,9 @@
-//! Signing in and out, the password, sessions and the activity log
-//! (`/api/session`, `/api/login`, `/api/setup`, `/api/account/…`), and the
-//! two checks every other API request passes: a live session, and, for
-//! anything that changes something, that it came from Aoede's own page.
+//! Signing in and out, passwords, sessions, the activity log and the
+//! people (`/api/session`, `/api/login`, `/api/setup`, `/api/account/…`,
+//! `/api/users`), and the checks every other API request passes: a live
+//! session (which tells who is asking, `Extension<User>`), the permission
+//! a route needs, and, for anything that changes something, that it came
+//! from Aoede's own page.
 
 use axum::extract::{Path, Request, State as AxState};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -14,6 +16,7 @@ use serde_json::json;
 
 use crate::auth::{self, Session};
 use crate::guard::Client;
+use crate::users::{self, Permission, User};
 use crate::{State, db};
 
 /// What may be asked without signing in.
@@ -31,6 +34,51 @@ pub fn routes() -> Router<State> {
         .route("/account/password", post(change_password))
         .route("/account/sessions/{id}", delete(end_session))
         .route("/account/sessions/others", post(end_others))
+        .route("/users", get(people).post(add_person).layer(axum::middleware::from_fn(need_admin)))
+        .route(
+            "/users/{id}",
+            axum::routing::put(change_person).delete(remove_person).layer(axum::middleware::from_fn(need_admin)),
+        )
+        .route("/users/{id}/password", post(set_person_password).layer(axum::middleware::from_fn(need_admin)))
+}
+
+// ---- Permissions -------------------------------------------------------------
+
+fn need(p: Permission, req: &Request) -> Option<Response> {
+    let allowed = req.extensions().get::<User>().is_some_and(|u| u.may(p));
+    (!allowed).then(|| refuse(StatusCode::FORBIDDEN, "You do not have permission for that. An admin can give it on the Users page."))
+}
+
+/// Route layers: only people with the permission get through.
+pub async fn need_admin(req: Request, next: Next) -> Response {
+    match need(Permission::Admin, &req) {
+        Some(no) => no,
+        None => next.run(req).await,
+    }
+}
+
+pub async fn need_add_music(req: Request, next: Next) -> Response {
+    match need(Permission::AddMusic, &req) {
+        Some(no) => no,
+        None => next.run(req).await,
+    }
+}
+
+pub async fn need_fix_library(req: Request, next: Next) -> Response {
+    match need(Permission::FixLibrary, &req) {
+        Some(no) => no,
+        None => next.run(req).await,
+    }
+}
+
+/// Adding music or fixing the library: change plans and their history
+/// serve both (a plan to move files to the trash, or to add them).
+pub async fn need_add_or_fix(req: Request, next: Next) -> Response {
+    if need(Permission::AddMusic, &req).is_none() || need(Permission::FixLibrary, &req).is_none() {
+        next.run(req).await
+    } else {
+        refuse(StatusCode::FORBIDDEN, "You do not have permission for that. An admin can give it on the Users page.")
+    }
 }
 
 fn refuse(status: StatusCode, message: &str) -> Response {
@@ -48,13 +96,20 @@ fn token(req_headers: &axum::http::HeaderMap) -> Option<String> {
 }
 
 /// Lets a request through only with a live session, which the handler can
-/// then read as an `Extension<Session>`.
+/// then read as an `Extension<Session>`, and who it is, `Extension<User>`.
 pub async fn require(AxState(state): AxState<State>, mut req: Request, next: Next) -> Response {
     let ip = req.extensions().get::<Client>().map(|c| c.ip.clone()).unwrap_or_default();
-    let found = token(req.headers()).map(|t| auth::session_for(&state.db.lock(), &t, &ip));
+    let found = token(req.headers()).map(|t| {
+        let conn = state.db.lock();
+        auth::session_for(&conn, &t, &ip).and_then(|s| match s {
+            Some(s) => Ok(users::get(&conn, s.user_id)?.map(|u| (s, u))),
+            None => Ok(None),
+        })
+    });
     match found {
-        Some(Ok(Some(s))) => {
+        Some(Ok(Some((s, u)))) => {
             req.extensions_mut().insert(s);
+            req.extensions_mut().insert(u);
             next.run(req).await
         }
         Some(Err(e)) => failed(&e),
@@ -98,14 +153,20 @@ fn signed_in(token: &str, long: bool, client: &Client) -> Response {
 
 async fn session(AxState(state): AxState<State>, Extension(client): Extension<Client>, headers: axum::http::HeaderMap) -> Response {
     let conn = state.db.lock();
-    let set = match auth::password_hash(&conn) {
-        Ok(h) => h.is_some(),
+    // Until the first admin has a password, the page offers the setup code.
+    let set = match users::first_admin(&conn) {
+        Ok(a) => a.is_some_and(|a| a.has_password),
         Err(e) => return failed(&e),
     };
     let current = token(&headers).and_then(|t| auth::session_for(&conn, &t, &client.ip).ok().flatten());
+    let me = current.as_ref().and_then(|s| users::get(&conn, s.user_id).ok().flatten());
+    // Whether anyone besides the first admin exists: then the name is asked.
+    let people = users::list(&conn).map_or(1, |l| l.len());
     Json(json!({
         "password_set": set,
-        "signed_in": current.is_some(),
+        "signed_in": me.is_some(),
+        "user": me,
+        "people": people,
         "https": client.https,
         "min_password": auth::MIN_PASSWORD,
     }))
@@ -136,6 +197,9 @@ fn check_limit(state: &State, client: &Client) -> Result<String, Response> {
 
 #[derive(Deserialize)]
 struct Login {
+    /// Who; may be left out while only one person exists.
+    #[serde(default)]
+    name: String,
     password: String,
     /// "Keep me signed in" on this device.
     #[serde(default)]
@@ -147,29 +211,48 @@ async fn login(AxState(state): AxState<State>, Extension(client): Extension<Clie
         Ok(k) => k,
         Err(res) => return res,
     };
-    let stored = match auth::password_hash(&state.db.lock()) {
-        Ok(h) => h,
+    let found = {
+        let conn = state.db.lock();
+        let who = if body.name.trim().is_empty() {
+            // No name given: fine while there is only one person.
+            users::list(&conn).map(|l| if l.len() == 1 { l.into_iter().next() } else { None })
+        } else {
+            users::by_name(&conn, &body.name)
+        };
+        who.and_then(|u| match u {
+            Some(u) => Ok(Some((users::password_hash(&conn, u.id)?, u))),
+            None => Ok(None),
+        })
+    };
+    let (stored, user) = match found {
+        Ok(Some((hash, u))) => (hash, Some(u)),
+        Ok(None) => (None, None),
         Err(e) => return failed(&e),
     };
-    let none_set = stored.is_none();
-    let hash = stored.unwrap_or_else(|| decoy_hash().to_string());
+    // A wrong name takes as long as a wrong password, and says the same.
+    let hash = stored.clone().unwrap_or_else(|| decoy_hash().to_string());
     let password = body.password;
     let ok = tokio::task::spawn_blocking(move || auth::verify_password(&password, &hash)).await.unwrap_or(false);
     let conn = state.db.lock();
-    if none_set {
+    // A new install: the first admin has no password yet (use a setup code).
+    if users::first_admin(&conn).is_ok_and(|a| a.is_some_and(|a| !a.has_password)) && stored.is_none() {
         return refuse(StatusCode::CONFLICT, "No password is set yet.");
     }
-    if !ok {
-        state.limiter.fail(&key, db::now());
-        tracing::warn!("wrong password from {}", client.ip);
-        db::log(&conn, "wrong-password", "", &client.ip, &client.agent);
-        return refuse(StatusCode::UNAUTHORIZED, "That is not the password.");
-    }
+    let user = match user {
+        Some(u) if ok && stored.is_some() => u,
+        _ => {
+            state.limiter.fail(&key, db::now());
+            tracing::warn!("wrong name or password from {}", client.ip);
+            db::log(&conn, "wrong-password", body.name.trim(), &client.ip, &client.agent);
+            let ask_name = users::list(&conn).map_or(true, |l| l.len() > 1);
+            return refuse(StatusCode::UNAUTHORIZED, if ask_name { "That name and password do not match." } else { "That is not the password." });
+        }
+    };
     state.limiter.clear(&key);
     let _ = auth::prune(&conn);
-    match auth::start_session(&conn, body.keep, &client.ip, &client.agent) {
+    match auth::start_session(&conn, user.id, body.keep, &client.ip, &client.agent) {
         Ok(token) => {
-            db::log(&conn, "signed-in", if body.keep { "kept signed in" } else { "" }, &client.ip, &client.agent);
+            db::log_as(&conn, user.id, "signed-in", if body.keep { "kept signed in" } else { "" }, &client.ip, &client.agent);
             signed_in(&token, body.keep, &client)
         }
         Err(e) => failed(&e),
@@ -211,10 +294,16 @@ async fn setup(AxState(state): AxState<State>, Extension(client): Extension<Clie
     };
     state.limiter.clear(&key);
     let conn = state.db.lock();
-    let result = auth::store_password_hash(&conn, &hash).and_then(|()| auth::start_session(&conn, body.keep, &client.ip, &client.agent));
+    // A setup code is for the first admin (see `users::first_admin`).
+    let result = users::first_admin(&conn).and_then(|admin| {
+        let admin = admin.ok_or_else(|| anyhow::anyhow!("there is no admin"))?;
+        users::set_password_hash(&conn, admin.id, &hash)?;
+        conn.execute("DELETE FROM settings WHERE key = 'auth.setup'", [])?;
+        Ok((admin.id, auth::start_session(&conn, admin.id, body.keep, &client.ip, &client.agent)?))
+    });
     match result {
-        Ok(token) => {
-            db::log(&conn, "password-set", "with a setup code", &client.ip, &client.agent);
+        Ok((admin, token)) => {
+            db::log_as(&conn, admin, "password-set", "with a setup code", &client.ip, &client.agent);
             signed_in(&token, body.keep, &client)
         }
         Err(e) => failed(&e),
@@ -226,30 +315,34 @@ async fn logout(AxState(state): AxState<State>, Extension(client): Extension<Cli
     if let Err(e) = auth::end_session(&conn, s.id) {
         return failed(&e);
     }
-    db::log(&conn, "signed-out", "", &client.ip, &client.agent);
+    db::log_as(&conn, s.user_id, "signed-out", "", &client.ip, &client.agent);
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut().insert(header::SET_COOKIE, cookie("", Some(0), client.https));
     res
 }
 
-/// Signed-in devices and the activity log, for Settings → Account.
-async fn account(AxState(state): AxState<State>, Extension(s): Extension<Session>) -> Response {
+/// Your signed-in devices and the activity log, for Settings → Account.
+/// An admin sees everyone's activity, with names; others see their own.
+async fn account(AxState(state): AxState<State>, Extension(s): Extension<Session>, Extension(me): Extension<User>) -> Response {
     let conn = state.db.lock();
-    let sessions = match auth::sessions(&conn) {
+    let sessions = match auth::sessions(&conn, me.id) {
         Ok(list) => list,
         Err(e) => return failed(&e),
     };
     let activity: rusqlite::Result<Vec<serde_json::Value>> = conn
-        .prepare("SELECT at, what, detail, ip, agent FROM activity ORDER BY id DESC LIMIT 100")
+        .prepare(
+            "SELECT a.at, a.what, a.detail, a.ip, a.agent, u.name FROM activity a LEFT JOIN users u ON u.id = a.user_id
+             WHERE ?1 OR a.user_id = ?2 ORDER BY a.id DESC LIMIT 100",
+        )
         .and_then(|mut stmt| {
-            stmt.query_map([], |r| {
+            stmt.query_map(rusqlite::params![me.admin, me.id], |r| {
                 Ok(json!({ "at": r.get::<_, i64>(0)?, "what": r.get::<_, String>(1)?, "detail": r.get::<_, String>(2)?,
-                    "ip": r.get::<_, String>(3)?, "agent": r.get::<_, String>(4)? }))
+                    "ip": r.get::<_, String>(3)?, "agent": r.get::<_, String>(4)?, "who": r.get::<_, Option<String>>(5)? }))
             })?
             .collect()
         });
     match activity {
-        Ok(activity) => Json(json!({ "current": s.id, "sessions": sessions, "activity": activity })).into_response(),
+        Ok(activity) => Json(json!({ "current": s.id, "user": me, "sessions": sessions, "activity": activity })).into_response(),
         Err(e) => failed(&e.into()),
     }
 }
@@ -274,7 +367,7 @@ async fn change_password(
     if body.new.chars().count() < auth::MIN_PASSWORD {
         return refuse(StatusCode::BAD_REQUEST, &format!("Use at least {} characters.", auth::MIN_PASSWORD));
     }
-    let hash = match auth::password_hash(&state.db.lock()) {
+    let hash = match users::password_hash(&state.db.lock(), s.user_id) {
         Ok(Some(h)) => h,
         Ok(None) => return refuse(StatusCode::CONFLICT, "No password is set yet."),
         Err(e) => return failed(&e),
@@ -286,16 +379,16 @@ async fn change_password(
         Ok(Some(Err(e))) => return failed(&e),
         Ok(None) => {
             state.limiter.fail(&key, db::now());
-            db::log(&state.db.lock(), "wrong-password", "changing the password", &client.ip, &client.agent);
+            db::log_as(&state.db.lock(), s.user_id, "wrong-password", "changing the password", &client.ip, &client.agent);
             return refuse(StatusCode::UNAUTHORIZED, "The current password is not right.");
         }
         Err(e) => return failed(&anyhow::anyhow!(e)),
     };
     state.limiter.clear(&key);
     let conn = state.db.lock();
-    match auth::store_password_hash(&conn, &new_hash).and_then(|()| auth::start_session(&conn, s.long, &client.ip, &client.agent)) {
+    match users::set_password_hash(&conn, s.user_id, &new_hash).and_then(|()| auth::start_session(&conn, s.user_id, s.long, &client.ip, &client.agent)) {
         Ok(token) => {
-            db::log(&conn, "password-changed", "other devices signed out", &client.ip, &client.agent);
+            db::log_as(&conn, s.user_id, "password-changed", "other devices signed out", &client.ip, &client.agent);
             signed_in(&token, s.long, &client)
         }
         Err(e) => failed(&e),
@@ -312,9 +405,11 @@ async fn end_session(
         return refuse(StatusCode::CONFLICT, "To sign this device out, use Sign out.");
     }
     let conn = state.db.lock();
-    match auth::end_session(&conn, id) {
+    // Only your own devices.
+    let yours = auth::sessions(&conn, s.user_id).map(|l| l.iter().any(|x| x.id == id));
+    match yours.and_then(|yours| if yours { auth::end_session(&conn, id) } else { Ok(false) }) {
         Ok(true) => {
-            db::log(&conn, "device-signed-out", "", &client.ip, &client.agent);
+            db::log_as(&conn, s.user_id, "device-signed-out", "", &client.ip, &client.agent);
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => refuse(StatusCode::NOT_FOUND, "That device is signed out already."),
@@ -324,11 +419,130 @@ async fn end_session(
 
 async fn end_others(AxState(state): AxState<State>, Extension(client): Extension<Client>, Extension(s): Extension<Session>) -> Response {
     let conn = state.db.lock();
-    match conn.execute("DELETE FROM sessions WHERE id != ?1", [s.id]) {
+    match conn.execute("DELETE FROM sessions WHERE id != ?1 AND user_id = ?2", [s.id, s.user_id]) {
         Ok(n) => {
-            db::log(&conn, "devices-signed-out", &format!("{n} other"), &client.ip, &client.agent);
+            db::log_as(&conn, s.user_id, "devices-signed-out", &format!("{n} other"), &client.ip, &client.agent);
             Json(json!({ "ended": n })).into_response()
         }
         Err(e) => failed(&e.into()),
+    }
+}
+
+// ---- People (admins only) ----------------------------------------------------
+
+async fn people(AxState(state): AxState<State>) -> Response {
+    match users::list(&state.db.lock()) {
+        Ok(list) => Json(json!({ "users": list })).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct NewPerson {
+    name: String,
+    password: String,
+    #[serde(default)]
+    admin: bool,
+    #[serde(default)]
+    add_music: bool,
+    #[serde(default)]
+    fix_library: bool,
+}
+
+async fn hashed(password: String) -> Result<String, Response> {
+    if password.chars().count() < auth::MIN_PASSWORD {
+        return Err(refuse(StatusCode::BAD_REQUEST, &format!("Use at least {} characters for the password.", auth::MIN_PASSWORD)));
+    }
+    match tokio::task::spawn_blocking(move || auth::hash_password(&password)).await {
+        Ok(Ok(h)) => Ok(h),
+        Ok(Err(e)) => Err(failed(&e)),
+        Err(e) => Err(failed(&anyhow::anyhow!(e))),
+    }
+}
+
+async fn add_person(
+    AxState(state): AxState<State>,
+    Extension(client): Extension<Client>,
+    Extension(me): Extension<User>,
+    Json(body): Json<NewPerson>,
+) -> Response {
+    let hash = match hashed(body.password).await {
+        Ok(h) => h,
+        Err(res) => return res,
+    };
+    let conn = state.db.lock();
+    match users::create(&conn, &body.name, Some(&hash), body.admin, body.add_music, body.fix_library) {
+        Ok(u) => {
+            db::log_as(&conn, me.id, "user-added", &u.name, &client.ip, &client.agent);
+            (StatusCode::CREATED, Json(u)).into_response()
+        }
+        Err(e) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+    }
+}
+
+async fn change_person(
+    AxState(state): AxState<State>,
+    Extension(client): Extension<Client>,
+    Extension(me): Extension<User>,
+    Path(id): Path<i64>,
+    Json(body): Json<users::Change>,
+) -> Response {
+    let conn = state.db.lock();
+    match users::change(&conn, id, &body) {
+        Ok(u) => {
+            let what = format!("{}: admin {}, add music {}, fix library {}", u.name, u.admin, u.add_music, u.fix_library);
+            db::log_as(&conn, me.id, "user-changed", &what, &client.ip, &client.agent);
+            Json(u).into_response()
+        }
+        Err(e) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+    }
+}
+
+async fn remove_person(
+    AxState(state): AxState<State>,
+    Extension(client): Extension<Client>,
+    Extension(me): Extension<User>,
+    Path(id): Path<i64>,
+) -> Response {
+    if id == me.id {
+        return refuse(StatusCode::CONFLICT, "You cannot remove yourself.");
+    }
+    let conn = state.db.lock();
+    let name = users::get(&conn, id).ok().flatten().map(|u| u.name).unwrap_or_default();
+    match users::remove(&conn, id) {
+        Ok(true) => {
+            db::log_as(&conn, me.id, "user-removed", &name, &client.ip, &client.agent);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => refuse(StatusCode::NOT_FOUND, "There is no such person."),
+        Err(e) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct PersonPassword {
+    password: String,
+}
+
+/// An admin sets someone's password (signing them out everywhere).
+async fn set_person_password(
+    AxState(state): AxState<State>,
+    Extension(client): Extension<Client>,
+    Extension(me): Extension<User>,
+    Path(id): Path<i64>,
+    Json(body): Json<PersonPassword>,
+) -> Response {
+    let hash = match hashed(body.password).await {
+        Ok(h) => h,
+        Err(res) => return res,
+    };
+    let conn = state.db.lock();
+    let name = users::get(&conn, id).ok().flatten().map(|u| u.name).unwrap_or_default();
+    match users::set_password_hash(&conn, id, &hash) {
+        Ok(()) => {
+            db::log_as(&conn, me.id, "password-set", &format!("for {name}"), &client.ip, &client.agent);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
     }
 }
