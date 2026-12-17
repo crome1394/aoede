@@ -41,6 +41,11 @@ All notable changes to Aoede. The format follows
   MP3s are checked byte for byte between their tags; old rips with a cut
   short last frame, padding before the audio or lyrics with no language
   can be edited too.
+- **Look up…** in a song's info finds its album on MusicBrainz: the
+  releases that could be it, exact matches first, then song by song what
+  one would change (fill in only what is missing, by default, or replace),
+  written through an edit plan with MusicBrainz IDs. Answers are cached for
+  a week; `AOEDE_MUSICBRAINZ_URL` points at a mirror.
 - **Guessed** (G) beside Browser shows only songs whose title, artist or
   album was guessed from the file name, to fill them in one by one.
 
@@ -55,7 +60,7 @@ All notable changes to Aoede. The format follows
 - The activity log shows an admin everyone's sign-ins, with names; others
   see their own.
 - Library names are unique whatever their case.
-- Database schema 12.
+- Database schema 13.
 
 ### Fixed
 

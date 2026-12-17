@@ -259,6 +259,22 @@ made to files") writes back what the files had before.
 Plays, ratings and playlist places stay with the song. Editing tags with
 another program instead still needs a **Full scan**.
 
+### Looking an album up
+
+**Look up…** in a song's info finds its album on
+[MusicBrainz](https://musicbrainz.org): the releases that could be it, with
+year, country, label, format and tracks. Those whose tracks all match your
+songs (title and length within 3 seconds) are marked and come first.
+Choosing one shows, song by song, what it would change. Each kind of detail
+can be filled in only where your songs have none (the default), replaced,
+or left alone; the year can be the album's first or this release's. Writing
+is an edit plan like any other, with the MusicBrainz IDs added so the
+album can be found again exactly. Genres are not taken from MusicBrainz.
+
+Aoede asks MusicBrainz at most once a second and keeps its answers for a
+week, sending only the album and artist names. When MusicBrainz is busy it
+tries a few times, then says to try again in a minute.
+
 ## 5. HTTPS through a reverse proxy
 
 Put Aoede behind a proxy such as Caddy, and tell it who the proxy is:
