@@ -140,7 +140,7 @@ The main tables, so the later Subsonic API fits without changes:
 | `playlists`, `playlist_items` | Ordered tracks; folders of playlists |
 | `smart_playlists` | Rules as JSON, limit, sort, live or snapshot |
 | `inbox`, `change_plans`, `change_log` | Uploads waiting for review, planned file changes, everything Aoede ever did to a file |
-| `sessions`, `activity` | Sign-ins and the activity log (one person, so the password is a setting, not a users table) |
+| `sessions`, `activity` | Sign-ins and the activity log (planned for one person; schema 11 later added `users`, see ARCHITECTURE.md) |
 | `tracks_fts` | Full-text search over titles, artists, albums, composers |
 
 A play counts after half the track or 4 minutes, whichever is first.

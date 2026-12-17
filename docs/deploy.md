@@ -107,8 +107,8 @@ In Proxmox, also allow TCP 3050 in the container's firewall.
 ### Your password
 
 Aoede asks for a password before showing anything. The first time, it
-asks you to choose one, with a setup code that only someone on the server
-can make:
+asks you to choose one for the first person, an admin named "admin", with
+a setup code that only someone on the server can make:
 
 ```sh
 runuser -u aoede -- aoede setup-code     # works once, for a day
@@ -129,6 +129,31 @@ longer after each further miss (up to an hour).
 
 Set up HTTPS (below) before signing in from other machines: over plain
 HTTP the password crosses the network readable.
+
+### Other people
+
+Everyone in the house can have their own name and password, with their
+own playlists, ratings, plays and queue. An admin adds them in Settings →
+Users (and can rename people there, starting with "admin"), or on the
+server:
+
+```sh
+runuser -u aoede -- aoede user add Sam         # asks for a password
+runuser -u aoede -- aoede user list
+runuser -u aoede -- aoede password Sam         # a forgotten password
+```
+
+What each may do besides listening:
+
+| Permission | Allows |
+|---|---|
+| Add music | The inbox: upload, add files to a library, naming |
+| Fix the library | Scans; Library health: damage, duplicates, moving files to the trash |
+| Admin | Everything, plus people, backups and the server's port |
+
+With none, someone listens and keeps their own playlists, and nothing
+they do changes the library for anyone else. Once there is more than one
+person, signing in asks for a name.
 
 ## 4. Add your music
 

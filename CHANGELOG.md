@@ -6,6 +6,36 @@ All notable changes to Aoede. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- People: everyone in the house can have their own account (Settings →
+  Users, for admins; or `aoede user add <name>` on the server). Each has
+  their own playlists, ratings, loved songs, play counts, places in mixes
+  and queue, and sees the whole library.
+- Permissions per person: **Add music** (the inbox, naming), **Fix the
+  library** (scans, Library health: damage, duplicates, the trash) and
+  **Admin** (all of that, plus people, backups and the server's port).
+  Someone with none of them listens and keeps their own playlists; the
+  server refuses them anything that changes the whole library, and the
+  page does not show it.
+- An admin can rename someone, set a new password for them (which signs
+  them out) or remove them with their playlists and plays. The last admin
+  cannot be removed or demoted.
+- `aoede user list`, `aoede password <name>`; `AOEDE_USER=<name>` makes
+  the playlist, export and import commands act for that person.
+
+### Changed
+
+- Signing in asks for a name once there is more than one person (it is
+  remembered in the browser). The existing password and everything kept so
+  far now belong to the first person, called "admin" (rename them on the
+  Users tab).
+- Export and import cover your own ratings, plays and playlists; backups
+  (everyone's) are for admins, so for others that tab is called Export.
+- The activity log shows an admin everyone's sign-ins, with names; others
+  see their own.
+- Database schema 11.
+
 ## [0.1.0] - 2026-12-16
 
 The first release: a self-hosted music library and player for the

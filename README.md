@@ -51,7 +51,8 @@ For a real installation (Proxmox LXC, music on a NAS, systemd) see
 ## Status
 
 All ten steps of the [plan](docs/plan.md) are done: libraries are scanned, browsed,
-searched and played, behind a password; plays, ratings and loved songs
+searched and played, behind a password; everyone in the house can have
+their own account and permissions; plays, ratings and loved songs
 are kept; playlists and smart playlists organise them; long mixes show
 their chapters and carry on where you stopped; music is added by upload,
 through an inbox and a plan you approve; a health page finds damaged

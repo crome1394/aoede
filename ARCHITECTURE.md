@@ -26,8 +26,9 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `guard.rs` | Per request: allowed addresses, host names, real client address behind a proxy, security headers (CSP) |
 | `db.rs` | Opening the database, schema upgrades, the data-folder lock |
 | `api.rs` | JSON endpoints: libraries, scans, songs, playing, queue, network, plays and ratings; the session and same-site checks wrap them all |
-| `account.rs` | Signing in and out, setting the password with a setup code, devices, the activity log; the `require` (session) and `same_site` (cross-site) middleware |
-| `auth.rs` | The password (Argon2id, in `settings`), session tokens (only their SHA-256 is stored), setup codes, the wrong-guess limiter |
+| `account.rs` | Signing in and out by name, setting the first admin's password with a setup code, devices, the activity log, the people API; the `require` (session, who), `need_*` (permission) and `same_site` (cross-site) middleware |
+| `users.rs` | People: names, permissions (admin, add music, fix the library), passwords; adding, changing and removing, keeping at least one admin |
+| `auth.rs` | Passwords (Argon2id), session tokens (only their SHA-256 is stored), setup codes, the wrong-guess limiter |
 | `playlists.rs` | Plain, folder and smart playlists; rules compiled to SQL (fields are a fixed list, values only ever parameters); `members` gives any playlist as a subquery of track ids for `browse::Filter`; `.m3u` import and export |
 | `chapters.rs` | Chapters of long files: cue sheets (any FILE line naming the file, or a sheet of the same name; UTF-8 or Windows-1252) and chapters inside files via ffprobe; the scan's chapter pass |
 | `inbox.rs` | Uploads on Aoede's own disk: written to a `.part` file and renamed when whole, tags read, duplicates found; extras (cue sheets, pictures) follow their music |
@@ -62,8 +63,13 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 - A second server on the same data folder is refused (`aoede.lock`).
 - Schema 5 added `sessions`, `user_tracks` (rating, loved, plays, skips,
   last played), `plays` (every listen) and `activity` (sign-ins and other
-  account events, kept a year). There is no users table: one person uses
-  Aoede, and the password is the `auth.password` setting.
+  account events, kept a year).
+- Schema 11 added `users` (name, Argon2id password, `admin`, `add_music`,
+  `fix_library`). Each person's data carries their id: `user_tracks` is
+  keyed by (user, track), `plays.user_id`, `playlists.owner`,
+  `sessions.user_id`, `activity.user_id`, and the queue is the settings
+  `queue.tracks.<id>` and `queue.place.<id>`. Upgrading made the old
+  password and everything kept so far user 1's, named "admin".
 - Tables: `libraries`; `folders` (each folder's modified time, so a quick
   scan knows which changed, and its cover picture); `tracks` (one row per
   music file, see below).
@@ -188,7 +194,23 @@ seconds and when it moves on. `stats::report` decides: a play counts after
 half the song or 4 minutes (in a `mixes` library, 30 minutes or the end);
 moving on by hand after 2 to 20 seconds is a skip; every listen of 2
 seconds or more is kept in `plays`. Totals live in `user_tracks`, keyed by
-the track id, so they survive renames, moves and rescans.
+person and track id, so they survive renames, moves and rescans.
+
+## People
+
+Everyone sees the whole library; what they do with it is their own.
+`browse::from(user)` joins only that person's `user_tracks`, so the song
+list, sorting by rating or plays, and smart playlists (which read their
+owner's) see only theirs. A playlist is reached only by its owner: the
+handlers answer 404 for anyone else's, and a smart rule can name only the
+owner's playlists.
+
+Routes that change the whole library carry a `need_*` layer: the inbox,
+plans to add and naming templates need **add music**; scans and Library
+health need **fix the library**; applying a plan checks its kind (trash
+or add); people, backups, the network settings and waveform switches need
+**admin**. An admin may do everything. The page hides what someone may
+not use (`me.js`), but the server is what refuses.
 
 ## Listening
 
@@ -218,9 +240,11 @@ view (filters, sort, columns) is kept in `localStorage`.
 - Anything that changes something must carry `x-aoede` (another site's
   page cannot add a custom header without permission Aoede never gives)
   and, when the browser sends one, an `Origin` of this very host and port.
-- One password, Argon2id. The first one, or a replacement, needs a setup
-  code from `aoede setup-code` on the server, so nobody who merely reaches
-  a fresh install can claim it. Changing the password ends every session.
+- A name and password per person, Argon2id. The first admin's first
+  password, or a replacement, needs a setup code from `aoede setup-code`
+  on the server, so nobody who merely reaches a fresh install can claim
+  it. Changing a password ends that person's other sessions. A wrong name
+  takes as long as a wrong password and is answered the same.
 - Wrong passwords and setup codes are counted per address: five are free,
   then waits double from 30 s to an hour. Per address, not per account, so
   a stranger cannot lock you out.
