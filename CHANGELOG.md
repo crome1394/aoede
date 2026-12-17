@@ -52,6 +52,13 @@ All notable changes to Aoede. The format follows
 - Look up fills in the genre: MusicBrainz's most-voted for the release or
   its album (written as tags have them, "Pop Rock"), or another of its top
   five. Like every field, by default only where a song has none.
+- A built-in **Mixes** smart playlist: songs in a mixes library, over 20
+  minutes long, or with the genre Mixes, Mix or DJ Mix. **Unfinished** now
+  holds only the songs of Mixes you stopped part way (it did any song).
+  Rules can test a song's Library kind.
+- Settings → Playlists lists your smart playlists: Show (in the sidebar or
+  not), Edit rules…, and for built-in ones Back to the default.
+- Editing several songs lays out Track and Disc as “… of …”, as for one song.
 - Song list columns move: drag a heading onto another, or use ◂ ▸ in the
   right-click menu; "Usual order" there puts them back.
 - Libraries & scans ends with a row adding up tracks, hours, size, missing

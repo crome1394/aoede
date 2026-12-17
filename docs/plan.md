@@ -216,8 +216,10 @@ A page listing problems, each with a suggested fix that you approve:
 - Limit by number of tracks, total time or size, chosen by most played,
   least recently played, random, highest rated, and so on.
 - Live (updates as the library changes) or a snapshot.
-- Built-in starters: *Recently added*, *Top 25 most played*, *Never
-  played*, *Five stars*, *Unfinished* (mixes).
+- Built-in starters: *Recently added*, *Recently played*, *Top 25 most
+  played*, *Never played*, *Loved*, *Five stars*, *Mixes* and
+  *Unfinished* (songs of Mixes stopped part way); Settings → Playlists
+  shows, hides, edits or resets them.
 - The rule editor works with the keyboard alone.
 
 ### The interface
