@@ -204,9 +204,17 @@ struct ScanRequest {
     full: bool,
 }
 
-async fn scan_start(AxState(state): AxState<State>, Json(req): Json<ScanRequest>) -> Response {
+async fn scan_start(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(mut req): Json<ScanRequest>) -> Response {
     if state.scanner.progress.lock().running {
         return (StatusCode::CONFLICT, Json(json!({ "error": "a scan is running already" }))).into_response();
+    }
+    // "Every library": every one this person has not hidden.
+    if req.libraries.is_empty() {
+        match library::shown(&state.db.lock(), me.id) {
+            Ok(ids) if ids.is_empty() => return refuse(StatusCode::BAD_REQUEST, "Every library is hidden; show one to scan it."),
+            Ok(ids) => req.libraries = ids,
+            Err(e) => return failed(&e),
+        }
     }
     let scanner = state.scanner.clone();
     let (db_path, data) = (state.cfg.db_path(), state.cfg.data.clone());

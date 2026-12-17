@@ -62,6 +62,7 @@ export async function show() {
 function notes() {
   const out = [];
   for (const l of data.libraries) {
+    if (l.hidden) continue;
     if (!l.writable.ok) out.push(el('p', { class: 'warn', text: `${l.name}: ${l.writable.problem}` }));
     else if (l.writable.warning) out.push(el('p', { class: 'warn', text: `${l.name}: ${l.writable.warning}` }));
   }
@@ -73,7 +74,10 @@ function libraryChoice(item) {
   const s = el('select');
   s.setAttribute('aria-label', `Library for ${item.name}`);
   s.append(el('option', { value: '', text: 'Choose…' }));
-  for (const l of data.libraries) s.append(el('option', { value: String(l.id), text: l.writable.ok ? l.name : `${l.name} (read-only)` }));
+  // Hidden libraries are not offered (one already chosen stays).
+  for (const l of data.libraries.filter((x) => !x.hidden || x.id === item.library_id)) {
+    s.append(el('option', { value: String(l.id), text: l.writable.ok ? l.name : `${l.name} (read-only)` }));
+  }
   s.value = item.library_id == null ? '' : String(item.library_id);
   s.addEventListener('change', async () => {
     // A choice on a chosen row applies to every chosen row.
@@ -156,7 +160,7 @@ function say(text) {
 }
 
 function drawTemplates() {
-  const rows = data.libraries.map((l) => {
+  const rows = data.libraries.filter((l) => !l.hidden).map((l) => {
     const i = el('input', { type: 'text', value: l.template, spellcheck: false });
     i.setAttribute('aria-label', `Naming template for ${l.name}`);
     const save = el('button', { type: 'button', class: 'quiet', text: 'Save' });

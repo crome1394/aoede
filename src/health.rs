@@ -392,8 +392,8 @@ fn song(r: &rusqlite::Row) -> rusqlite::Result<Song> {
     })
 }
 
-fn songs(conn: &Connection, filter: &str, library: Option<i64>) -> Result<Vec<Song>> {
-    let mut stmt = conn.prepare(&format!("{SONG} WHERE ({filter}) AND (?1 IS NULL OR t.library_id = ?1) ORDER BY l.name, t.path"))?;
+fn songs(conn: &Connection, hidden: &[i64], filter: &str, library: Option<i64>) -> Result<Vec<Song>> {
+    let mut stmt = conn.prepare(&scope(&format!("{SONG} WHERE ({filter}) AND (?1 IS NULL OR t.library_id = ?1) ORDER BY l.name, t.path"), hidden))?;
     let rows = stmt.query_map([library], song)?.collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
@@ -426,22 +426,38 @@ fn folder_groups(conn: &Connection, sql: &str, library: Option<i64>) -> Result<V
     Ok(rows)
 }
 
-pub fn report(conn: &Connection, library: Option<i64>) -> Result<Report> {
-    let count = |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [library], |r| r.get(0))?) };
+/// A report query for every library but the `hidden` ones when none is
+/// chosen: each "?1 IS NULL OR <column> = ?1" also leaves those out (the
+/// ids are numbers, written in).
+fn scope(sql: &str, hidden: &[i64]) -> String {
+    if hidden.is_empty() {
+        return sql.to_string();
+    }
+    let list = hidden.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+    let mut out = sql.to_string();
+    for column in ["t.library_id", "o.library_id", "library_id"] {
+        out = out.replace(&format!("(?1 IS NULL OR {column} = ?1)"), &format!("((?1 IS NULL AND {column} NOT IN ({list})) OR {column} = ?1)"));
+    }
+    out
+}
+
+pub fn report(conn: &Connection, library: Option<i64>, hidden: &[i64]) -> Result<Report> {
+    let prep = |sql: &str| conn.prepare(&scope(sql, hidden));
+    let count = |sql: &str| -> Result<i64> { Ok(conn.query_row(&scope(sql, hidden), [library], |r| r.get(0))?) };
     let songs_total = count("SELECT count(*) FROM tracks WHERE status != 'missing' AND (?1 IS NULL OR library_id = ?1)")?;
     let checked = count(
         "SELECT count(*) FROM tracks t JOIN track_checks c ON c.track_id = t.id AND c.mtime = t.mtime
          WHERE t.status != 'missing' AND (?1 IS NULL OR t.library_id = ?1)",
     )?;
-    let damaged = songs(conn, "c.ok = 0 AND t.status != 'missing'", library)?;
-    let missing = songs(conn, "t.status = 'missing'", library)?;
-    let unreadable = songs(conn, "t.status = 'unreadable'", library)?;
+    let damaged = songs(conn, hidden, "c.ok = 0 AND t.status != 'missing'", library)?;
+    let missing = songs(conn, hidden, "t.status = 'missing'", library)?;
+    let unreadable = songs(conn, hidden, "t.status = 'unreadable'", library)?;
 
     // Duplicates: the same bytes; then the same artist, title and length.
     let mut duplicates = Vec::new();
     let mut seen = std::collections::HashSet::new();
     {
-        let mut stmt = conn.prepare(&format!(
+        let mut stmt = prep(&format!(
             "{SONG} WHERE t.status != 'missing' AND (?1 IS NULL OR t.library_id = ?1) AND (t.size, t.fingerprint) IN
                (SELECT size, fingerprint FROM tracks WHERE status != 'missing' AND (?1 IS NULL OR library_id = ?1)
                 GROUP BY size, fingerprint HAVING count(*) > 1)
@@ -452,7 +468,7 @@ pub fn report(conn: &Connection, library: Option<i64>) -> Result<Report> {
         while let Some(r) = q.next()? {
             rows.push((song(r)?, String::new()));
         }
-        let mut stmt = conn.prepare("SELECT fingerprint FROM tracks WHERE id = ?1")?;
+        let mut stmt = prep("SELECT fingerprint FROM tracks WHERE id = ?1")?;
         for row in &mut rows {
             row.1 = stmt.query_row([row.0.id], |r| r.get(0))?;
         }
@@ -463,7 +479,7 @@ pub fn report(conn: &Connection, library: Option<i64>) -> Result<Report> {
         }
     }
     {
-        let mut stmt = conn.prepare(&format!(
+        let mut stmt = prep(&format!(
             "{SONG} JOIN (SELECT lower(trim(artist)) AS a, lower(trim(title)) AS ti, duration_ms / 3000 AS d FROM tracks
                     WHERE status != 'missing' AND title IS NOT NULL AND artist IS NOT NULL AND (?1 IS NULL OR library_id = ?1)
                     GROUP BY 1, 2, 3 HAVING count(*) > 1) g
@@ -481,7 +497,7 @@ pub fn report(conn: &Connection, library: Option<i64>) -> Result<Report> {
     }
 
     let leftovers: Vec<Leftover> = {
-        let mut stmt = conn.prepare(
+        let mut stmt = prep(
             "SELECT o.library_id, l.name, CASE WHEN o.folder = '' THEN o.name ELSE o.folder || '/' || o.name END, o.size, o.kind
              FROM leftovers o JOIN libraries l ON l.id = o.library_id WHERE (?1 IS NULL OR o.library_id = ?1)
              ORDER BY o.kind = 'other', l.name, o.folder, o.name",
@@ -493,7 +509,7 @@ pub fn report(conn: &Connection, library: Option<i64>) -> Result<Report> {
     // One album in one folder whose songs disagree on its artist or year,
     // so players show it as several.
     let split_albums = {
-        let mut stmt = conn.prepare(
+        let mut stmt = prep(
             "SELECT l.name, t.folder, max(t.album),
                     group_concat(DISTINCT coalesce(t.album_artist, '(none)')), group_concat(DISTINCT coalesce(t.year, '(none)')),
                     count(DISTINCT coalesce(t.album_artist, '')), count(DISTINCT coalesce(t.year, 0)), count(DISTINCT coalesce(t.disc_total, 0))
@@ -520,7 +536,7 @@ pub fn report(conn: &Connection, library: Option<i64>) -> Result<Report> {
     };
 
     let spellings = {
-        let mut stmt = conn.prepare(
+        let mut stmt = prep(
             "SELECT artist, count(*) FROM tracks WHERE status != 'missing' AND artist IS NOT NULL AND (?1 IS NULL OR library_id = ?1) GROUP BY artist",
         )?;
         let mut by_key: HashMap<String, Vec<(String, i64)>> = HashMap::new();
@@ -568,7 +584,7 @@ pub fn report(conn: &Connection, library: Option<i64>) -> Result<Report> {
     // Files not where the naming template would put them (a report only).
     let off_template = {
         let libs = library::list(conn)?;
-        let mut stmt = conn.prepare(
+        let mut stmt = prep(
             "SELECT library_id, path, title, artist, album_artist, album, track_no, disc_no, disc_total, year, date, genre
              FROM tracks WHERE status = 'ok' AND (?1 IS NULL OR library_id = ?1) ORDER BY library_id, path",
         )?;

@@ -64,15 +64,16 @@ fn failed(e: &anyhow::Error) -> Response {
     refuse(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}"))
 }
 
-async fn list(AxState(state): AxState<State>) -> Response {
+async fn list(AxState(state): AxState<State>, Extension(me): Extension<User>) -> Response {
     let free = inbox::free_space(&state.cfg.data).ok();
     let conn = state.db.lock();
     let result = (|| -> anyhow::Result<_> {
+        let hidden = library::hidden(&conn, me.id)?;
         let libraries: Vec<_> = library::list(&conn)?
             .into_iter()
             .map(|l| {
                 let w = library::writable(&l);
-                json!({ "id": l.id, "name": l.name, "kind": l.kind, "template": l.template, "custom_template": l.custom_template, "writable": w })
+                json!({ "id": l.id, "name": l.name, "kind": l.kind, "template": l.template, "custom_template": l.custom_template, "writable": w, "hidden": hidden.contains(&l.id) })
             })
             .collect();
         Ok(json!({ "items": inbox::list(&conn)?, "libraries": libraries, "free_bytes": free, "max_file": inbox::MAX_FILE, "keep_free": inbox::KEEP_FREE }))
@@ -255,9 +256,15 @@ struct LibraryQuery {
 
 /// The report reads every song (most of a second on 150,000), so it runs
 /// on its own connection, off the shared one that playback uses.
-async fn health_report(AxState(state): AxState<State>, Query(q): Query<LibraryQuery>) -> Response {
+/// Libraries this person hid are left out unless one is asked for.
+async fn health_report(AxState(state): AxState<State>, Extension(me): Extension<User>, Query(q): Query<LibraryQuery>) -> Response {
     let db_path = state.cfg.db_path();
-    let made = tokio::task::spawn_blocking(move || health::report(&crate::db::open(&db_path)?, q.library)).await;
+    let made = tokio::task::spawn_blocking(move || {
+        let conn = crate::db::open(&db_path)?;
+        let hidden = crate::library::hidden(&conn, me.id)?;
+        health::report(&conn, q.library, &hidden)
+    })
+    .await;
     match made {
         Ok(Ok(r)) => Json(r).into_response(),
         Ok(Err(e)) => failed(&e),
@@ -278,7 +285,15 @@ struct CheckRequest {
     again: bool,
 }
 
-async fn check_start(AxState(state): AxState<State>, Json(req): Json<CheckRequest>) -> Response {
+async fn check_start(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(mut req): Json<CheckRequest>) -> Response {
+    // "Every library": every one this person has not hidden.
+    if req.libraries.is_empty() {
+        match crate::library::shown(&state.db.lock(), me.id) {
+            Ok(ids) if ids.is_empty() => return refuse(StatusCode::BAD_REQUEST, "Every library is hidden; show one to check it."),
+            Ok(ids) => req.libraries = ids,
+            Err(e) => return failed(&e),
+        }
+    }
     if !state.checker.claim() {
         return refuse(StatusCode::CONFLICT, "A check is running already.");
     }

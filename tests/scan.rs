@@ -885,12 +885,18 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
     checker.run(&lab.db(), &[], false);
     let progress = checker.progress.lock().clone();
     assert_eq!((progress.running, progress.error.clone()), (false, None));
-    let r = health::report(&conn, None).unwrap();
+    let r = health::report(&conn, None, &[]).unwrap();
     let damaged: Vec<&str> = r.damaged.items.iter().map(|s| s.path.as_str()).collect();
     assert!(damaged.contains(&"song-bad.mp3"), "{damaged:?}");
     assert!(damaged.contains(&"cut.flac"), "{damaged:?}");
     assert_eq!(damaged.len(), 2, "{:?}", r.damaged.items);
     assert_eq!(r.checked, r.songs);
+    // A hidden library is left out, unless asked for by itself.
+    let only: i64 = conn.query_row("SELECT id FROM libraries LIMIT 1", [], |r| r.get(0)).unwrap();
+    let without = health::report(&conn, None, &[only]).unwrap();
+    assert_eq!((without.songs, without.damaged.items.len()), (0, 0), "its songs and problems are left out");
+    let asked = health::report(&conn, Some(only), &[only]).unwrap();
+    assert_eq!(asked.damaged.items.len(), 2, "asked for by itself, it is all there");
     // The same pass measured loudness, for volume levelling.
     let one = aoede::levels::of(&conn, lab.id_of("A/1.mp3").unwrap()).unwrap();
     assert_eq!(one.source, Some("measured"));
@@ -947,7 +953,7 @@ fn library_health_finds_damage_duplicates_and_leftovers() {
     assert_eq!((s.plays, s.rating), (1, Some(5)));
     let f = aoede::browse::Filter { members: Some(playlists::members(&conn, list).unwrap()), ..Default::default() };
     assert_eq!(aoede::browse::ids(&conn, &f, "title", false).unwrap(), vec![kept]);
-    let r = health::report(&conn, None).unwrap();
+    let r = health::report(&conn, None, &[]).unwrap();
     assert_eq!(r.leftovers.items.len(), 1, "the trashed leftover is gone from the list");
     assert!(!r.duplicates.items.iter().any(|d| d.exact));
     // A rescan does not bring trashed files back (the trash is hidden).

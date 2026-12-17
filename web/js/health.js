@@ -28,7 +28,10 @@ export async function show() {
   const libs = await api('libraries').catch(() => []);
   const pick = $('health-library');
   const was = pick.value;
-  pick.replaceChildren(el('option', { value: '', text: 'All libraries' }), ...libs.map((l) => el('option', { value: String(l.id), text: l.name })));
+  // Hidden ones are left out of "All libraries", and can still be chosen.
+  const hidden = libs.filter((l) => l.hidden).length;
+  pick.replaceChildren(el('option', { value: '', text: hidden ? 'All libraries but the hidden' : 'All libraries' }),
+    ...libs.map((l) => el('option', { value: String(l.id), text: l.hidden ? `${l.name} (hidden)` : l.name })));
   pick.value = libs.some((l) => String(l.id) === was) ? was : '';
   await load();
   follow();

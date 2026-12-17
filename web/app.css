@@ -88,6 +88,7 @@ button.eye.off { color: color-mix(in srgb, var(--muted) 70%, transparent); }
 li.sel button.eye { color: inherit; }
 .eye-icon { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 td.show { text-align: center; }
+#libraries tr.hidden-lib td:not(.show):not(.actions) { color: var(--muted); }
 ul.pick:focus li.sel, ul.pick:focus-within li.sel { background: var(--accent); color: var(--on-accent); }
 ul.pick:focus li.sel .n { color: inherit; }
 

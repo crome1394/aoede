@@ -234,6 +234,7 @@ async function showLibraries() {
   const list = await api('libraries');
   $('libraries').tBodies[0].replaceChildren(...list.map((l) => {
     const tr = document.createElement('tr');
+    tr.classList.toggle('hidden-lib', !!l.hidden);
     tr.append(
       cell(l.name), cell(l.kind), cell(l.path, 'path'),
       cell(n(l.tracks), 'num'), cell((l.seconds / 3600).toFixed(1), 'num'), cell(size(l.bytes), 'num'),
@@ -248,7 +249,9 @@ async function showLibraries() {
   }));
   $('libraries').hidden = list.length === 0;
   $('empty').hidden = list.length > 0;
-  $('scan').disabled = $('full').disabled = list.length === 0;
+  $('scan').disabled = $('full').disabled = list.length === 0 || list.every((l) => l.hidden);
+  const hiddenNames = list.filter((l) => l.hidden).map((l) => l.name);
+  $('scan').title = hiddenNames.length ? `Scan the libraries you have not hidden (not ${hiddenNames.join(', ')})` : 'Look at folders that changed since the last scan';
 }
 
 function describe(p) {

@@ -622,7 +622,12 @@ function places() {
 }
 goto.setup(places);
 // A library hidden or shown again: the sidebar, and All music, change.
-document.addEventListener('aoede:libraries', () => { showSidebar(); if (state.library == null && state.playlist == null) refresh(); });
+document.addEventListener('aoede:libraries', () => {
+  showSidebar();
+  if (state.page === 'health') health.show();
+  else if (state.page === 'inbox') inbox.show();
+  else if (state.page === 'music' && state.library == null && state.playlist == null) refresh();
+});
 movable.all();
 
 document.addEventListener('keydown', (e) => {

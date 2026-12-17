@@ -244,6 +244,12 @@ pub fn hidden(conn: &Connection, user: i64) -> Result<Vec<i64>> {
         .unwrap_or_default())
 }
 
+/// The libraries someone has not hidden.
+pub fn shown(conn: &Connection, user: i64) -> Result<Vec<i64>> {
+    let hidden = hidden(conn, user)?;
+    Ok(list(conn)?.into_iter().map(|l| l.id).filter(|id| !hidden.contains(id)).collect())
+}
+
 /// Hides a library from someone's All music, or shows it again.
 pub fn set_hidden(conn: &Connection, user: i64, library: i64, hide: bool) -> Result<Vec<i64>> {
     let mut ids = hidden(conn, user)?;
