@@ -41,6 +41,8 @@ All notable changes to Aoede. The format follows
   MP3s are checked byte for byte between their tags; old rips with a cut
   short last frame, padding before the audio or lyrics with no language
   can be edited too.
+- The genre, when editing one song or several, is chosen from a list of the
+  library's genres (or "New genre…"), so the same spelling is used again.
 - Hide a library from your All music (and its search and browser) with the
   eye beside it in the sidebar or on Libraries & scans; crossed out while
   hidden. Each person's own; the library still opens on its own.
