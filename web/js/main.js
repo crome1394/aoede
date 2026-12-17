@@ -588,7 +588,7 @@ document.addEventListener('keydown', (e) => {
 libraries.setup(() => { showSidebar(); refresh(); pl.load(); });
 player.setup();
 player.setInfo((id) => info.open(id, null));
-info.setup();
+info.setup({ changed: () => { showSidebar(); pl.load(); if (state.view === 'songs') { showBrowser(); list.reload(); } else refresh(); } });
 settings.setup({ changed: () => { pl.load(); refresh(); } });
 showView();
 await Promise.all([showSidebar(), pl.load()]);

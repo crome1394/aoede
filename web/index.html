@@ -197,6 +197,7 @@
     <button type="button" role="tab" data-tab="player">Player</button>
     <button type="button" role="tab" data-tab="network">Network</button>
     <button type="button" role="tab" data-tab="account">Account</button>
+    <button type="button" role="tab" data-tab="editing" data-needs="fix_library">Editing</button>
     <button type="button" role="tab" data-tab="users" data-needs="admin">Users</button>
     <button type="button" role="tab" data-tab="backups" id="tab-backups">Backups</button>
     <button type="button" role="tab" data-tab="about">About</button>
@@ -284,6 +285,18 @@
     <div class="row"><button id="acct-others" type="button" class="quiet">Sign out every other device</button></div>
     <h3>Activity</h3>
     <ul id="acct-activity" class="activity"></ul>
+  </section>
+  <section data-panel="editing" hidden>
+    <h3>Editing details</h3>
+    <p class="muted small">Song details are edited in a song's info window (I): Edit details…
+      Each file is copied, the copy gets the new details, and it takes the original's place only
+      once its audio is checked to be exactly the same.</p>
+    <label class="check"><input id="set-keep-originals" type="checkbox"> Keep each original in the library's
+      <code>.aoede-trash</code> folder</label>
+    <p class="muted small">Kept originals stay until you delete that folder (a folder per edit, so one
+      edit at a time can go). Without them an edit can still be undone, by writing the old details
+      back. Only an admin can change this.</p>
+    <p id="set-keep-msg" class="small" aria-live="polite"></p>
   </section>
   <section data-panel="users" hidden>
     <p class="muted small">Everyone has their own playlists, ratings, loved songs, play counts and
@@ -375,7 +388,8 @@
   <div class="dialog-foot">
     <button id="info-prev" type="button" class="quiet" title="Previous song (Page Up)">‹</button>
     <button id="info-next" type="button" class="quiet" title="Next song (Page Down)">›</button>
-    <span class="muted small grow">Editing comes in a later step.</span>
+    <button id="info-edit" type="button" class="quiet" hidden title="Change the title, artist, album and more, in the file">Edit details…</button>
+    <span id="info-note" class="small grow" aria-live="polite"></span>
     <form method="dialog"><button>Close</button></form>
   </div>
 </dialog>

@@ -450,3 +450,14 @@ input.short { width: 5.5rem; }
   #np-mute, #np-volume, #np-shuffle, #np-repeat { display: none; }
   .np-controls button { min-width: 2rem; padding: .3rem .35rem; }
 }
+
+/* Editing a song's details in the info window. */
+.fields > .info-edit { grid-column: 1 / -1; }
+.info-edit .pair { gap: .4rem; align-items: center; }
+.info-edit .pair { min-width: 0; }
+.info-edit .pair input { width: 4.2rem; min-width: 0; }
+.info-edit input[type="number"] { max-width: 8rem; }
+.info-edit label.check { display: flex; gap: .4rem; align-items: center; }
+.info-edit .row.wide { gap: .6rem; margin-top: .4rem; }
+#info-note { display: inline-flex; gap: .4rem; align-items: center; }
+section[data-panel="editing"] label.check { display: flex; gap: .5rem; align-items: center; margin: .4rem 0; }

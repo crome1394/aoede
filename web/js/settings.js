@@ -233,6 +233,33 @@ function mayText(u) {
   return may.length ? `may ${may.join(' and ')}` : 'may listen and keep playlists';
 }
 
+// ---- Editing tab (whoever may fix the library; admins change it) -----------
+
+async function drawEditing() {
+  const box = $('set-keep-originals');
+  box.disabled = !who.may('admin');
+  try {
+    box.checked = (await api('settings/tags')).keep_originals;
+  } catch (e) {
+    $('set-keep-msg').textContent = e.message;
+  }
+}
+
+function setupEditing() {
+  $('set-keep-originals').addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    try {
+      await api('settings/tags', { method: 'PUT', body: JSON.stringify({ keep_originals: on }) });
+      $('set-keep-msg').className = 'small ok';
+      $('set-keep-msg').textContent = on ? '✓ Originals are kept from the next edit on.' : '✓ Originals are no longer kept.';
+    } catch (err) {
+      e.target.checked = !on;
+      $('set-keep-msg').className = 'small';
+      $('set-keep-msg').textContent = err.message;
+    }
+  });
+}
+
 // ---- Users tab (admins) ----------------------------------------------------
 
 async function drawUsers() {
@@ -468,9 +495,11 @@ export function setup(hooks = {}) {
       if (tab === 'about') drawAbout();
       if (tab === 'backups') drawBackups();
       if (tab === 'users') drawUsers();
+      if (tab === 'editing') drawEditing();
     },
   });
   $('users-add').addEventListener('submit', addUser);
+  setupEditing();
   // Without backups, that tab holds only your own export.
   if (!who.may('admin')) $('tab-backups').textContent = 'Export';
   $('acct-signout').addEventListener('click', signOut);

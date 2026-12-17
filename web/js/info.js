@@ -1,8 +1,11 @@
 // The info window (I): a song's tags, picture, sort names and file, laid
-// out like iTunes' "Get Info". The fields are form fields, ready for
-// editing in a later step; for now they can be read and copied.
+// out like iTunes' "Get Info". Someone who may fix the library can edit
+// the details: the change is shown as a plan and written into the file
+// (and, if asked, every song of its album) only when approved.
 
-import { api, duration, el } from './api.js';
+import { api, count, duration, el, query } from './api.js';
+import * as who from './me.js';
+import { runPlan, undoEdit } from './inbox.js';
 import { tabs } from './tabs.js';
 import * as marks from './marks.js';
 import * as player from './player.js';
@@ -11,6 +14,8 @@ const $ = (id) => document.getElementById(id);
 let nav = null;  // { step(+1|-1) → id or null }
 let showing = null;
 let generation = 0;
+let track = null; // the stored details of the song shown
+let hooks = { changed: () => {} };
 
 const date = (secs) => (secs ? new Date(secs * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const kb = (bytes) => {
@@ -135,6 +140,126 @@ function file(t, f) {
   ];
 }
 
+// ---- Editing the details ----------------------------------------------------
+
+// The fields, in the form's order; `album`: offered for the whole album too.
+const EDITABLE = [
+  { key: 'title', label: 'Title', wide: true },
+  { key: 'artist', label: 'Artist', wide: true },
+  { key: 'album_artist', label: 'Album artist', wide: true, album: true },
+  { key: 'album', label: 'Album', wide: true, album: true },
+  { key: 'composer', label: 'Composer', wide: true },
+  { key: 'genre', label: 'Genre', album: true },
+  { key: 'year', label: 'Year', number: true, album: true },
+  { key: 'track_no', label: 'Track', number: true },
+  { key: 'track_total', label: 'of', number: true, album: true },
+  { key: 'disc_no', label: 'Disc', number: true },
+  { key: 'disc_total', label: 'of', number: true, album: true },
+  { key: 'compilation', label: 'Compilation', check: true, album: true },
+  { key: 'comment', label: 'Comment', wide: true },
+];
+
+const asText = (v) => (v == null ? '' : String(v));
+
+function editForm(t) {
+  const inputs = {};
+  const input = (f) => {
+    const i = f.check
+      ? el('input', { type: 'checkbox', checked: !!t.compilation })
+      : el('input', { type: f.number ? 'number' : 'text', value: asText(t[f.key]), spellcheck: false, min: 1, ...(f.number ? { inputMode: 'numeric' } : {}) });
+    i.dataset.field = f.key;
+    inputs[f.key] = i;
+    return i;
+  };
+  const row = (f) => el('label', { class: `field${f.wide ? ' wide' : ''}` }, el('span', { text: f.label }), input(f));
+  const pair = (a, b, label) => el('label', { class: 'field' }, el('span', { text: label }),
+    el('span', { class: 'row pair' }, input(a), el('span', { class: 'muted', text: b.album ? 'of ◆' : 'of' }), input(b)));
+  const by = Object.fromEntries(EDITABLE.map((f) => [f.key, f]));
+  const whole = el('input', { type: 'checkbox', id: 'info-whole' });
+  const wholeLabel = el('label', { class: 'check wide' }, whole, el('span', { id: 'info-whole-text', text: ' Also set the album’s details on every song of this album' }));
+  const note = el('p', { class: 'muted small wide', text: 'Fields marked ◆ are the album’s: with the box above ticked, they are set on all its songs. An empty field is taken out of the file.' });
+  const save = el('button', { type: 'submit', text: 'Save…' });
+  const cancel = el('button', { type: 'button', class: 'quiet', text: 'Cancel' });
+  const msg = el('span', { class: 'small', 'aria-live': 'polite' });
+  const form = el('form', { class: 'fields info-edit', autocomplete: 'off' },
+    row(by.title), row(by.artist), row(by.album_artist), row(by.album), row(by.composer),
+    row(by.genre), row(by.year), pair(by.track_no, by.track_total, 'Track'), pair(by.disc_no, by.disc_total, 'Disc'),
+    row(by.compilation), row(by.comment), wholeLabel, note,
+    el('div', { class: 'row wide' }, save, cancel, msg));
+  // The totals are marked beside their box (the row's label is the song's number).
+  for (const f of EDITABLE.filter((x) => x.album && !x.key.endsWith('_total'))) inputs[f.key].closest('label').querySelector('span').append(' ◆');
+  // How many songs the album has (as Aoede groups it).
+  let albumIds = [t.id];
+  if (t.group_album) {
+    api(`tracks/ids?${query({ artist: t.group_artist ?? '', album: t.group_album })}`).then((ids) => {
+      albumIds = ids.includes(t.id) ? ids : [t.id, ...ids];
+      $('info-whole-text').textContent = ` Also set the album’s details on all ${count(albumIds.length, 'song')} of “${t.group_album}”`;
+      if (albumIds.length < 2) wholeLabel.hidden = true;
+    }).catch(() => { wholeLabel.hidden = true; });
+  } else {
+    wholeLabel.hidden = true;
+  }
+  cancel.addEventListener('click', () => show(t.id));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const mine = {};
+    const album = {};
+    for (const f of EDITABLE) {
+      const i = inputs[f.key];
+      const now = f.check ? i.checked : i.value.trim();
+      const was = f.check ? !!t.compilation : asText(t[f.key]);
+      if (now === was) continue;
+      const v = f.check ? now : now === '' ? null : f.number ? Number(now) : now;
+      (f.album && whole.checked ? album : mine)[f.key] = v;
+    }
+    if (!Object.keys(mine).length && !Object.keys(album).length) {
+      msg.textContent = 'Nothing changed.';
+      return;
+    }
+    const edits = [];
+    if (Object.keys(mine).length) edits.push({ tracks: [t.id], set: mine });
+    if (Object.keys(album).length) edits.push({ tracks: albumIds, set: album });
+    const keep = await api('settings/tags').then((s) => s.keep_originals).catch(() => true);
+    runPlan(() => api('tags', { method: 'POST', body: JSON.stringify({ edits }) }), {
+      refused: 'These details cannot be written',
+      title: (k) => `Write the new details into ${count(k, 'file')}?`,
+      text: `Each file is copied and the copy gets the new details; only if its audio is exactly the same as the original’s and the details read back right does it take the original’s place. ${keep
+        ? 'The originals are kept in the library’s .aoede-trash folder until you empty it.'
+        : 'No copy of the originals is kept (Settings → Editing); Undo can still write the old details back.'}`,
+      ok: 'Write them',
+      doing: 'Writing…',
+      done: (k) => `Wrote the new details into ${count(k, 'file')}.`,
+      after: (plan) => {
+        hooks.changed();
+        show(t.id).then(() => { saved(plan); refocus(); });
+      },
+    });
+  });
+  return form;
+}
+
+/// Back into the window after the plan's own window closed (what had the
+/// focus was drawn again, so keys would go nowhere).
+function refocus() {
+  $('info').querySelector('[role="tab"][aria-selected="true"]')?.focus();
+}
+
+/// After an edit: a note in the window's foot, with Undo.
+function saved(plan) {
+  const undo = el('button', { type: 'button', class: 'quiet', text: 'Undo…' });
+  undo.addEventListener('click', () => undoEdit(plan.id, () => { hooks.changed(); if (showing != null) show(showing).then(refocus); }));
+  $('info-note').replaceChildren(`✓ Saved to ${count(plan.steps.length, 'file')}. `, undo);
+}
+
+function startEditing() {
+  if (!track) return;
+  $('info').querySelector('[role="tab"][data-tab="details"]')?.click();
+  $('info-guessed').hidden = true;
+  $('info-details').replaceChildren(editForm(track));
+  $('info-details').querySelector('input')?.focus();
+  $('info-edit').hidden = true;
+}
+
 export async function show(id) {
   if (id == null) return;
   showing = id;
@@ -157,6 +282,10 @@ export async function show(id) {
   if (mine !== generation) return;
   d.classList.remove('loading');
   const t = info.track;
+  track = t;
+  $('info-note').replaceChildren();
+  // Editing: whoever may fix the library, a song whose file is there.
+  $('info-edit').hidden = !who.may('fix_library') || t.status !== 'ok';
   const title = t.title ?? t.guess_title ?? info.file.file_name;
   $('info-title').textContent = title;
   $('info-sub').textContent = [t.artist ?? t.guess_artist, t.album ?? t.guess_album].filter(Boolean).join(' — ');
@@ -188,7 +317,9 @@ async function step(by) {
   if (id != null) show(id);
 }
 
-export function setup() {
+export function setup(h = {}) {
+  hooks = { ...hooks, ...h };
+  $('info-edit').addEventListener('click', startEditing);
   tabs($('info'), {
     initial: localStorage.getItem('aoede.info-tab'),
     onChange: (tab) => localStorage.setItem('aoede.info-tab', tab),

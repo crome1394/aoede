@@ -302,6 +302,14 @@ check("settings keeps its size across tabs", sizes.every((x) => x === sizes[0]),
 await p.evaluate(() => [...document.querySelectorAll("#set-seekbar .chip")].find((c) => c.textContent === "Plain bar")!.dispatchEvent(new MouseEvent("click")));
 check("plain seek bar", await p.$eval(".np-wave", (w) => w.classList.contains("plain")));
 await p.evaluate(() => [...document.querySelectorAll("#set-seekbar .chip")].find((c) => c.textContent === "Waveform")!.dispatchEvent(new MouseEvent("click")));
+await p.evaluate(() => (document.querySelector('#settings [data-tab="editing"]') as HTMLElement).click());
+await p.waitForFunction(() => (document.getElementById("set-keep-originals") as HTMLInputElement).checked, { timeout: 5000 }).catch(() => {});
+check("keeping originals is on to start with", await p.$eval("#set-keep-originals", (b) => (b as HTMLInputElement).checked && !(b as HTMLInputElement).disabled));
+await p.click("#set-keep-originals");
+await p.waitForFunction(() => /no longer kept/.test(document.getElementById("set-keep-msg")!.textContent!), { timeout: 5000 }).catch(() => {});
+check("an admin can switch it off", /no longer kept/.test(await text("#set-keep-msg")) && (await p.evaluate(async () => (await (await fetch("api/settings/tags")).json()).keep_originals)) === false);
+await p.click("#set-keep-originals");
+await p.waitForFunction(() => /are kept/.test(document.getElementById("set-keep-msg")!.textContent!), { timeout: 5000 }).catch(() => {});
 await p.evaluate(() => (document.querySelector('#settings [data-tab="appearance"]') as HTMLElement).click());
 await p.keyboard.press("Escape");
 
@@ -322,6 +330,42 @@ for (const tab of ["details", "artwork", "sorting", "file"]) {
   infoSizes.push(await p.$eval("#info", (d) => `${d.getBoundingClientRect().width}x${d.getBoundingClientRect().height}`));
 }
 check("info keeps its size across tabs", infoSizes.every((x) => x === infoSizes[0]), infoSizes);
+
+// Editing the details: shown as a plan, written into the file with the
+// original kept in the trash, then undone.
+const infoTitle = await text("#info-title");
+check("Edit details is offered to an admin", await p.$eval("#info-edit", (b) => !(b as HTMLElement).hidden));
+await p.click("#info-edit");
+await p.waitForSelector("#info-details form.info-edit", { timeout: 5000 });
+const setField = (key: string, value: string) => p.$eval(`#info-details [data-field="${key}"]`, (i, v) => { (i as HTMLInputElement).value = v as string; }, value);
+await setField("title", "Edited Title");
+await setField("year", "1999");
+await shot("edit-form");
+await p.click('#info-details form.info-edit button[type="submit"]');
+await p.waitForSelector("#plan[open]", { timeout: 5000 });
+await p.waitForFunction(() => document.getElementById("plan-steps")!.textContent!.includes("Edited Title"), { timeout: 5000 }).catch(() => {});
+const planned = await text("#plan-steps");
+check("the edit is shown before anything is written", planned.includes(`Title: “${infoTitle}” → “Edited Title”`) && planned.includes("Year: (none) → 1999"), planned);
+check("and says the originals are kept", /kept in the library’s \.aoede-trash/.test(await text("#plan-text")), await text("#plan-text"));
+await shot("edit-plan");
+await p.click("#plan-ok");
+await p.waitForFunction(() => /Wrote the new details into 1 file/.test(document.getElementById("plan-text")!.textContent!), { timeout: 15000 }).catch(() => {});
+check("the details are written", /Wrote the new details into 1 file/.test(await text("#plan-text")), await text("#plan-text"));
+await p.click("#plan-cancel");
+await p.waitForFunction(() => document.getElementById("info-title")!.textContent === "Edited Title", { timeout: 5000 }).catch(() => {});
+check("the info window shows the new title", (await text("#info-title")) === "Edited Title", await text("#info-title"));
+check("with Undo", /Saved to 1 file/.test(await text("#info-note")), await text("#info-note"));
+const trash = [...Deno.readDirSync(`${OUT}/music/.aoede-trash`)].map((e) => e.name);
+check("the original is kept in the trash", trash.some((n) => n.startsWith("plan-")) && Deno.statSync(`${OUT}/music/.aoede-trash/${trash.find((n) => n.startsWith("plan-"))}/Long/01.mp3`).isFile, trash);
+await shot("edit-saved");
+await p.evaluate(() => ([...document.querySelectorAll("#info-note button")].find((b) => b.textContent === "Undo…") as HTMLElement).click());
+await p.waitForFunction((t) => document.getElementById("plan-steps")!.textContent!.includes(`“Edited Title” → “${t}”`), { timeout: 5000 }, infoTitle).catch(() => {});
+check("undo shows what goes back", (await text("#plan-steps")).includes(`Title: “Edited Title” → “${infoTitle}”`), await text("#plan-steps"));
+await p.click("#plan-ok");
+await p.waitForFunction(() => /Put back the details of 1 file/.test(document.getElementById("plan-text")!.textContent!), { timeout: 15000 }).catch(() => {});
+await p.click("#plan-cancel");
+await p.waitForFunction((t) => document.getElementById("info-title")!.textContent === t, { timeout: 5000 }, infoTitle).catch(() => {});
+check("undo puts the old title back", (await text("#info-title")) === infoTitle, await text("#info-title"));
 await p.evaluate(() => (document.querySelector('#info [data-tab="file"]') as HTMLElement).click());
 await p.keyboard.press("PageDown");
 await p.waitForFunction((t) => document.getElementById("info-title")!.textContent !== t, { timeout: 5000 }, first).catch(() => {});
@@ -1025,9 +1069,10 @@ const hidden = await q.evaluate(() => ({
   health: (document.querySelector('[data-page="health"]') as HTMLElement).hidden,
   libraries: (document.querySelector('[data-page="libraries"]') as HTMLElement).hidden,
   addLibrary: (document.getElementById("lib-new") as HTMLElement).hidden,
+  editingTab: (document.querySelector('#settings [data-tab="editing"]') as HTMLElement).hidden,
   scan: document.getElementById("scan")!.offsetParent === null,
 }));
-check("a listener sees no Inbox, Library health, Scan or Add a library", hidden.inbox && hidden.health && !hidden.libraries && hidden.scan && hidden.addLibrary, hidden);
+check("a listener sees no Inbox, Library health, Scan or Add a library", hidden.inbox && hidden.health && !hidden.libraries && hidden.scan && hidden.addLibrary && hidden.editingTab, hidden);
 const refused = await q.evaluate(async () => {
   const h = { "x-aoede": "1", "content-type": "application/json" };
   return [

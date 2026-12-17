@@ -2,6 +2,7 @@
 // library and a path for each and approve a plan; only then are they copied
 // into the library. Files can be dropped anywhere on the page.
 
+import * as who from './me.js';
 import { api, query, n, count, el } from './api.js';
 import { confirmBox } from './playlists.js';
 
@@ -288,9 +289,22 @@ async function removeChosen() {
 
 const dialog = () => $('plan');
 
+const LABELS = {
+  title: 'Title', artist: 'Artist', album_artist: 'Album artist', album: 'Album', composer: 'Composer', genre: 'Genre',
+  comment: 'Comment', year: 'Year', track_no: 'Track', track_total: 'Tracks on the disc', disc_no: 'Disc', disc_total: 'Discs', compilation: 'Compilation',
+};
+const shown = (v) => (v == null ? '(none)' : v === true ? 'yes' : v === false ? 'no' : typeof v === 'string' ? `“${v}”` : String(v));
+
+/// A tag edit in words: "Year: 1998 → 1999; Genre: (none) → “Rock”".
+export function describeEdit(edit) {
+  return Object.entries(edit?.set ?? {}).map(([k, v]) => `${LABELS[k] ?? k}: ${shown(edit.before?.[k])} → ${shown(v)}`).join('; ');
+}
+
 function stepRow(s) {
   const mark = { planned: '', done: '✓', failed: '✗' }[s.status] ?? '';
-  const note = s.error ?? (s.op === 'trash' ? `to the library’s .aoede-trash folder, ${size(s.size)}` : `from “${s.name}”, ${size(s.size)}`);
+  const note = s.error ?? (s.op === 'trash' ? `to the library’s .aoede-trash folder, ${size(s.size)}`
+    : s.op === 'retag' ? describeEdit(s.edit)
+    : `from “${s.name}”, ${size(s.size)}`);
   return el('li', { class: s.status },
     el('span', { class: 'mark', text: mark }),
     el('span', {}, el('b', { text: s.library }), ' › ', s.path, el('div', { class: 'muted small', text: note })));
@@ -361,12 +375,25 @@ export async function runPlan(create, words) {
     $('plan-ok').hidden = true;
     $('plan-cancel').disabled = false;
     $('plan-cancel').textContent = 'Close';
-    words.after();
+    words.after(plan);
   };
   d.onclose = () => {
     if (!applying) api(`plans/${plan.id}`, { method: 'DELETE' }).catch(() => {});
   };
   d.showModal();
+}
+
+/// Plans writing back what a tag edit changed, for approval.
+export function undoEdit(planId, after = () => {}) {
+  runPlan(() => api(`plans/${planId}/undo`, { method: 'POST' }), {
+    refused: 'This edit cannot be undone',
+    title: (k) => `Put back the details of ${count(k, 'file')}?`,
+    text: 'Writes back what each file had before the edit, checked the same way as the edit was. Files changed since then are left alone.',
+    ok: 'Put them back',
+    doing: 'Writing…',
+    done: (k) => `Put back the details of ${count(k, 'file')}.`,
+    after: () => { hooks.changed(); after(); },
+  });
 }
 
 async function showHistory() {
@@ -376,13 +403,24 @@ async function showHistory() {
     return;
   }
   const log = await api('changes').catch(() => []);
-  const what = { add: 'Added', folder: 'Made folder', failed: 'Failed' };
-  $('inbox-log-rows').replaceChildren(...log.map((l) => el('tr', {},
-    el('td', { text: new Date(l.at * 1000).toLocaleString() }),
-    el('td', { text: what[l.op] ?? l.op }),
-    el('td', { text: l.library }),
-    el('td', { class: 'path', text: l.path }),
-    el('td', { class: 'muted small path', text: l.detail }))));
+  const what = { add: 'Added', folder: 'Made folder', failed: 'Failed', trash: 'To the trash', retag: 'Details edited' };
+  // One Undo per tag edit plan, on its newest line.
+  const offered = new Set();
+  $('inbox-log-rows').replaceChildren(...log.map((l) => {
+    const op = el('td', { text: what[l.op] ?? l.op });
+    if (l.op === 'retag' && l.plan_id != null && !offered.has(l.plan_id) && who.may('fix_library')) {
+      offered.add(l.plan_id);
+      const b = el('button', { type: 'button', class: 'quiet small', text: 'Undo…', title: 'Write back what these files had before this edit' });
+      b.addEventListener('click', () => undoEdit(l.plan_id, () => { box.hidden = true; showHistory(); }));
+      op.append(' ', b);
+    }
+    return el('tr', {},
+      el('td', { text: new Date(l.at * 1000).toLocaleString() }),
+      op,
+      el('td', { text: l.library }),
+      el('td', { class: 'path', text: l.path }),
+      el('td', { class: 'muted small path', text: l.detail }));
+  }));
   $('inbox-log-empty').hidden = log.length > 0;
   box.hidden = false;
 }
