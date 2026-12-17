@@ -56,6 +56,7 @@ done
 
 status=0
 AOEDE_URL="$URL" deno run -A tests/e2e/flows.ts "$DIR" || status=$?
+AOEDE_URL="$URL" deno run -A tests/e2e/phone.ts "$DIR" || status=$?
 chmod 755 "$DIR/sets"
 echo "Screenshots and server log: $DIR"
 exit $status

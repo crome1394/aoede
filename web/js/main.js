@@ -12,6 +12,9 @@ import * as health from './health.js';
 import * as player from './player.js';
 import * as info from './info.js';
 import * as settings from './settings.js';
+import * as touch from './touch.js';
+
+touch.setup();
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ['genre', 'artist', 'album'];

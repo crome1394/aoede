@@ -72,6 +72,8 @@ export function setVisualizer(style, place = prefs.visualPlace) {
 
 // ---- Volume levelling ----------------------------------------------------
 
+sound.setup(() => prefs.level !== 'off' || prefs.visual !== 'off');
+
 export const LEVELLING = [['auto', 'Automatic'], ['album', 'Album'], ['track', 'Song'], ['off', 'Off']];
 export const levelling = () => prefs.level;
 export function setLevelling(mode) {

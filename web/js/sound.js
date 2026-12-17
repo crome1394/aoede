@@ -17,6 +17,21 @@ const levels = new Map(); // element -> factor (1 = as it is)
 let volume = 1;
 let muted = false;
 
+let wanted = () => false;
+
+/// `want`: whether Web Audio is needed (levelling or the visualizer on).
+/// Browsers, phones above all, only start it during a tap, click or key
+/// press, and starting a song first fetches its details: by then that
+/// moment has passed. So it is started on any tap or key press, at once.
+export function setup(want) {
+  if (want) wanted = want;
+  const unlock = () => {
+    if (wanted()) connect();
+    resume();
+  };
+  for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, unlock, true);
+}
+
 /// Builds the graph, on the first play (a click or key press).
 export function connect() {
   if (ctx || connect.failed) return ctx;
@@ -44,7 +59,7 @@ export function connect() {
 }
 
 export function resume() {
-  ctx?.resume().catch(() => {});
+  if (ctx?.state === 'suspended') ctx.resume().catch(() => {});
 }
 
 export const analyser = () => analyserNode;
