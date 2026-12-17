@@ -40,6 +40,9 @@ pub struct Step {
     pub size: i64,
     pub status: String,
     pub error: Option<String>,
+    /// A tag edit: what it sets and what the file had (see `retag`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -147,7 +150,7 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<Plan>> {
         return Ok(None);
     };
     let mut stmt = conn.prepare(
-        "SELECT s.n, s.op, s.inbox_id, s.name, s.library_id, coalesce(l.name, ''), s.path, s.size, s.status, s.error
+        "SELECT s.n, s.op, s.inbox_id, s.name, s.library_id, coalesce(l.name, ''), s.path, s.size, s.status, s.error, s.edit
          FROM change_steps s LEFT JOIN libraries l ON l.id = s.library_id WHERE s.plan_id = ?1 ORDER BY s.n",
     )?;
     let steps = stmt
@@ -163,6 +166,7 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<Plan>> {
                 size: r.get(7)?,
                 status: r.get(8)?,
                 error: r.get(9)?,
+                edit: r.get::<_, Option<String>>(10)?.and_then(|e| serde_json::from_str(&e).ok()),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -179,7 +183,7 @@ pub fn claim(conn: &Connection, id: i64) -> Result<bool> {
     Ok(conn.execute("UPDATE change_plans SET status = 'applying' WHERE id = ?1 AND status = 'planned'", [id])? > 0)
 }
 
-fn sha256_of(path: &Path) -> std::io::Result<(u64, String)> {
+pub(crate) fn sha256_of(path: &Path) -> std::io::Result<(u64, String)> {
     let mut f = std::fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
@@ -394,6 +398,7 @@ pub fn apply(db_path: &Path, data: &Path, id: i64) -> Result<()> {
     let result = (|| -> Result<()> {
         let _lock = crate::scan::lock(data).map_err(|_| anyhow::anyhow!("a scan is running; apply the plan when it has finished"))?;
         let plan = get(&conn, id)?.context("no such plan")?;
+        let keep_originals = crate::retag::keep_originals(&conn)?;
         let mut touched: Vec<(i64, String)> = Vec::new();
         let mut done_uploads = Vec::new();
         let mut failure = None;
@@ -402,6 +407,27 @@ pub fn apply(db_path: &Path, data: &Path, id: i64) -> Result<()> {
                 failure = Some(format!("the library of {} was removed", step.name));
                 break;
             };
+            if step.op == "retag" {
+                let edit = step.edit.clone().unwrap_or_default();
+                match crate::retag::apply_step(&conn, &lib, &step.path, id, step.n, &edit, keep_originals) {
+                    Ok(detail) => {
+                        log(&conn, id, "retag", lib.id, &step.path, &detail)?;
+                        conn.execute("UPDATE change_steps SET status = 'done' WHERE plan_id = ?1 AND n = ?2", params![id, step.n])?;
+                        let folder = step.path.rsplit_once('/').map_or(String::new(), |(f, _)| f.to_string());
+                        if !touched.contains(&(lib.id, folder.clone())) {
+                            touched.push((lib.id, folder));
+                        }
+                    }
+                    Err(e) => {
+                        let message = format!("{e:#}");
+                        log(&conn, id, "failed", lib.id, &step.path, &message)?;
+                        conn.execute("UPDATE change_steps SET status = 'failed', error = ?3 WHERE plan_id = ?1 AND n = ?2", params![id, step.n, message])?;
+                        failure = Some(format!("{}: {message}", step.name));
+                        break;
+                    }
+                }
+                continue;
+            }
             if step.op == "trash" {
                 let (track, keep): (Option<i64>, Option<i64>) =
                     conn.query_row("SELECT track_id, keep_id FROM change_steps WHERE plan_id = ?1 AND n = ?2", params![id, step.n], |r| Ok((r.get(0)?, r.get(1)?)))?;

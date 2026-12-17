@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -125,8 +125,18 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 11 {
         conn.execute_batch(&format!("BEGIN;{SCHEMA_11}PRAGMA user_version = 11;COMMIT;"))?;
     }
+    if version < 12 {
+        conn.execute_batch(&format!("BEGIN;{SCHEMA_12}PRAGMA user_version = 12;COMMIT;"))?;
+    }
     Ok(())
 }
+
+/// Editing tags (after 0.1): a step that writes tags into a file keeps
+/// what it sets and what was there, so it can be shown and undone:
+/// `{"set": {field: value}, "before": {field: value}, "size": n, "mtime": ns}`.
+const SCHEMA_12: &str = "
+ALTER TABLE change_steps ADD COLUMN edit TEXT;
+";
 
 /// People (after 0.1): each signs in with a name and has their own plays,
 /// ratings, loved songs, places in mixes, queue and playlists. What there

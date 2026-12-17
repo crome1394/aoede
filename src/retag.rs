@@ -1,0 +1,440 @@
+//! Editing the tags in files (Get Info). Like every write into a library,
+//! through a change plan: made and shown first, then applied when you say
+//! so, one file at a time:
+//!
+//! 1. the file is copied next to itself under a hidden temporary name;
+//! 2. the new tags are written into the copy;
+//! 3. the copy's audio must be the original's, packet for packet (ffmpeg
+//!    reads both without decoding), and its tags must read back as set;
+//! 4. unless switched off (`tags.keep_originals`), the original is kept in
+//!    the library's trash: a second name for the same file (a hard link,
+//!    so nothing is copied), or a checked copy where links are not possible;
+//! 5. the copy takes the original's name in one rename.
+//!
+//! Until step 5 the original is not touched. The song keeps its identity,
+//! plays, ratings and playlist places; each step remembers what the file
+//! had, so a plan can be undone by writing that back.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+use lofty::config::{ParseOptions, WriteOptions};
+use lofty::prelude::*;
+use lofty::probe::Probe;
+use lofty::tag::{ItemKey, Tag};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Map, Value, json};
+
+use crate::changes::{self, Plan, Problem, TRASH};
+use crate::library::{self, Library};
+use crate::tags::{self, Meta};
+use crate::db;
+
+/// Fields edited as text; an empty one is taken out of the file.
+pub const TEXT: &[&str] = &["title", "artist", "album_artist", "album", "composer", "genre", "comment"];
+/// Fields edited as numbers, with the values allowed.
+pub const NUMBERS: &[(&str, i64, i64)] =
+    &[("year", 1000, 2999), ("track_no", 1, 9999), ("track_total", 1, 9999), ("disc_no", 1, 999), ("disc_total", 1, 999)];
+
+const KEEP: &str = "tags.keep_originals";
+
+/// Whether editing keeps each original in the trash (the default).
+pub fn keep_originals(conn: &Connection) -> Result<bool> {
+    Ok(db::setting(conn, KEEP)?.as_deref() != Some("0"))
+}
+
+pub fn set_keep_originals(conn: &Connection, on: bool) -> Result<()> {
+    db::set_setting(conn, KEEP, if on { "1" } else { "0" })
+}
+
+fn label(field: &str) -> &str {
+    match field {
+        "album_artist" => "Album artist",
+        "track_no" => "Track",
+        "track_total" => "Tracks on the disc",
+        "disc_no" => "Disc",
+        "disc_total" => "Discs",
+        "title" => "Title",
+        "artist" => "Artist",
+        "album" => "Album",
+        "composer" => "Composer",
+        "genre" => "Genre",
+        "comment" => "Comment",
+        "year" => "Year",
+        "compilation" => "Compilation",
+        other => other,
+    }
+}
+
+/// An edit checked and tidied: each field to its value, or null to take
+/// it out of the file.
+pub fn check(set: &Map<String, Value>) -> Result<Map<String, Value>> {
+    if set.is_empty() {
+        bail!("nothing to change");
+    }
+    let mut out = Map::new();
+    for (k, v) in set {
+        let v = if TEXT.contains(&k.as_str()) {
+            match v {
+                Value::Null => Value::Null,
+                Value::String(s) if s.trim().is_empty() => Value::Null,
+                Value::String(s) if s.trim().chars().count() > 1000 => bail!("{} is too long", label(k)),
+                Value::String(s) => json!(s.trim()),
+                _ => bail!("{} must be text", label(k)),
+            }
+        } else if let Some(&(_, lo, hi)) = NUMBERS.iter().find(|(n, ..)| n == k) {
+            let n = match v {
+                Value::Null => None,
+                Value::Number(n) => n.as_i64(),
+                Value::String(s) if s.trim().is_empty() => None,
+                Value::String(s) => Some(s.trim().parse::<i64>().map_err(|_| anyhow::anyhow!("{} must be a number", label(k)))?),
+                _ => bail!("{} must be a number", label(k)),
+            };
+            if let Some(n) = n
+                && !(lo..=hi).contains(&n)
+            {
+                bail!("{} must be from {lo} to {hi}", label(k));
+            }
+            n.map_or(Value::Null, |n| json!(n))
+        } else if k == "compilation" {
+            match v {
+                Value::Bool(b) => json!(b),
+                Value::Null => json!(false),
+                _ => bail!("Compilation is yes or no"),
+            }
+        } else {
+            bail!("{k} cannot be edited here");
+        };
+        out.insert(k.clone(), v);
+    }
+    Ok(out)
+}
+
+/// A field's value in a file's tags, in an edit's terms.
+fn value_of(m: &Meta, field: &str) -> Value {
+    match field {
+        "title" => json!(m.title),
+        "artist" => json!(m.artist),
+        "album_artist" => json!(m.album_artist),
+        "album" => json!(m.album),
+        "composer" => json!(m.composer),
+        "genre" => json!(m.genre),
+        "comment" => json!(m.comment),
+        "year" => json!(m.year),
+        "track_no" => json!(m.track_no),
+        "track_total" => json!(m.track_total),
+        "disc_no" => json!(m.disc_no),
+        "disc_total" => json!(m.disc_total),
+        "compilation" => json!(m.compilation),
+        _ => Value::Null,
+    }
+}
+
+fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.mtime() * 1_000_000_000 + meta.mtime_nsec()
+}
+
+/// Opens a file for its tags, by its content (a temporary copy has no
+/// telling name), with pictures, so saving keeps them.
+fn open_tagged(path: &Path) -> Result<lofty::file::TaggedFile> {
+    Ok(Probe::open(path)?.options(ParseOptions::new().read_cover_art(true)).guess_file_type()?.read()?)
+}
+
+/// Plans writing tags: each song with what to set in it. A song whose file
+/// has those values already is left out. Nothing is written.
+pub fn plan(conn: &Connection, edits: &[(i64, Map<String, Value>)]) -> Result<std::result::Result<Plan, Vec<Problem>>> {
+    let libraries = library::list(conn)?;
+    let mut problems = Vec::new();
+    let mut warnings = Vec::new();
+    let mut steps: Vec<(i64, String, i64, i64, Value)> = Vec::new();
+    for (track, set) in edits {
+        let set = check(set)?;
+        let row: Option<(i64, String, String)> = conn
+            .query_row("SELECT library_id, path, status FROM tracks WHERE id = ?1", [track], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        let Some((lib_id, path, status)) = row else { continue };
+        let mut say = |p: String| problems.push(Problem { inbox_id: 0, name: path.clone(), problem: p });
+        if status == "missing" {
+            say("The file is gone.".into());
+            continue;
+        }
+        let Some(lib) = libraries.iter().find(|l| l.id == lib_id) else { continue };
+        let w = library::writable(lib);
+        if !w.ok {
+            say(w.problem.unwrap_or_default());
+            continue;
+        }
+        if let Some(w) = w.warning
+            && !warnings.contains(&w)
+        {
+            warnings.push(w);
+        }
+        let full = lib.path.join(&path);
+        let Ok(fs) = std::fs::metadata(&full) else {
+            say("The file cannot be opened.".into());
+            continue;
+        };
+        if open_tagged(&full).is_err() {
+            say("Aoede cannot write tags into this kind of file (it writes MP3, FLAC, M4A, Ogg, Opus, WAV, AIFF and a few more; not WMA).".into());
+            continue;
+        }
+        let Ok(now) = tags::read(&full) else {
+            say("Its tags cannot be read.".into());
+            continue;
+        };
+        let mut changed = Map::new();
+        let mut before = Map::new();
+        for (k, v) in &set {
+            let was = value_of(&now, k);
+            if &was != v {
+                changed.insert(k.clone(), v.clone());
+                before.insert(k.clone(), was);
+            }
+        }
+        if changed.is_empty() {
+            continue;
+        }
+        let size = i64::try_from(fs.len())?;
+        let edit = json!({ "set": changed, "before": before, "size": size, "mtime": mtime_ns(&fs) });
+        steps.push((lib.id, path, size, *track, edit));
+    }
+    if !problems.is_empty() {
+        return Ok(Err(problems));
+    }
+    if steps.is_empty() {
+        bail!("the files have these details already; nothing would change");
+    }
+    let id = db::atomic(conn, || -> Result<i64> {
+        conn.execute("INSERT INTO change_plans (created, status) VALUES (?1, 'planned')", [db::now()])?;
+        let id = conn.last_insert_rowid();
+        for (n, (lib, path, size, track, edit)) in steps.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO change_steps (plan_id, n, op, name, library_id, path, size, sha256, status, track_id, edit)
+                 VALUES (?1, ?2, 'retag', ?3, ?4, ?3, ?5, '', 'planned', ?6, ?7)",
+                params![id, i64::try_from(n)?, path, lib, size, track, edit.to_string()],
+            )?;
+        }
+        Ok(id)
+    })?;
+    let mut plan = changes::get(conn, id)?.context("the plan vanished")?;
+    plan.warnings = warnings;
+    Ok(Ok(plan))
+}
+
+/// Plans undoing a plan's tag edits: what each file had, written back.
+pub fn plan_undo(conn: &Connection, plan_id: i64) -> Result<std::result::Result<Plan, Vec<Problem>>> {
+    let mut stmt =
+        conn.prepare("SELECT track_id, edit FROM change_steps WHERE plan_id = ?1 AND op = 'retag' AND status = 'done' ORDER BY n")?;
+    let rows: Vec<(Option<i64>, Option<String>)> = stmt.query_map([plan_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    let edits: Vec<(i64, Map<String, Value>)> = rows
+        .into_iter()
+        .filter_map(|(track, edit)| {
+            let before = serde_json::from_str::<Value>(&edit?).ok()?.get("before")?.as_object()?.clone();
+            Some((track?, before))
+        })
+        .collect();
+    if edits.is_empty() {
+        bail!("that plan wrote no tags");
+    }
+    plan(conn, &edits)
+}
+
+/// Sets the fields in one tag of a file (`ID3v2`, `ID3v1`, Vorbis comments…);
+/// a format that cannot hold a field just goes without it.
+fn apply_to(tag: &mut Tag, set: &Map<String, Value>) {
+    let put = |tag: &mut Tag, key: ItemKey, v: &Value| {
+        tag.remove_key(key);
+        if let Some(s) = v.as_str() {
+            tag.insert_text(key, s.to_string());
+        }
+    };
+    let number = |v: &Value| v.as_i64().and_then(|n| u32::try_from(n).ok());
+    for (k, v) in set {
+        match k.as_str() {
+            "title" => put(tag, ItemKey::TrackTitle, v),
+            "artist" => put(tag, ItemKey::TrackArtist, v),
+            "album_artist" => put(tag, ItemKey::AlbumArtist, v),
+            "album" => put(tag, ItemKey::AlbumTitle, v),
+            "composer" => put(tag, ItemKey::Composer, v),
+            "genre" => put(tag, ItemKey::Genre, v),
+            "comment" => put(tag, ItemKey::Comment, v),
+            "year" => {
+                tag.remove_key(ItemKey::Year);
+                tag.remove_key(ItemKey::RecordingDate);
+                if let Some(y) = v.as_i64()
+                    && !tag.insert_text(ItemKey::RecordingDate, y.to_string())
+                {
+                    tag.insert_text(ItemKey::Year, y.to_string());
+                }
+            }
+            "track_no" => match number(v) {
+                Some(n) => tag.set_track(n),
+                None => tag.remove_track(),
+            },
+            "track_total" => match number(v) {
+                Some(n) => tag.set_track_total(n),
+                None => tag.remove_track_total(),
+            },
+            "disc_no" => match number(v) {
+                Some(n) => tag.set_disk(n),
+                None => tag.remove_disk(),
+            },
+            "disc_total" => match number(v) {
+                Some(n) => tag.set_disk_total(n),
+                None => tag.remove_disk_total(),
+            },
+            "compilation" => {
+                tag.remove_key(ItemKey::FlagCompilation);
+                if v.as_bool() == Some(true) {
+                    tag.insert_text(ItemKey::FlagCompilation, "1".into());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Writes the fields into every tag the file has (or a new one of its
+/// format's main kind). MP3s get ID3v2.3, which every player reads.
+pub fn write(path: &Path, set: &Map<String, Value>) -> Result<()> {
+    let mut tagged = open_tagged(path)?;
+    if tagged.tags().is_empty() {
+        tagged.insert_tag(Tag::new(tagged.primary_tag_type()));
+    }
+    let kinds: Vec<_> = tagged.tags().iter().map(Tag::tag_type).collect();
+    for kind in kinds {
+        if let Some(tag) = tagged.tag_mut(kind) {
+            apply_to(tag, set);
+        }
+    }
+    tagged.save_to_path(path, WriteOptions::default().use_id3v23(true)).context("writing the tags")?;
+    Ok(())
+}
+
+/// A digest of a file's audio packets as stored (not decoded), leaving
+/// out the tags: equal for two files exactly when their audio is.
+pub fn audio_digest(path: &Path) -> Result<String> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0", "-c", "copy", "-f", "md5", "-"])
+        .output()
+        .context("running ffmpeg to check the audio")?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() || !text.starts_with("MD5=") {
+        let err = String::from_utf8_lossy(&out.stderr);
+        bail!("ffmpeg could not read the audio: {}", err.lines().next().unwrap_or("no reason given"));
+    }
+    Ok(text)
+}
+
+/// Keeps the original in the trash, under its own path: a second name
+/// for the same file where hard links work, else a copy checked byte for
+/// byte. Returns where, relative to the library.
+fn keep_original(root: &Path, rel: &str, plan: i64) -> Result<String> {
+    let to_rel = format!("{TRASH}/plan-{plan}/{rel}");
+    let to = root.join(&to_rel);
+    if to.symlink_metadata().is_ok() {
+        bail!("{to_rel} exists already");
+    }
+    std::fs::create_dir_all(to.parent().unwrap_or(root))?;
+    let from = root.join(rel);
+    if std::fs::hard_link(&from, &to).is_err() {
+        let (size, sha) = changes::sha256_of(&from)?;
+        let temp = to.with_file_name(format!(".aoede-part-keep-{plan}"));
+        changes::place_file(&from, &to, &temp, size, &sha)?;
+    }
+    Ok(to_rel)
+}
+
+fn show(v: &Value) -> String {
+    match v {
+        Value::Null => "(none)".into(),
+        Value::Bool(b) => if *b { "yes" } else { "no" }.into(),
+        Value::String(s) => format!("“{s}”"),
+        other => other.to_string(),
+    }
+}
+
+/// What an edit changes, in words: `Year: 1998 → 1999; Genre: (none) → “Rock”`.
+pub fn describe(edit: &Value) -> String {
+    let empty = Map::new();
+    let set = edit.get("set").and_then(Value::as_object).unwrap_or(&empty);
+    let before = edit.get("before").and_then(Value::as_object).unwrap_or(&empty);
+    set.iter()
+        .map(|(k, v)| format!("{}: {} → {}", label(k), show(before.get(k).unwrap_or(&Value::Null)), show(v)))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Writes one step's tags into its file, by the steps at the top. Returns
+/// what to put in the change log.
+pub fn apply_step(conn: &Connection, lib: &Library, rel: &str, plan: i64, n: i64, edit: &Value, keep: bool) -> Result<String> {
+    let set = check(edit.get("set").and_then(Value::as_object).context("the step has nothing to set")?)?;
+    let full = lib.path.join(rel);
+    let fs = std::fs::metadata(&full).with_context(|| format!("{rel} is not there any more"))?;
+    if Some(i64::try_from(fs.len())?) != edit["size"].as_i64() || Some(mtime_ns(&fs)) != edit["mtime"].as_i64() {
+        bail!("the file changed since the edit was planned; nothing was written (make the edit again)");
+    }
+    let ext = full.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let temp = full.with_file_name(format!(".aoede-part-{plan}-{n}{ext}"));
+    conn.execute("UPDATE change_steps SET temp = ?3 WHERE plan_id = ?1 AND n = ?2", params![plan, n, temp.to_string_lossy()])?;
+    let _ = std::fs::remove_file(&temp);
+    let result = (|| -> Result<String> {
+        {
+            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp).context("making the copy")?;
+            let mut input = std::fs::File::open(&full)?;
+            std::io::copy(&mut input, &mut out)?;
+            out.flush()?;
+            out.sync_all()?;
+        }
+        std::fs::set_permissions(&temp, fs.permissions())?;
+        write(&temp, &set)?;
+        std::fs::File::open(&temp)?.sync_all()?;
+        if audio_digest(&full)? != audio_digest(&temp)? {
+            bail!("the copy's audio was not the same as the original's, so the original was left as it was");
+        }
+        let back = tags::read(&temp).map_err(|e| anyhow::anyhow!("the copy's tags could not be read back ({e}); the original was left as it was"))?;
+        for (k, v) in &set {
+            let got = value_of(&back, k);
+            if &got != v {
+                bail!("{} read back as {} instead of {}; the original was left as it was", label(k), show(&got), show(v));
+            }
+        }
+        let kept = if keep { Some(keep_original(&lib.path, rel, plan)?) } else { None };
+        std::fs::rename(&temp, &full).context("putting the edited copy in place")?;
+        if let Some(dir) = full.parent()
+            && let Ok(d) = std::fs::File::open(dir)
+        {
+            let _ = d.sync_all();
+        }
+        Ok(match kept {
+            Some(k) => format!("{}; the original is kept at {k}", describe(edit)),
+            None => format!("{}; no copy of the original kept", describe(edit)),
+        })
+    })();
+    let _ = std::fs::remove_file(&temp);
+    conn.execute("UPDATE change_steps SET temp = NULL WHERE plan_id = ?1 AND n = ?2", params![plan, n])?;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_are_checked_and_tidied() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        let ok = check(&m(json!({ "title": "  New  ", "genre": "", "year": "1999", "track_no": 3, "compilation": true }))).unwrap();
+        assert_eq!(Value::Object(ok), json!({ "title": "New", "genre": null, "year": 1999, "track_no": 3, "compilation": true }));
+        assert!(check(&m(json!({ "year": 85 }))).is_err());
+        assert!(check(&m(json!({ "track_no": "three" }))).is_err());
+        assert!(check(&m(json!({ "path": "/etc/passwd" }))).is_err());
+        assert!(check(&Map::new()).is_err());
+        let d = describe(&json!({ "set": { "year": 1999, "genre": "Rock" }, "before": { "year": 1998, "genre": null } }));
+        assert_eq!(d, "Genre: (none) → “Rock”; Year: 1998 → 1999");
+    }
+}

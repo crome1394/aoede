@@ -1156,3 +1156,84 @@ fn a_library_pointed_at_another_folder_keeps_its_songs_there() {
     assert!(lab.music.join("Rock/Band/01 One.mp3").exists());
     assert!(library::get(&conn, other.id).unwrap().is_some());
 }
+
+#[test]
+fn editing_tags_writes_a_checked_copy_and_keeps_the_original() {
+    use aoede::{changes, retag, stats};
+    use serde_json::json;
+    let Some(lab) = Lab::new("retag") else { return };
+    lab.make("A/01.mp3", 440, &[("title", "One"), ("artist", "Band"), ("album", "First"), ("date", "1998"), ("genre", "Pop"), ("track", "1")]);
+    lab.make("A/02.flac", 550, &[("title", "Two"), ("artist", "Band"), ("album", "First"), ("date", "1998")]);
+    lab.make("A/03.m4a", 660, &[("title", "Three"), ("artist", "Band"), ("album", "First")]);
+    lab.make("B/04.wma", 770, &[("title", "Four")]);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Music", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let ids: Vec<i64> = ["A/01.mp3", "A/02.flac", "A/03.m4a"].iter().map(|p| lab.id_of(p).unwrap()).collect();
+    stats::rate(&conn, 1, &[ids[0]], 5).unwrap();
+    let original = std::fs::read(lab.music.join("A/01.mp3")).unwrap();
+    let sound = retag::audio_digest(&lab.music.join("A/01.mp3")).unwrap();
+    let set = |v: serde_json::Value| v.as_object().unwrap().clone();
+    let run = |plan: &changes::Plan| {
+        let conn = db::open(&lab.db()).unwrap();
+        assert!(changes::claim(&conn, plan.id).unwrap());
+        changes::apply(&lab.db(), &lab.dir, plan.id)
+    };
+
+    // A file Aoede cannot write tags into is refused when planning.
+    let wma = lab.id_of("B/04.wma").unwrap();
+    let problems = retag::plan(&conn, &[(wma, set(json!({ "title": "Vier" })))]).unwrap().unwrap_err();
+    assert!(problems[0].problem.contains("cannot write tags"), "{problems:?}");
+    // Nothing that would change: refused.
+    assert!(retag::plan(&conn, &[(ids[0], set(json!({ "title": "One" })))]).is_err());
+
+    // The album's details for all three, and a title for the first.
+    let album = set(json!({ "album": "First (Remastered)", "year": 2001, "genre": "" , "album_artist": "Band" }));
+    let mut first = album.clone();
+    first.insert("title".into(), json!("One, Again"));
+    let edits = vec![(ids[0], first), (ids[1], album.clone()), (ids[2], album)];
+    let plan = retag::plan(&conn, &edits).unwrap().unwrap();
+    assert_eq!(plan.steps.len(), 3);
+    assert_eq!(plan.steps[0].edit.as_ref().unwrap()["before"]["title"], "One");
+    assert_eq!(std::fs::read(lab.music.join("A/01.mp3")).unwrap(), original, "planning writes nothing");
+    run(&plan).unwrap();
+
+    for (id, path) in ids.iter().zip(["A/01.mp3", "A/02.flac", "A/03.m4a"]) {
+        let m = aoede::tags::read(&lab.music.join(path)).unwrap();
+        assert_eq!((m.album.as_deref(), m.year, m.genre.as_deref(), m.album_artist.as_deref()), (Some("First (Remastered)"), Some(2001), None, Some("Band")), "{path}");
+        assert_eq!(lab.id_of(path), Some(*id), "the same song");
+        assert_eq!(lab.field(*id, "album"), "First (Remastered)", "indexed straight away");
+        let kept = lab.music.join(format!(".aoede-trash/plan-{}/{path}", plan.id));
+        assert!(kept.exists(), "the original kept: {path}");
+    }
+    assert_eq!(aoede::tags::read(&lab.music.join("A/01.mp3")).unwrap().title.as_deref(), Some("One, Again"));
+    assert_eq!(std::fs::read(lab.music.join(format!(".aoede-trash/plan-{}/A/01.mp3", plan.id))).unwrap(), original, "the original, unchanged");
+    assert_eq!(retag::audio_digest(&lab.music.join("A/01.mp3")).unwrap(), sound, "the same audio");
+    let rating: i64 = conn.query_row("SELECT rating FROM user_tracks WHERE track_id = ?1", [ids[0]], |r| r.get(0)).unwrap();
+    assert_eq!(rating, 5, "its rating stays");
+    let log = changes::history(&conn, 10).unwrap();
+    assert!(log.iter().any(|l| l.op == "retag" && l.detail.contains("Title: “One” → “One, Again”") && l.detail.contains("original is kept")), "{log:?}");
+    assert!(!std::fs::read_dir(lab.music.join("A")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".aoede-part")));
+
+    // Undone: what the files had, written back.
+    let undo = retag::plan_undo(&conn, plan.id).unwrap().unwrap();
+    run(&undo).unwrap();
+    let m = aoede::tags::read(&lab.music.join("A/01.mp3")).unwrap();
+    assert_eq!((m.title.as_deref(), m.album.as_deref(), m.year, m.genre.as_deref(), m.album_artist), (Some("One"), Some("First"), Some(1998), Some("Pop"), None));
+
+    // Without keeping originals: no copy in the trash.
+    retag::set_keep_originals(&conn, false).unwrap();
+    let plan = retag::plan(&conn, &[(ids[1], set(json!({ "track_no": 2, "compilation": true })))]).unwrap().unwrap();
+    run(&plan).unwrap();
+    let m = aoede::tags::read(&lab.music.join("A/02.flac")).unwrap();
+    assert_eq!((m.track_no, m.compilation), (Some(2), true));
+    assert!(!lab.music.join(format!(".aoede-trash/plan-{}", plan.id)).exists());
+
+    // A file changed after the plan was made is not written.
+    let plan = retag::plan(&conn, &[(ids[2], set(json!({ "title": "Drei" })))]).unwrap().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    lab.make("A/03.m4a", 660, &[("title", "Three, edited elsewhere")]);
+    let err = run(&plan).unwrap_err();
+    assert!(format!("{err:#}").contains("changed since"), "{err:#}");
+    assert_eq!(aoede::tags::read(&lab.music.join("A/03.m4a")).unwrap().title.as_deref(), Some("Three, edited elsewhere"));
+}

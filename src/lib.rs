@@ -21,6 +21,7 @@ pub mod inbox;
 pub mod keeping;
 pub mod levels;
 pub mod library;
+pub mod retag;
 pub mod names;
 pub mod playlists;
 pub mod scan;

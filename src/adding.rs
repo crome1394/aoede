@@ -34,6 +34,9 @@ pub fn routes() -> Router<State> {
         .route("/health/check/stop", post(check_stop))
         .route("/health/forget", post(forget))
         .route("/health/trash", post(trash))
+        .route("/tags", post(edit_tags))
+        .route("/plans/{id}/undo", post(undo))
+        .route("/settings/tags", get(tag_settings).merge(put(tag_settings_set).layer(from_fn(crate::account::need_admin))))
         .layer(from_fn(need_fix_library));
     // Either; applying a plan checks which kind it is (see `apply`).
     let either = Router::new()
@@ -199,8 +202,9 @@ async fn cancel(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response
 /// A plan that moves files to the trash needs "fix the library"; one that
 /// only adds files needs "add music".
 async fn apply(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>) -> Response {
+    // Moving files to the trash or editing their tags is fixing the library.
     let trashes = match changes::get(&state.db.lock(), id) {
-        Ok(Some(p)) => p.steps.iter().any(|s| s.op == "trash"),
+        Ok(Some(p)) => p.steps.iter().any(|s| s.op == "trash" || s.op == "retag"),
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(e) => return failed(&e),
     };
@@ -320,5 +324,73 @@ async fn trash(AxState(state): AxState<State>, Json(t): Json<TrashRequest>) -> R
         Ok(Ok(plan)) => (StatusCode::CREATED, Json(plan)).into_response(),
         Ok(Err(problems)) => (StatusCode::CONFLICT, Json(json!({ "error": "These cannot be moved.", "problems": problems }))).into_response(),
         Err(e) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct TagEdit {
+    tracks: Vec<i64>,
+    set: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct TagEdits {
+    /// Groups of songs, each with what to set in them (one song's own
+    /// fields, and its whole album's, say); a song in more than one group
+    /// gets all of them.
+    edits: Vec<TagEdit>,
+}
+
+/// Plans writing tags into files (Get Info); nothing is written until the
+/// plan is applied.
+async fn edit_tags(AxState(state): AxState<State>, Json(t): Json<TagEdits>) -> Response {
+    let mut per_track: Vec<(i64, serde_json::Map<String, serde_json::Value>)> = Vec::new();
+    for e in t.edits {
+        for track in e.tracks.into_iter().take(5000) {
+            match per_track.iter_mut().find(|(id, _)| *id == track) {
+                Some((_, set)) => set.extend(e.set.clone()),
+                None => per_track.push((track, e.set.clone())),
+            }
+        }
+    }
+    let state2 = state.clone();
+    // Reading every file's tags over the network: off the async threads.
+    let planned = tokio::task::spawn_blocking(move || crate::retag::plan(&state2.db.lock(), &per_track)).await;
+    match planned {
+        Ok(Ok(Ok(plan))) => (StatusCode::CREATED, Json(plan)).into_response(),
+        Ok(Ok(Err(problems))) => (StatusCode::CONFLICT, Json(json!({ "error": "These cannot be edited.", "problems": problems }))).into_response(),
+        Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+        Err(e) => failed(&anyhow::anyhow!("{e}")),
+    }
+}
+
+/// Plans putting back what a tag edit changed.
+async fn undo(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response {
+    let planned = tokio::task::spawn_blocking(move || crate::retag::plan_undo(&state.db.lock(), id)).await;
+    match planned {
+        Ok(Ok(Ok(plan))) => (StatusCode::CREATED, Json(plan)).into_response(),
+        Ok(Ok(Err(problems))) => (StatusCode::CONFLICT, Json(json!({ "error": "These cannot be put back.", "problems": problems }))).into_response(),
+        Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+        Err(e) => failed(&anyhow::anyhow!("{e}")),
+    }
+}
+
+async fn tag_settings(AxState(state): AxState<State>) -> Response {
+    match crate::retag::keep_originals(&state.db.lock()) {
+        Ok(keep) => Json(json!({ "keep_originals": keep })).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct TagSettings {
+    keep_originals: bool,
+}
+
+/// Whether editing tags keeps each original in the trash (admins).
+async fn tag_settings_set(AxState(state): AxState<State>, Json(t): Json<TagSettings>) -> Response {
+    match crate::retag::set_keep_originals(&state.db.lock(), t.keep_originals) {
+        Ok(()) => Json(json!({ "keep_originals": t.keep_originals })).into_response(),
+        Err(e) => failed(&e),
     }
 }
