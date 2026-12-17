@@ -34,6 +34,7 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `names.rs` | Naming templates (`{albumartist}/[{year} - ]{album}/…`) and the rules for any path Aoede writes |
 | `changes.rs` | Change plans, the only code that writes into a library: copy beside, read back and compare SHA-256, hard-link into place (never over a file), log; recovery after a restart |
 | `adding.rs` | The API for the inbox, plans and the change log |
+| `levels.rs` | Volume levelling: a song's gain from its ReplayGain tags or its measured loudness, and its album's |
 | `health.rs` | Library health: the damage check (`Checker`, ffmpeg and `flac -t`), leftovers recorded by scans, the report, forgetting missing songs, merging a duplicate's plays into the copy kept |
 | `stats.rs` | Plays, skips, ratings and loved songs; the play rule |
 | `browse.rs` | Queries of the library view: song list (filter, sort, page), column browser, albums, search |
@@ -161,6 +162,19 @@ The report is built from the database alone (well under a second on
 plan step (`changes::trash_file`: a rename into `.aoede-trash/plan-N/`,
 never over a file); the song's row goes, after its plays, rating and
 playlist places have moved to the copy kept (`health::merge_into`).
+
+## Playback: gapless and levelling
+
+`web/js/sound.js` owns two audio elements. The player plays one and,
+20 seconds from the end, points the other at the next song in the queue
+(`prepare`); when the first ends, or Next is pressed, they swap
+(`handOver`) and the new one is already buffered. Once something has
+been played, each element runs through its own Web Audio gain (the song's
+level), then a master gain (the volume), then the analyser the visualizer
+reads. The level is `10^(dB/20)`, from the album's or the song's gain
+(`levels::of`, sent with `/play`), capped so the true peak stays under
+full scale. The damage check's ffmpeg pass also runs the `ebur128` filter,
+so measuring loudness costs no extra read of the file.
 
 ## Plays and ratings
 

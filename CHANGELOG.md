@@ -8,6 +8,14 @@ All notable changes to Aoede. The format follows
 
 ### Added
 
+- Gapless playback: 20 seconds before a song ends the next one is fetched
+  into a second audio element, which starts the moment the first ends.
+  Skipping to it with Next is instant too.
+- Volume levelling (schema 10), in Settings: Automatic (the album's level,
+  or each song's while shuffling), Album, Song, or Off. It uses the
+  song's ReplayGain tags, or else the loudness Aoede measures (EBU R128)
+  during Check for damage on Library health; it never turns a song up
+  so far that it clips. The info window shows the level used.
 - Library health (schema 9), under Manage:
   - **Check for damage** decodes every file in full (ffmpeg) in the
     background at low priority, and tests FLAC files against their own
