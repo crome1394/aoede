@@ -40,6 +40,8 @@ All notable changes to Aoede. The format follows
   MP3s are checked byte for byte between their tags; old rips with a cut
   short last frame, padding before the audio or lyrics with no language
   can be edited too.
+- **Guessed** (G) beside Browser shows only songs whose title, artist or
+  album was guessed from the file name, to fill them in one by one.
 
 ### Changed
 

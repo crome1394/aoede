@@ -245,6 +245,8 @@ read back right. MP3s get ID3v2.3 tags, which every player reads; WMA and
 a few other formats cannot be written and are refused.
 Where the file has no title, artist or album, the editor starts with the
 name Aoede guessed from the file name (slanted); saving writes it in.
+**Guessed** (G) in the toolbar lists only such songs; each one leaves the
+list once its details are saved.
 
 The original goes into the library's `.aoede-trash/plan-N` folder (`N` is
 the edit's number in "Changes made to files"). Once you are happy with an
