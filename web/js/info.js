@@ -301,7 +301,7 @@ export async function show(id) {
   $('info-note').replaceChildren();
   // Editing: whoever may fix the library, a song whose file is there.
   $('info-edit').hidden = !who.may('fix_library') || t.status !== 'ok';
-  $('info-lookup').hidden = $('info-edit').hidden || !(t.group_album || t.album);
+  $('info-lookup').hidden = $('info-edit').hidden;
   const title = t.title ?? t.guess_title ?? info.file.file_name;
   $('info-title').textContent = title;
   $('info-sub').textContent = [t.artist ?? t.guess_artist, t.album ?? t.guess_album].filter(Boolean).join(' — ');

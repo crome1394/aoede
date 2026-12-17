@@ -36,6 +36,7 @@ pub fn routes() -> Router<State> {
         .route("/health/trash", post(trash))
         .route("/tags", post(edit_tags))
         .route("/lookup/album", post(lookup_album))
+        .route("/lookup/start", get(lookup_start))
         .route("/tags/summary", post(tag_summary))
         .route("/plans/{id}/undo", post(undo))
         .route("/settings/tags", get(tag_settings).merge(put(tag_settings_set).layer(from_fn(crate::account::need_admin))))
@@ -371,6 +372,19 @@ async fn edit_tags(AxState(state): AxState<State>, Json(t): Json<TagEdits>) -> R
         Ok(Ok(Err(problems))) => (StatusCode::CONFLICT, Json(json!({ "error": "These cannot be edited.", "problems": problems }))).into_response(),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
         Err(e) => failed(&anyhow::anyhow!("{e}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct StartQuery {
+    track: i64,
+}
+
+/// Which songs a lookup from this one covers, and the names to look for.
+async fn lookup_start(AxState(state): AxState<State>, Query(q): Query<StartQuery>) -> Response {
+    match crate::lookup::start(&state.db.lock(), q.track) {
+        Ok(start) => Json(start).into_response(),
+        Err(e) => refuse(StatusCode::NOT_FOUND, &format!("{e:#}")),
     }
 }
 

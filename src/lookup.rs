@@ -140,7 +140,7 @@ pub fn songs(conn: &Connection, ids: &[i64]) -> Result<Vec<Song>> {
     let mut stmt = conn.prepare(
         "SELECT id, coalesce(title, guess_title, ''), coalesce(duration_ms, 0), track_no, disc_no,
                 title, artist, album, album_artist, year, track_total, disc_total, compilation,
-                mb_recording_id, mb_track_id, mb_album_id, mb_artist_id, mb_album_artist_id
+                mb_recording_id, mb_track_id, mb_album_id, mb_artist_id, mb_album_artist_id, path
          FROM tracks WHERE id = ?1 AND status = 'ok'",
     )?;
     let mut out = Vec::new();
@@ -160,12 +160,123 @@ pub fn songs(conn: &Connection, ids: &[i64]) -> Result<Vec<Song>> {
                 for (i, field) in crate::retag::IDS.iter().enumerate() {
                     current.insert((*field).into(), json!(r.get::<_, Option<String>>(13 + i)?));
                 }
-                Ok(Song { id: r.get(0)?, title: r.get(1)?, duration_ms: r.get(2)?, track_no: r.get(3)?, disc_no: r.get(4)?, current })
+                let path: String = r.get(18)?;
+                let tagged_title: Option<String> = r.get(5)?;
+                // Untagged: the number, disc and title from the file name.
+                let (n, disc, name) = from_name(&path);
+                let title = if tagged_title.is_some() { r.get(1)? } else { name };
+                let track_no = r.get::<_, Option<i64>>(3)?.or(n);
+                let disc_no = r.get::<_, Option<i64>>(4)?.or(disc);
+                Ok(Song { id: r.get(0)?, title, duration_ms: r.get(2)?, track_no, disc_no, current })
             })
             .optional()?;
         out.extend(song);
     }
     Ok(out)
+}
+
+/// A disc number in a name: "CD 2", "cd2", "Disc 1", "disk3".
+fn disc_in(name: &str) -> Option<i64> {
+    let lower = name.to_lowercase();
+    let bytes = lower.as_bytes();
+    for word in ["cd", "disc", "disk"] {
+        let mut from = 0;
+        while let Some(at) = lower[from..].find(word).map(|i| i + from) {
+            let before_ok = at == 0 || !bytes[at - 1].is_ascii_alphabetic();
+            let rest = lower[at + word.len()..].trim_start_matches([' ', '_', '-', '.']);
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            if before_ok && !digits.is_empty() && digits.len() <= 2 {
+                return digits.parse().ok();
+            }
+            from = at + word.len();
+        }
+    }
+    None
+}
+
+/// What a file's name tells of an untagged song: its number, its disc and
+/// its title. "(01) cd1 Tenchi.mp3" is track 1 of disc 1, "Tenchi";
+/// "03 - Song.mp3" is track 3, "Song".
+pub fn from_name(path: &str) -> (Option<i64>, Option<i64>, String) {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let folder = path.rsplit('/').nth(1).unwrap_or("");
+    let mut rest = stem.trim();
+    let mut number = None;
+    let open = rest.strip_prefix(['(', '[']).unwrap_or(rest);
+    let digits: String = open.chars().take_while(char::is_ascii_digit).collect();
+    if !digits.is_empty() && digits.len() <= 3 {
+        number = digits.parse().ok();
+        rest = open[digits.len()..].trim_start_matches([')', ']', ' ', '.', '-', '_']);
+    }
+    let mut disc = disc_in(stem);
+    // A leading "cd1" is the disc, not part of the title.
+    let lower = rest.to_lowercase();
+    for word in ["cd", "disc", "disk"] {
+        if let Some(after) = lower.strip_prefix(word) {
+            let digits: String = after.trim_start().chars().take_while(char::is_ascii_digit).collect();
+            if !digits.is_empty() {
+                disc = disc.or(digits.parse().ok());
+                let cut = rest.len() - after.trim_start().len() + digits.len();
+                rest = rest[cut..].trim_start_matches([' ', '-', '_', '.']);
+            }
+            break;
+        }
+    }
+    if disc.is_none() {
+        disc = disc_in(folder);
+    }
+    (number, disc, rest.trim().to_string())
+}
+
+/// Where a lookup starts from one song: which songs, and the names to
+/// look for.
+#[derive(Debug, Serialize)]
+pub struct Start {
+    pub tracks: Vec<i64>,
+    pub album: String,
+    pub artist: String,
+    /// Where they were found: "album" (by its name) or "folder".
+    pub by: &'static str,
+}
+
+/// The song's album, by name; or, for songs with no album, its folder (a
+/// disc folder, "CD 1", brings its sister discs, and the folder above names
+/// the album).
+pub fn start(conn: &Connection, track: i64) -> Result<Start> {
+    let (library, folder, group_album, group_artist): (i64, String, String, String) = conn
+        .query_row(
+            "SELECT library_id, folder, coalesce(group_album, ''), coalesce(group_artist, '') FROM tracks WHERE id = ?1",
+            [track],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?
+        .context("no such song")?;
+    if !group_album.is_empty() {
+        let f = crate::browse::Filter { artist: Some(group_artist.clone()), album: Some(group_album.clone()), ..Default::default() };
+        let mut tracks = crate::browse::ids(conn, &f, "album", false)?;
+        if !tracks.contains(&track) {
+            tracks.insert(0, track);
+        }
+        return Ok(Start { tracks, album: group_album, artist: group_artist, by: "album" });
+    }
+    let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
+    // "Album/CD 1": the album is the folder above.
+    let base = if parts.len() > 1 && parts.last().is_some_and(|p| disc_in(p).is_some()) { parts.len() - 1 } else { parts.len() };
+    let base_path = parts[..base].join("/");
+    let album = parts.get(base.wrapping_sub(1)).map_or(String::new(), |p| (*p).to_string());
+    // Genre/Artist/Album: the folder above the album names the artist; a
+    // top folder is a genre, not an artist.
+    let artist = if base >= 3 { parts[base - 2].to_string() } else { String::new() };
+    let slash = format!("{base_path}/");
+    let mut stmt = conn.prepare(
+        "SELECT id FROM tracks WHERE library_id = ?1 AND status = 'ok'
+           AND (folder = ?2 OR (?3 AND substr(folder, 1, length(?4)) = ?4))
+         ORDER BY path LIMIT 500",
+    )?;
+    let sisters = base < parts.len();
+    let tracks = stmt.query_map(params![library, base_path, sisters, slash], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+    Ok(Start { tracks, album, artist, by: "folder" })
 }
 
 /// A release that could be the album.
@@ -196,6 +307,8 @@ pub struct Candidate {
 #[derive(Debug, Serialize)]
 pub struct SongMatch {
     pub track: i64,
+    /// The song's title as matched (from its file name when it has none).
+    pub title: String,
     pub current: Map<String, Value>,
     /// What the release would give the song (its year: the release's own;
     /// `original_year` is offered beside it). Empty when nothing matched.
@@ -348,7 +461,7 @@ fn candidate(r: &Value, score: i64, songs: &[Song]) -> Candidate {
                 .map(|(i, _)| i)
         });
         let Some(i) = pick else {
-            matches.push(SongMatch { track: s.id, current: s.current.clone(), set: Map::new(), title_ok: false, length_diff_ms: None });
+            matches.push(SongMatch { track: s.id, title: s.title.clone(), current: s.current.clone(), set: Map::new(), title_ok: false, length_diff_ms: None });
             continue;
         };
         used[i] = true;
@@ -374,6 +487,7 @@ fn candidate(r: &Value, score: i64, songs: &[Song]) -> Candidate {
         set.retain(|_, v| !v.is_null() && v.as_str() != Some(""));
         matches.push(SongMatch {
             track: s.id,
+            title: s.title.clone(),
             current: s.current.clone(),
             set,
             title_ok: same_title(&s.title, &t.title),
@@ -473,6 +587,11 @@ mod tests {
         assert_eq!(phrase(r#"Say "hi""#), r#""Say \"hi\"""#);
         assert_eq!(encode("a b&c"), "a%20b%26c");
         assert_eq!(natural("Beatles, The"), "The Beatles");
+        assert_eq!(from_name("S/Tenchi/Tenchi CD 1/(01) cd1 Tenchi.mp3"), (Some(1), Some(1), "Tenchi".into()));
+        assert_eq!(from_name("Rock/Queen/Live/CD2/03 - Somebody to Love.flac"), (Some(3), Some(2), "Somebody to Love".into()));
+        assert_eq!(from_name("Pop/x/Untitled.mp3"), (None, None, "Untitled".into()));
+        assert_eq!(from_name("Pop/x/1999.mp3"), (None, None, "1999".into()), "four digits: a title, not a number");
+        assert_eq!(disc_in("Discovery"), None);
         assert_eq!(natural("Crosby, Stills & Nash"), "Crosby, Stills & Nash");
     }
 }

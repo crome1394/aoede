@@ -36,30 +36,36 @@ function reset() {
   yearKind = 'original';
 }
 
-/// Opens the window for the album of a song (`t`: its stored details).
+/// Opens the window for the album of a song (`t`: its stored details): the
+/// songs of its album, or of its folder when it has no album name.
 export async function open(t, done = () => {}) {
   after = done;
   reset();
   candidates = [];
   chosen = null;
-  $('lookup-title').textContent = `Look up “${t.group_album ?? t.album ?? ''}”`;
+  ids = [t.id];
+  titles = new Map([[t.id, t.title ?? t.guess_title ?? '']]);
+  $('lookup-title').textContent = 'Look up';
   $('lookup-sub').textContent = 'on MusicBrainz';
-  $('lookup-album').value = t.group_album ?? t.album ?? '';
-  $('lookup-artist').value = t.group_artist ?? t.album_artist ?? t.artist ?? '';
+  $('lookup-album').value = '';
+  $('lookup-artist').value = '';
   $('lookup-results').replaceChildren();
   $('lookup-msg').textContent = '';
   showList();
   $('lookup').showModal();
-  ids = [t.id];
-  titles = new Map([[t.id, t.title ?? t.guess_title ?? '']]);
-  if (t.group_album) {
-    try {
-      const all = await api(`tracks/ids?${query({ artist: t.group_artist ?? '', album: t.group_album })}`);
-      if (all.length) ids = all.includes(t.id) ? all : [t.id, ...all];
-    } catch { /* the one song, then */ }
+  try {
+    const start = await api(`lookup/start?${query({ track: t.id })}`);
+    ids = start.tracks.length ? start.tracks : [t.id];
+    $('lookup-album').value = start.album;
+    $('lookup-artist').value = start.artist;
+    $('lookup-title').textContent = start.album ? `Look up “${start.album}”` : 'Look up';
+    $('lookup-sub').textContent = `${count(ids.length, 'song')}${start.by === 'folder' ? ' in its folder' : ''}, on MusicBrainz`;
+  } catch (e) {
+    $('lookup-msg').textContent = e.message;
+    return;
   }
-  $('lookup-sub').textContent = `${count(ids.length, 'song')}, on MusicBrainz`;
-  search();
+  if ($('lookup-album').value.trim()) search();
+  else $('lookup-msg').textContent = 'Type the album’s name (and its artist, if you know it), then Search.';
 }
 
 function showList() {
@@ -80,7 +86,7 @@ async function search() {
   try {
     const r = await api('lookup/album', { method: 'POST', body: JSON.stringify({ tracks: ids, album, artist: $('lookup-artist').value.trim() }) });
     candidates = r.candidates;
-    for (const c of candidates) for (const s of c.songs) if (!titles.has(s.track)) titles.set(s.track, s.current.title ?? '');
+    for (const c of candidates) for (const s of c.songs) titles.set(s.track, s.current.title || s.title);
     $('lookup-msg').textContent = candidates.length
       ? 'Choose the release you have. Those whose tracks all match your songs come first.'
       : 'MusicBrainz knows no release by that name. Try the name without extras like "(Deluxe)", or another spelling of the artist.';

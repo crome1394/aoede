@@ -1414,3 +1414,27 @@ fn one_folder_is_read_again_or_forgotten_and_read_again() {
     assert!(scanner.run_folder(&lab.db(), &lab.dir, lib.id, "Rock/Nope", true).is_err());
     assert_eq!(scan::folder_counts(&conn, lib.id, "").unwrap().0, 4);
 }
+
+#[test]
+fn a_lookup_starts_from_the_album_or_the_folder() {
+    use aoede::lookup;
+    let Some(lab) = Lab::new("lookup-start") else { return };
+    lab.make("Soundtracks/Tenchi Collection/Tenchi CD 1/(01) cd1 Tenchi.mp3", 440, &[]);
+    lab.make("Soundtracks/Tenchi Collection/Tenchi CD 1/(02) cd1 Ai no.mp3", 450, &[]);
+    lab.make("Soundtracks/Tenchi Collection/Tenchi CD 2/(01) cd2 Ending.mp3", 460, &[]);
+    lab.make("Rock/Queen/Jazz/01.mp3", 470, &[("title", "Mustapha"), ("artist", "Queen"), ("album", "Jazz")]);
+    lab.make("Rock/Queen/Untagged Live/01 - Intro.mp3", 480, &[]);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Music", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let tenchi = lab.id_of("Soundtracks/Tenchi Collection/Tenchi CD 1/(01) cd1 Tenchi.mp3").unwrap();
+    let s = lookup::start(&conn, tenchi).unwrap();
+    assert_eq!((s.by, s.album.as_str(), s.artist.as_str(), s.tracks.len()), ("folder", "Tenchi Collection", "", 3), "both discs; a genre is no artist");
+    let songs = lookup::songs(&conn, &s.tracks).unwrap();
+    assert_eq!((songs[0].title.as_str(), songs[0].track_no, songs[0].disc_no), ("Tenchi", Some(1), Some(1)));
+    assert_eq!((songs[2].title.as_str(), songs[2].track_no, songs[2].disc_no), ("Ending", Some(1), Some(2)));
+    let s = lookup::start(&conn, lab.id_of("Rock/Queen/Jazz/01.mp3").unwrap()).unwrap();
+    assert_eq!((s.by, s.album.as_str(), s.artist.as_str()), ("album", "Jazz", "Queen"));
+    let s = lookup::start(&conn, lab.id_of("Rock/Queen/Untagged Live/01 - Intro.mp3").unwrap()).unwrap();
+    assert_eq!((s.album.as_str(), s.artist.as_str()), ("Untagged Live", "Queen"), "Genre/Artist/Album folders");
+}
