@@ -1489,7 +1489,7 @@ check("Scan leaves hidden libraries out", scanAll === 202 && scanned !== "Music"
 await eyeOf("Music");
 await eyeOf("Big");
 await p.evaluate(() => ([...document.querySelectorAll("#libs li")].find((li) => li.textContent === "All music") as HTMLElement).click());
-await sleep(1200);
+await p.waitForFunction((n) => Number(document.getElementById("count")!.textContent!.split(" ")[0].replace(/,/g, "")) === n, { timeout: 15000 }, allBefore).catch(() => {});
 check("shown again, it is back in All music", (await songsNow()) === allBefore, await text("#count"));
 
 // I opens the editor (the default): Cancel shows the details, the next
