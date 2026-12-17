@@ -719,8 +719,12 @@ await p.evaluate(() => {
   row.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
   const li = [...document.querySelectorAll("#playlists li")].find((x) => x.querySelector(".name")?.textContent === "Workout")!;
   li.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+  // Over its name: still the same target, still marked.
+  li.dispatchEvent(new DragEvent("dragleave", { bubbles: true, relatedTarget: li.querySelector(".name") }));
+  (window as any).dropMark = li.classList.contains("drop") && getComputedStyle(li, "::after").content.includes("Add here");
   li.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
 });
+check("the playlist under a dragged song is marked “Add here”", await p.evaluate(() => (window as any).dropMark), "");
 await sleep(800);
 check("dragging a song onto a playlist adds it", (await text("#np-toast")).startsWith("Added 1 song"), await text("#np-toast"));
 await p.keyboard.press("j");

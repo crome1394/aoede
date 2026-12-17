@@ -161,12 +161,18 @@ function item(p, depth) {
     const into = e.dataTransfer.types.includes(PLAYLIST) && folder;
     if (songs || into) {
       e.preventDefault();
-      li.classList.add('drop');
+      e.dataTransfer.dropEffect = songs ? 'copy' : 'move';
+      if (!li.classList.contains('drop')) {
+        clearDrop();
+        li.dataset.drop = songs ? '＋ Add here' : 'Move in';
+        li.classList.add('drop');
+      }
     }
   });
-  li.addEventListener('dragleave', () => li.classList.remove('drop'));
+  // Moving over the name or icon inside it is not leaving it.
+  li.addEventListener('dragleave', (e) => { if (!li.contains(e.relatedTarget)) li.classList.remove('drop'); });
   li.addEventListener('drop', (e) => {
-    li.classList.remove('drop');
+    clearDrop();
     e.preventDefault();
     if (e.dataTransfer.types.includes(TRACKS)) {
       const ids = JSON.parse(e.dataTransfer.getData(TRACKS));
@@ -178,6 +184,12 @@ function item(p, depth) {
   });
   return li;
 }
+
+function clearDrop() {
+  for (const o of document.querySelectorAll('#playlists li.drop')) o.classList.remove('drop');
+}
+document.addEventListener('dragend', clearDrop);
+document.addEventListener('drop', clearDrop);
 
 function toggle(id) {
   if (openFolders.has(id)) openFolders.delete(id);

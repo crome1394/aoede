@@ -384,7 +384,10 @@ ul.tree li.pl .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: el
 ul.tree li.pl .n { flex: none; font-size: .72rem; }
 ul.tree li.empty { cursor: default; padding-left: 1rem; }
 ul.tree li.drop, .tl-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
-ul.tree li.drop { background: var(--select); }
+ul.tree li.drop { background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 2px var(--accent), 0 0 .8rem color-mix(in srgb, var(--accent) 60%, transparent); border-radius: .25rem; position: relative; z-index: 1; }
+ul.tree li.drop .icon, ul.tree li.drop .caret { color: inherit; }
+ul.tree li.drop .n { display: none; }
+ul.tree li.drop::after { content: attr(data-drop); flex: none; font-size: .72rem; font-weight: 600; }
 .tl-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .pl-head { display: flex; align-items: center; gap: .5rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .pl-head h2 { margin: 0; font-size: 1.15rem; }
