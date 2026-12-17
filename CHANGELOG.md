@@ -8,6 +8,15 @@ All notable changes to Aoede. The format follows
 
 ### Added
 
+- Backups (Settings → Backups, `aoede backup`): a checked copy of the
+  database made daily and on demand, listed, downloadable; `aoede restore`
+  puts one back (with Aoede stopped) and keeps the one it replaced.
+- Export and import of ratings, loved songs, play counts, places in mixes
+  and playlists as JSON (Settings → Backups, `aoede export`/`import`).
+  Songs are found by path, then by their tags; an import only adds.
+- Download a playlist for a phone: a zip of the original files in the
+  playlist's order with an `.m3u8`, to unzip into the phone's Music
+  folder. Songs: ⋯ → Download the file. Nothing on the server changes.
 - Phones: two quick taps play a song or open an album, the sidebar opens
   over the page from ☰, and the top and play bars fit the screen.
 - The song playing shows ▶ before its title in the list (❚❚ when paused).

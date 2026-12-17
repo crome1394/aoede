@@ -50,13 +50,14 @@ For a real installation (Proxmox LXC, music on a NAS, systemd) see
 
 ## Status
 
-Step 9 of the [plan](docs/plan.md): libraries are scanned, browsed,
+All ten steps of the [plan](docs/plan.md) are done: libraries are scanned, browsed,
 searched and played, behind a password; plays, ratings and loved songs
 are kept; playlists and smart playlists organise them; long mixes show
 their chapters and carry on where you stopped; music is added by upload,
 through an inbox and a plan you approve; a health page finds damaged
-files, duplicates and leftovers; songs play gaplessly and equally loud.
-Export and backups come next, for release 0.1.
+files, duplicates and leftovers; songs play gaplessly and equally loud;
+the database is backed up daily, your data exports as JSON, and playlists
+download as a zip to copy to a phone.
 
 ## License
 

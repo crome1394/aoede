@@ -159,6 +159,13 @@ Songs are found by the end of their path, so a playlist written on
 another computer, or before the music moved, still finds them. Entries it
 cannot find are listed.
 
+### Taking music to a phone
+
+A playlist's ⤓ Download (or ⋯ → Download for a phone) gives one zip: the
+original files, numbered in the playlist's order, and an `.m3u8` beside
+them. Unzip it and copy the folder into the phone's `Music` folder; most
+music players then list the playlist. Downloads only read the music.
+
 ### Letting Aoede add music
 
 Uploads wait in the inbox on Aoede's own disk, so they work with the
@@ -220,9 +227,42 @@ database to `/var/lib/aoede/backups/before-upgrade-<time>.db` (the last
 five are kept). The database is upgraded when the new version starts; a
 database from a newer Aoede is refused rather than guessed at.
 
-To go back: stop Aoede, copy a `before-upgrade-*.db` over
-`/var/lib/aoede/aoede.db` (delete `aoede.db-wal` and `aoede.db-shm`),
-and install the older version.
+To go back: install the older version, then restore the
+`before-upgrade-*.db` made just before (see below).
+
+## Backups
+
+Backups are copies of the database (plays, ratings, playlists, settings;
+never the music) in `/var/lib/aoede/backups/`, each checked as it is made:
+
+| Kind | Made | Kept |
+|---|---|---|
+| daily | once a day while Aoede runs | last 7 |
+| manual | Settings → Backups → Back up now, or `aoede backup` | last 10 |
+| before-upgrade | by `install.sh` | last 5 |
+| before-restore | the database a restore replaced | last 5 |
+
+Each is about the size of the database (around 100 MB for 150,000
+songs). To keep copies off the container too, download one from
+Settings → Backups, or copy the folder from the host now and then.
+
+To restore one:
+
+```sh
+systemctl stop aoede
+aoede backup list
+aoede restore aoede-daily-2026-12-16-040000.db   # a name, or a file
+systemctl start aoede
+```
+
+`restore` refuses while Aoede runs, checks the backup first, and keeps
+the database it replaces as a `before-restore` backup.
+
+**Export** (Settings → Backups, or `aoede export <file.json>`) writes
+ratings, loved songs, play counts, places in mixes and playlists as JSON;
+**import** takes them back into any Aoede, finding songs by path or, if
+they moved, by their tags. It is the way across a rebuilt database or a
+reorganised library.
 
 ## When something is wrong
 

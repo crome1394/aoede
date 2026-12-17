@@ -34,6 +34,10 @@ browser ──HTTP──▶ serve (limits) ──▶ guard (who, host, headers) 
 | `names.rs` | Naming templates (`{albumartist}/[{year} - ]{album}/…`) and the rules for any path Aoede writes |
 | `changes.rs` | Change plans, the only code that writes into a library: copy beside, read back and compare SHA-256, hard-link into place (never over a file), log; recovery after a restart |
 | `adding.rs` | The API for the inbox, plans and the change log |
+| `backup.rs` | Database backups: `VACUUM INTO`, checked, kept per kind; restore |
+| `export.rs` | Export and import of ratings, plays and playlists as JSON; finds songs by path, then tags |
+| `download.rs` | Playlist downloads: a stored (uncompressed) zip written as it is sent, with an `.m3u8` |
+| `keeping.rs` | The API for backups, export/import and downloads |
 | `levels.rs` | Volume levelling: a song's gain from its ReplayGain tags or its measured loudness, and its album's |
 | `health.rs` | Library health: the damage check (`Checker`, ffmpeg and `flac -t`), leftovers recorded by scans, the report, forgetting missing songs, merging a duplicate's plays into the copy kept |
 | `stats.rs` | Plays, skips, ratings and loved songs; the play rule |
