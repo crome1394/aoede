@@ -942,6 +942,17 @@ await p.click('#users-add button[type="submit"]');
 await p.waitForFunction(() => document.getElementById("users-list")!.textContent!.includes("Daughter"), { timeout: 5000 }).catch(() => {});
 check("an admin adds a person on the Users tab", (await text("#users-list")).includes("Daughter") && /Added Daughter/.test(await text("#users-msg")), await text("#users-msg"));
 await shot("users");
+// The first person starts as "admin"; renaming works, and back again.
+const renameFirst = async (to: string) => {
+  await p.evaluate(() => ([...document.querySelectorAll("#users-list button")].find((b) => b.textContent === "Rename…") as HTMLElement).click());
+  await p.$eval("#users-msg input", (i) => { (i as HTMLInputElement).value = ""; });
+  await p.type("#users-msg input", to);
+  await p.click('#users-msg button[type="submit"]');
+  await p.waitForFunction((n: string) => document.getElementById("users-list")!.textContent!.includes(n), { timeout: 5000 }, to).catch(() => {});
+};
+await renameFirst("Dad");
+check("an admin can rename someone", (await text("#users-list")).includes("Dad"), await text("#users-msg"));
+await renameFirst("admin");
 await p.keyboard.press("Escape");
 await sleep(300);
 

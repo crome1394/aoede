@@ -262,6 +262,8 @@ async function drawUsers() {
       });
       return el('td', {}, b);
     };
+    const rename = el('button', { type: 'button', class: 'quiet', text: 'Rename…' });
+    rename.addEventListener('click', () => renamePerson(u, say));
     const reset = el('button', { type: 'button', class: 'quiet', text: 'New password…' });
     reset.addEventListener('click', () => newPassword(u, say));
     const remove = el('button', { type: 'button', class: 'quiet', text: 'Remove…' });
@@ -285,8 +287,32 @@ async function drawUsers() {
     return el('tr', {},
       el('td', {}, el('strong', { text: u.name }), you, u.has_password ? '' : el('div', { class: 'muted small', text: 'no password yet' })),
       box('add_music', 'May add music'), box('fix_library', 'May fix the library'), box('admin', 'Admin'),
-      el('td', { class: 'actions' }, reset, remove));
+      el('td', { class: 'actions' }, rename, reset, remove));
   }));
+}
+
+/// Renames someone: an inline form in the message line. They sign in
+/// with the new name from then on.
+function renamePerson(u, say) {
+  const input = el('input', { type: 'text', value: u.name, maxLength: 40, required: true, spellcheck: false, 'aria-label': `New name for ${u.name}` });
+  const go = el('button', { type: 'submit', text: 'Rename' });
+  const cancel = el('button', { type: 'button', class: 'quiet', text: 'Cancel' });
+  const form = el('form', { class: 'row' }, el('span', { text: `New name for ${u.name}:` }), input, go, cancel);
+  cancel.addEventListener('click', () => $('users-msg').replaceChildren());
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const done = await api(`users/${u.id}`, { method: 'PUT', body: JSON.stringify({ name: input.value.trim() }) });
+      say(`✓ ${u.name} is now ${done.name}; they sign in with that name.`, true);
+      if (u.id === who.me().id) who.me().name = done.name;
+      drawUsers();
+    } catch (err) {
+      say(err.message);
+    }
+  });
+  $('users-msg').className = 'small';
+  $('users-msg').replaceChildren(form);
+  input.select();
 }
 
 /// Sets someone's password: an inline form in the message line.
