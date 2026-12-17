@@ -406,6 +406,51 @@ await p.focus("#q");
 await p.keyboard.press("Escape");
 await sleep(600);
 
+// Look up: the album on (a stand-in for) MusicBrainz, the exact match
+// first; only missing details are filled in unless asked; written, then
+// undone.
+await p.focus("#q");
+await p.keyboard.type("crazy for you");
+await p.waitForFunction(() => document.getElementById("count")!.textContent!.startsWith("1 song,"), { timeout: 5000 }).catch(() => {});
+await p.click(".tl-row:not(.loading)");
+await p.keyboard.press("i");
+await p.waitForFunction(() => !(document.getElementById("info-lookup") as HTMLElement).hidden, { timeout: 5000 }).catch(() => {});
+await p.click("#info-lookup");
+await p.waitForFunction(() => document.querySelectorAll("#lookup-results li").length === 2, { timeout: 15000 }).catch(() => {});
+const releases = await p.$$eval("#lookup-results li", (ls) => ls.map((l) => l.textContent!));
+check("the lookup lists the exact match first", releases.length === 2 && releases[0].includes("Hits of 1985 — Various Artists") && releases[0].includes("✓ All 2 tracks match") && releases[1].includes("Deluxe"), releases);
+await shot("lookup-results");
+await p.click("#lookup-results li button");
+await p.waitForSelector("#lookup-compare:not([hidden])", { timeout: 5000 });
+const lookupRows = () => p.$$eval("#lookup-rows tr", (rs) => rs.map((r) => r.textContent!));
+let filled = await lookupRows();
+check("by default only missing details are filled in", filled.length === 2 && filled.every((r) => r.includes("Album artist: (none) → “Various Artists”") && r.includes("5 MusicBrainz IDs added") && !r.includes("Title:") && !r.includes("Year:")), filled);
+await p.select('#lookup-fields select[data-group="title"]', "replace");
+filled = await lookupRows();
+check("Replace uses the release's titles", filled.some((r) => r.includes("Title: “Crazy For You” → “Crazy for You”")), filled);
+check("and says how many files", /Would write to 2 files/.test(await text("#lookup-summary")), await text("#lookup-summary"));
+await shot("lookup-compare");
+await p.click("#lookup-write");
+await p.waitForSelector("#plan[open]", { timeout: 5000 });
+await p.waitForFunction(() => document.querySelectorAll("#plan-steps li").length === 2, { timeout: 5000 }).catch(() => {});
+await p.click("#plan-ok");
+await p.waitForFunction(() => /Wrote the details into 2 files/.test(document.getElementById("plan-text")!.textContent!), { timeout: 15000 }).catch(() => {});
+check("the release's details are written", /Wrote the details into 2 files/.test(await text("#plan-text")), await text("#plan-text"));
+await p.click("#plan-cancel");
+await p.waitForFunction(() => document.getElementById("info-title")!.textContent === "Crazy for You", { timeout: 5000 }).catch(() => {});
+check("the info window shows them, with Undo", (await text("#info-title")) === "Crazy for You" && /Saved to 2 files/.test(await text("#info-note")), `${await text("#info-title")} / ${await text("#info-note")}`);
+await p.evaluate(() => ([...document.querySelectorAll("#info-note button")].find((b) => b.textContent === "Undo…") as HTMLElement).click());
+await p.waitForFunction(() => document.querySelectorAll("#plan-steps li").length === 2 && /Put back/.test(document.getElementById("plan-title")!.textContent!), { timeout: 5000 }).catch(() => {});
+await p.click("#plan-ok");
+await p.waitForFunction(() => /Put back the details of 2 files/.test(document.getElementById("plan-text")!.textContent!), { timeout: 15000 }).catch(() => {});
+await p.click("#plan-cancel");
+await p.waitForFunction(() => document.getElementById("info-title")!.textContent === "Crazy For You", { timeout: 5000 }).catch(() => {});
+check("undone: the songs' own details are back", (await text("#info-title")) === "Crazy For You", await text("#info-title"));
+await p.keyboard.press("Escape");
+await p.focus("#q");
+await p.keyboard.press("Escape");
+await sleep(600);
+
 // Guessed: only the songs with names guessed from their file names.
 await pick("genre", "All");
 await p.click("#toggle-guessed");

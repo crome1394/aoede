@@ -390,11 +390,34 @@
     <button id="info-prev" type="button" class="quiet" title="Previous song (Page Up)">‹</button>
     <button id="info-next" type="button" class="quiet" title="Next song (Page Down)">›</button>
     <button id="info-edit" type="button" class="quiet" hidden title="Change the title, artist, album and more, in the file">Edit details…</button>
+    <button id="info-lookup" type="button" class="quiet" hidden title="Find this song's album on MusicBrainz and fill in its details">Look up…</button>
     <span id="info-note" class="small grow" aria-live="polite"></span>
     <form method="dialog"><button>Close</button></form>
   </div>
 </dialog>
 <div id="drop" class="drop" hidden><div>Drop to upload to the inbox</div></div>
+<dialog id="lookup" class="tabbed lookup" aria-label="Look up an album">
+  <div class="dialog-head"><h2 id="lookup-title">Look up</h2><span id="lookup-sub" class="muted"></span></div>
+  <section>
+    <form id="lookup-form" class="row lookup-search" autocomplete="off">
+      <label>Album <input id="lookup-album" type="text" spellcheck="false" required></label>
+      <label>Artist <input id="lookup-artist" type="text" spellcheck="false"></label>
+      <button type="submit" id="lookup-go">Search</button>
+    </form>
+    <p id="lookup-msg" class="small" aria-live="polite"></p>
+    <ul id="lookup-results" class="lookup-results"></ul>
+    <div id="lookup-compare" hidden>
+      <div id="lookup-fields" class="lookup-fields"></div>
+      <table class="lookup-songs"><thead><tr><th>#</th><th>Your song</th><th>Changes</th></tr></thead><tbody id="lookup-rows"></tbody></table>
+    </div>
+  </section>
+  <div class="dialog-foot">
+    <button id="lookup-back" type="button" class="quiet" hidden>‹ Other releases</button>
+    <span id="lookup-summary" class="small grow muted"></span>
+    <button id="lookup-write" type="button" hidden>Write…</button>
+    <form method="dialog"><button>Close</button></form>
+  </div>
+</dialog>
 <dialog id="plan" class="plan">
   <form method="dialog">
     <h2 id="plan-title"></h2>

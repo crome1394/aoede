@@ -462,3 +462,25 @@ input.short { width: 5.5rem; }
 .info-edit .row.wide { gap: .6rem; margin-top: .4rem; }
 #info-note { display: inline-flex; gap: .4rem; align-items: center; }
 section[data-panel="editing"] label.check { display: flex; gap: .5rem; align-items: center; margin: .4rem 0; }
+
+/* Looking an album up on MusicBrainz. */
+dialog.lookup { width: min(60rem, 96vw); height: min(46rem, 92vh); }
+.lookup-search { gap: .8rem; align-items: end; flex-wrap: wrap; }
+.lookup-search label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; color: var(--muted); flex: 1; min-width: 12rem; }
+.lookup-search input { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); }
+.lookup-results { list-style: none; padding: 0; margin: .6rem 0; display: grid; gap: .4rem; }
+.lookup-results button { width: 100%; text-align: left; display: grid; grid-template-columns: 1fr auto; gap: .1rem 1rem; padding: .5rem .8rem; border-radius: .4rem; }
+.lookup-results .what { font-weight: 600; }
+.lookup-results .facts { grid-column: 1; font-size: .85rem; color: var(--muted); }
+.lookup-results .fit { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-size: .85rem; }
+.lookup-results .fit.exact { color: var(--accent); font-weight: 600; }
+.lookup-fields { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: .2rem 0 .8rem; align-items: center; }
+.lookup-fields label { display: inline-flex; gap: .35rem; align-items: center; font-size: .9rem; }
+.lookup-fields select { font: inherit; font-size: .85rem; }
+.lookup-songs { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.lookup-songs th { text-align: left; color: var(--muted); font-weight: 600; padding: .3rem .4rem; border-bottom: 1px solid var(--line); }
+.lookup-songs td { padding: .35rem .4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.lookup-songs td.n { color: var(--muted); width: 2.5rem; }
+.lookup-songs td.none { color: var(--muted); font-style: italic; }
+.lookup-songs tr.off td { opacity: .55; }
+.lookup-songs .warn { color: var(--accent); }

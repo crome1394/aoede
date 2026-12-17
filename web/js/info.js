@@ -6,6 +6,7 @@
 import { api, count, duration, el, query } from './api.js';
 import * as who from './me.js';
 import { runPlan, undoEdit } from './inbox.js';
+import * as lookup from './lookup.js';
 import { tabs } from './tabs.js';
 import * as marks from './marks.js';
 import * as player from './player.js';
@@ -271,6 +272,7 @@ function startEditing() {
   $('info-details').replaceChildren(editForm(track));
   $('info-details').querySelector('input')?.focus();
   $('info-edit').hidden = true;
+  $('info-lookup').hidden = true;
 }
 
 export async function show(id) {
@@ -299,6 +301,7 @@ export async function show(id) {
   $('info-note').replaceChildren();
   // Editing: whoever may fix the library, a song whose file is there.
   $('info-edit').hidden = !who.may('fix_library') || t.status !== 'ok';
+  $('info-lookup').hidden = $('info-edit').hidden || !(t.group_album || t.album);
   const title = t.title ?? t.guess_title ?? info.file.file_name;
   $('info-title').textContent = title;
   $('info-sub').textContent = [t.artist ?? t.guess_artist, t.album ?? t.guess_album].filter(Boolean).join(' — ');
@@ -333,6 +336,16 @@ async function step(by) {
 export function setup(h = {}) {
   hooks = { ...hooks, ...h };
   $('info-edit').addEventListener('click', startEditing);
+  lookup.setup();
+  $('info-lookup').addEventListener('click', () => {
+    if (!track) return;
+    const id = track.id;
+    lookup.open(track, (plan, last) => {
+      hooks.changed();
+      const written = last?.steps.filter((st) => st.status === 'done').length ?? 0;
+      show(id).then(() => { if (written) saved(plan, written); refocus(); });
+    });
+  });
   tabs($('info'), {
     initial: localStorage.getItem('aoede.info-tab'),
     onChange: (tab) => localStorage.setItem('aoede.info-tab', tab),
