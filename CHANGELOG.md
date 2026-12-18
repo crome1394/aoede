@@ -59,6 +59,8 @@ All notable changes to Aoede. The format follows
 - Settings → Playlists lists your smart playlists: Show (in the sidebar or
   not), Edit rules…, and for built-in ones Back to the default.
 - The info window has Copy name beside the file's path along the bottom.
+- Saving details into an MP3 with only an old ID3v1 tag adds an ID3v2 tag
+  (with the old tag's details), so any genre and longer names fit.
 - Saving details into a file with damaged tags works (what cannot be read,
   such as a year of blank spaces, is left out; the plan says so), and MP3s
   keep their rating and play count frames exactly as they were.
