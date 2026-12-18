@@ -1333,8 +1333,13 @@ fn editing_tags_copes_with_old_rips() {
         v1.extend(field);
     }
     v1.push(255);
-    let file = [header, frames, vec![0; 2000], audio.to_vec(), v1].concat();
+    let file = [header, frames.clone(), vec![0; 2000], audio.to_vec(), v1].concat();
     std::fs::write(lab.music.join("Old/01.mp3"), &file).unwrap();
+    // Junk after the tag that starts like an AAC frame (FF F8): guessing
+    // the type from the contents would take it for AAC.
+    let header2 = [b"ID3\x03\0\0".as_slice(), &[seven(21), seven(14), seven(7), seven(0)]].concat();
+    let fooled = [header2, frames.clone(), vec![0x10, 0x68, 0x3b, 0x8a, 0xff, 0xf8, 0x12, 0x13, 0, 0, 0, 0], audio.to_vec()].concat();
+    std::fs::write(lab.music.join("Old/02.mp3"), &fooled).unwrap();
     let sound = retag::audio_digest(&lab.music.join("Old/01.mp3")).unwrap();
     assert!(sound.starts_with(&format!("{}:", audio.len())), "the audio found between the tags: {sound}");
 
@@ -1347,6 +1352,16 @@ fn editing_tags_copes_with_old_rips() {
     assert!(changes::claim(&conn, plan.id).unwrap());
     drop(conn);
     changes::apply(&lab.db(), &lab.dir, plan.id).unwrap();
+
+    let conn = db::open(&lab.db()).unwrap();
+    let fooled_id = lab.id_of("Old/02.mp3").unwrap();
+    let fooled_sound = retag::audio_digest(&lab.music.join("Old/02.mp3")).unwrap();
+    let second = retag::plan(&conn, &[(fooled_id, json!({ "genre": "Rock" }).as_object().unwrap().clone())]).unwrap().unwrap();
+    assert!(changes::claim(&conn, second.id).unwrap());
+    drop(conn);
+    changes::apply(&lab.db(), &lab.dir, second.id).unwrap();
+    assert_eq!(aoede::tags::read(&lab.music.join("Old/02.mp3")).unwrap().genre.as_deref(), Some("Rock"), "an MP3 that looks like AAC inside");
+    assert_eq!(retag::audio_digest(&lab.music.join("Old/02.mp3")).unwrap(), fooled_sound);
 
     let path = lab.music.join("Old/01.mp3");
     let m = aoede::tags::read(&path).unwrap();

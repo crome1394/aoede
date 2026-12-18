@@ -221,7 +221,16 @@ fn parse_options() -> ParseOptions {
     ParseOptions::new().read_cover_art(true).max_junk_bytes(MAX_JUNK)
 }
 
+/// Opens a file for its tags: as its extension says it is first, then as
+/// its contents suggest (guessing first can be fooled: an MP3 whose audio
+/// happens to start like AAC).
 fn open_tagged(path: &Path) -> Result<lofty::file::TaggedFile> {
+    let by_name = Probe::open(path)?.options(parse_options());
+    if by_name.file_type().is_some()
+        && let Ok(f) = by_name.read()
+    {
+        return Ok(f);
+    }
     Ok(Probe::open(path)?.options(parse_options()).guess_file_type()?.read()?)
 }
 
