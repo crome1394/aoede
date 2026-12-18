@@ -1358,6 +1358,14 @@ fn editing_tags_copes_with_old_rips() {
     }
     only_v1.push(67);
     std::fs::write(lab.music.join("Old/04.mp3"), [audio, &only_v1].concat()).unwrap();
+    // A tag whose size runs on past its frames over bytes that are no
+    // frame (filler, the start of the audio).
+    let frames5 = [frame(b"TIT2", b"\0Runs On"), frame(b"TRCK", b"\x008")].concat();
+    let junk = [vec![0x55; 300], vec![0xff, 0xfb, 0xb2, 0x04], vec![0x55; 100]].concat();
+    let n5 = frames5.len() + junk.len();
+    let size5 = |shift: usize| u8::try_from(n5 >> shift & 0x7f).unwrap();
+    let runs_on = [b"ID3\x03\0\0".as_slice(), &[size5(21), size5(14), size5(7), size5(0)], &frames5, &junk, audio].concat();
+    std::fs::write(lab.music.join("Old/05.mp3"), &runs_on).unwrap();
     let sound = retag::audio_digest(&lab.music.join("Old/01.mp3")).unwrap();
     assert!(sound.starts_with(&format!("{}:", audio.len())), "the audio found between the tags: {sound}");
 
@@ -1408,6 +1416,21 @@ fn editing_tags_copes_with_old_rips() {
         "a genre not in ID3v1's list goes into a new ID3v2 tag, with the rest"
     );
     assert!(std::fs::read(lab.music.join("Old/04.mp3")).unwrap().starts_with(b"ID3"));
+
+    let conn = db::open(&lab.db()).unwrap();
+    let runs_id = lab.id_of("Old/05.mp3").unwrap();
+    let runs_sound = retag::audio_digest(&lab.music.join("Old/05.mp3")).unwrap();
+    assert!(retag::id3_junk(&lab.music.join("Old/05.mp3")).is_some());
+    let fifth = retag::plan(&conn, &[(runs_id, json!({ "genre": "Rock" }).as_object().unwrap().clone())]).unwrap().unwrap();
+    assert!(fifth.warnings.iter().any(|w| w.contains("damaged tags")), "{:?}", fifth.warnings);
+    assert!(changes::claim(&conn, fifth.id).unwrap());
+    drop(conn);
+    changes::apply(&lab.db(), &lab.dir, fifth.id).unwrap();
+    let m = aoede::tags::read(&lab.music.join("Old/05.mp3")).unwrap();
+    assert_eq!((m.genre.as_deref(), m.title.as_deref(), m.track_no), (Some("Rock"), Some("Runs On"), Some(8)), "a tag running on is written");
+    assert_eq!(retag::audio_digest(&lab.music.join("Old/05.mp3")).unwrap(), runs_sound, "the same audio");
+    assert!(retag::id3_junk(&lab.music.join("Old/05.mp3")).is_none());
+    assert!(retag::id3_junk(&lab.music.join("Old/04.mp3")).is_none() && retag::id3_junk(&lab.music.join("Old/02.mp3")).is_none(), "sound tags are left alone");
 
     let path = lab.music.join("Old/01.mp3");
     let m = aoede::tags::read(&path).unwrap();

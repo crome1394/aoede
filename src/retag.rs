@@ -248,7 +248,70 @@ fn open_tagged_noting(path: &Path) -> Result<(lofty::file::TaggedFile, bool)> {
             return Ok((f, damaged));
         }
     }
+    // An ID3v2 tag running on past its last frame into what is not one:
+    // read with those bytes blanked (see `id3_junk`).
+    if let Some(range) = id3_junk(path) {
+        let mut bytes = std::fs::read(path)?;
+        bytes[range].fill(0);
+        let probe = Probe::new(std::io::Cursor::new(bytes)).options(parse_options().parsing_mode(ParsingMode::Relaxed));
+        let by_name = Probe::open(path)?.file_type();
+        let probe = match by_name {
+            Some(t) => probe.set_file_type(t),
+            None => probe.guess_file_type()?,
+        };
+        return Ok((probe.read()?, true));
+    }
     Ok((open(ParsingMode::BestAttempt, true)?, false))
+}
+
+/// Where an `ID3v2` tag at the start of the file holds bytes that are no
+/// frame, after its last frame: its size claims more than its frames fill,
+/// and what follows is not zero padding (some rippers' tags run on over
+/// the first bytes of the audio). Those bytes are inside the tag, so no
+/// player plays them; blanked, the tag reads again. `None` when the tag is
+/// sound, or is of a kind not looked at (`ID3v2.2`, unsynchronised, or with
+/// an extended header).
+pub fn id3_junk(path: &Path) -> Option<std::ops::Range<usize>> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 10];
+    f.read_exact(&mut head).ok()?;
+    if &head[..3] != b"ID3" || !(3..=4).contains(&head[3]) || head[5] & 0xC0 != 0 {
+        return None;
+    }
+    let size = usize::try_from(syncsafe(&head[6..10])).ok()?;
+    let mut tag = vec![0u8; size];
+    f.read_exact(&mut tag).ok()?;
+    let v4 = head[3] == 4;
+    let mut at = 0;
+    while at + 10 <= tag.len() {
+        let id = &tag[at..at + 4];
+        if id[0] == 0 {
+            // Padding: zeros to the end, or junk.
+            let junk = tag[at..].iter().position(|b| *b != 0)?;
+            return Some(10 + at + junk..10 + size);
+        }
+        let n = if v4 { syncsafe(&tag[at + 4..at + 8]) } else { u64::from(u32::from_be_bytes(tag[at + 4..at + 8].try_into().ok()?)) };
+        let n = usize::try_from(n).ok()?;
+        let good_id = id.iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+        if !good_id || n == 0 || at + 10 + n > tag.len() {
+            return Some(10 + at..10 + size);
+        }
+        at += 10 + n;
+    }
+    (at < tag.len() && tag[at..].iter().any(|b| *b != 0)).then_some(10 + at..10 + size)
+}
+
+/// Blanks the junk `id3_junk` finds, in place: for the copy being edited.
+fn blank_id3_junk(path: &Path) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+    if let Some(range) = id3_junk(path) {
+        let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
+        f.seek(SeekFrom::Start(range.start as u64))?;
+        f.write_all(&vec![0u8; range.len()])?;
+        f.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Plans writing tags: each song with what to set in it. A song whose file
@@ -363,7 +426,7 @@ fn read_files(wanted: Vec<Wanted>) -> Result<std::result::Result<Read, Vec<Probl
     if damaged_files > 0 {
         let which = if damaged_files == 1 { "One file has".to_string() } else { format!("{damaged_files} files have") };
         warnings.push(format!(
-            "{which} damaged tags: what cannot be read in them (a year of blank spaces, an empty frame) is left out when they are written; the rest is kept."
+            "{which} damaged tags: what cannot be read in them (a year of blank spaces, an empty frame, a tag running on over bytes that are no tag) is left out when they are written; the rest, and the audio, are kept."
         ));
     }
     if !problems.is_empty() {
@@ -507,6 +570,7 @@ pub fn write(path: &Path, set: &Map<String, Value>) -> Result<()> {
     if crate::asf::is_asf(path) {
         return crate::asf::write(path, set);
     }
+    blank_id3_junk(path)?;
     // Ratings and play counts (POPM) go through the tag writer as star
     // ratings and come back changed (another player's name, 0 stars as 1):
     // they are put back as they were afterwards.
