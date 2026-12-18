@@ -20,7 +20,7 @@ use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
-use lofty::config::{ParseOptions, WriteOptions};
+use lofty::config::{ParseOptions, ParsingMode, WriteOptions};
 use lofty::prelude::*;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
@@ -225,13 +225,30 @@ fn parse_options() -> ParseOptions {
 /// its contents suggest (guessing first can be fooled: an MP3 whose audio
 /// happens to start like AAC).
 fn open_tagged(path: &Path) -> Result<lofty::file::TaggedFile> {
-    let by_name = Probe::open(path)?.options(parse_options());
-    if by_name.file_type().is_some()
-        && let Ok(f) = by_name.read()
-    {
-        return Ok(f);
+    Ok(open_tagged_noting(path)?.0)
+}
+
+/// As `open_tagged`; also whether the tags were damaged, and read only
+/// by leaving out what could not be (a year of blank spaces, say), which
+/// writing then drops.
+fn open_tagged_noting(path: &Path) -> Result<(lofty::file::TaggedFile, bool)> {
+    let open = |mode: ParsingMode, guess: bool| -> Result<lofty::file::TaggedFile> {
+        let probe = Probe::open(path)?.options(parse_options().parsing_mode(mode));
+        let probe = if guess { probe.guess_file_type()? } else { probe };
+        if probe.file_type().is_none() {
+            bail!("unknown kind of file");
+        }
+        Ok(probe.read()?)
+    };
+    for (mode, damaged) in [(ParsingMode::BestAttempt, false), (ParsingMode::Relaxed, true)] {
+        if let Ok(f) = open(mode, false) {
+            return Ok((f, damaged));
+        }
+        if let Ok(f) = open(mode, true) {
+            return Ok((f, damaged));
+        }
     }
-    Ok(Probe::open(path)?.options(parse_options()).guess_file_type()?.read()?)
+    Ok((open(ParsingMode::BestAttempt, true)?, false))
 }
 
 /// Plans writing tags: each song with what to set in it. A song whose file
@@ -287,6 +304,7 @@ fn read_files(wanted: Vec<Wanted>) -> Result<std::result::Result<Read, Vec<Probl
     let mut problems = Vec::new();
     let mut warnings = Vec::new();
     let mut steps = Vec::new();
+    let mut damaged_files = 0;
     for Wanted { track, lib, path, status, set } in wanted {
         let mut say = |p: String| problems.push(Problem { inbox_id: 0, name: path.clone(), problem: p });
         if status == "missing" {
@@ -314,7 +332,11 @@ fn read_files(wanted: Vec<Wanted>) -> Result<std::result::Result<Read, Vec<Probl
                 say(format!("This WMA file cannot be written: {e}."));
                 continue;
             }
-        } else if open_tagged(&full).is_err() {
+        } else if let Ok((_, damaged)) = open_tagged_noting(&full) {
+            if damaged {
+                damaged_files += 1;
+            }
+        } else {
             say("Aoede cannot write tags into this kind of file (it writes MP3, FLAC, M4A, Ogg, Opus, WMA, WAV, AIFF and a few more).".into());
             continue;
         }
@@ -337,6 +359,12 @@ fn read_files(wanted: Vec<Wanted>) -> Result<std::result::Result<Read, Vec<Probl
         let size = i64::try_from(fs.len())?;
         let edit = json!({ "set": changed, "before": before, "size": size, "mtime": mtime_ns(&fs) });
         steps.push((lib.id, path, size, track, edit));
+    }
+    if damaged_files > 0 {
+        let which = if damaged_files == 1 { "One file has".to_string() } else { format!("{damaged_files} files have") };
+        warnings.push(format!(
+            "{which} damaged tags: what cannot be read in them (a year of blank spaces, an empty frame) is left out when they are written; the rest is kept."
+        ));
     }
     if !problems.is_empty() {
         return Ok(Err(problems));
