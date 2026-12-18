@@ -15,6 +15,7 @@ const trash = new Set();     // track ids chosen to move to the trash
 const keep = new Map();      // duplicate group index -> track id kept
 const forget = new Set();    // missing track ids chosen to forget
 const leftovers = new Set(); // "library_id:path"
+const repairs = new Set();   // damaged M4A track ids chosen to repair
 
 export function setup(h) {
   hooks = h;
@@ -45,7 +46,9 @@ async function load() {
   $('health-sections').classList.add('loading');
   let answer;
   try {
-    answer = await api(`health/report${library ? `?library=${library}` : ''}`);
+    const q = library ? `?library=${library}` : '';
+    const [r, mp4] = await Promise.all([api(`health/report${q}`), api(`health/mp4${q}`).catch(() => [])]);
+    answer = { ...r, mp4: { count: mp4.length, items: mp4 } };
   } catch (e) {
     if (mine === asked) $('health-progress').textContent = `Could not make the report: ${e.message}`;
     return;
@@ -54,7 +57,7 @@ async function load() {
   }
   if (mine !== asked) return;
   report = answer;
-  for (const set of [trash, forget, leftovers]) set.clear();
+  for (const set of [trash, forget, leftovers, repairs]) set.clear();
   keep.clear();
   draw();
 }
@@ -160,6 +163,12 @@ function draw() {
     button('Choose all', () => { r.missing.items.forEach((s) => forget.add(s.id)); draw(); }),
     button('Forget chosen songs…', forgetChosen, 'health-forget'));
 
+  const mp4 = r.mp4.items.map((s) => el('div', { class: 'item' },
+    check(repairs, s.id, `Repair ${s.path}`), el('span', { class: 'path', text: where(s) }), el('span', { class: 'muted small', text: size(s.size) })));
+  const mp4Buttons = el('div', { class: 'row' },
+    button('Choose all', () => { r.mp4.items.forEach((s) => repairs.add(s.id)); draw(); }),
+    button('Repair chosen…', repairChosen, 'health-repair'));
+
   const unreadable = r.unreadable.items.map((s) => el('div', { class: 'item' }, el('span', { class: 'path', text: where(s) }), el('span', { class: 'warn small', text: s.problem ?? '' })));
 
   const left = r.leftovers.items.map((l) => el('div', { class: 'item' },
@@ -174,6 +183,7 @@ function draw() {
 
   $('health-sections').replaceChildren(
     section('damaged', 'Damaged files', r.damaged, [el('p', { class: 'muted small', text: 'Flagged only: never moved or hidden, and they still play up to the damage. A good copy elsewhere (a backup) is the fix.' }), ...damaged], true),
+    section('mp4', 'Damaged M4A files', r.mp4, [el('p', { class: 'muted small', text: 'Their table of contents runs over their audio (left so by another tag editor), so they play a moment, or nothing, anywhere, and their details cannot be edited. The audio is all there: a repair rebuilds the table from it, on a copy, kept only if the whole song then plays without an error; the original goes to the library’s trash, and Undo in the History puts it back.' }), ...mp4, mp4Buttons], true),
     section('duplicates', 'Duplicates', r.duplicates, [el('p', { class: 'muted small', text: 'The suggested copy to keep is not damaged and has the best quality. Copies moved to the trash give their plays, rating and playlist places to the one kept.' }), ...dups, dupButtons], true),
     section('missing', 'Missing files', r.missing, [el('p', { class: 'muted small', text: 'Songs whose files were not found at the last scan. A file that was moved is found again by the next scan, plays and all; forget only songs that are gone for good.' }), ...missing, missButtons]),
     section('unreadable', 'Files that cannot be read', r.unreadable, unreadable),
@@ -199,6 +209,8 @@ function drawButtons() {
     const b = $(id);
     if (b) b.disabled = !trash.size && !leftovers.size;
   }
+  const m = $('health-repair');
+  if (m) m.disabled = !repairs.size;
   const f = $('health-forget');
   if (f) f.disabled = !forget.size;
 }
@@ -222,6 +234,19 @@ function trashChosen() {
     ok: 'Move them',
     doing: 'Moving…',
     done: (k) => `Moved ${count(k, 'file')} to the trash.`,
+    after: () => { hooks.changed(); load(); },
+  });
+}
+
+function repairChosen() {
+  if (!repairs.size) return;
+  runPlan(() => api('health/repair', { method: 'POST', body: JSON.stringify({ tracks: [...repairs] }) }), {
+    refused: 'These cannot be repaired',
+    title: (k) => `Repair ${count(k, 'file')}?`,
+    text: 'Each is rebuilt on a copy, and the copy kept only if ffmpeg plays the whole song from it without an error; the original moves to the .aoede-trash folder of its library. A file that fails is left as it was, and the rest go on. Undo in the History puts the originals back.',
+    ok: 'Repair them',
+    doing: 'Repairing…',
+    done: (k) => `Repaired ${count(k, 'file')}.`,
     after: () => { hooks.changed(); load(); },
   });
 }

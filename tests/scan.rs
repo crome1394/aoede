@@ -1630,3 +1630,79 @@ fn a_lookup_starts_from_the_album_or_the_folder() {
     let s = lookup::start(&conn, lab.id_of("Rock/Queen/Untagged Live/01 - Intro.mp3").unwrap()).unwrap();
     assert_eq!((s.album.as_str(), s.artist.as_str()), ("Untagged Live", "Queen"), "Genre/Artist/Album folders");
 }
+
+#[test]
+fn a_damaged_m4a_is_repaired_on_a_copy_and_put_back_by_undo() {
+    use aoede::{changes, mp4fix, retag};
+    use serde_json::json;
+    let Some(lab) = Lab::new("mp4fix") else { return };
+    std::fs::create_dir_all(lab.music.join("Lounge")).unwrap();
+    let long = "x".repeat(6000);
+    for name in ["01", "02"] {
+        let ok = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart"])
+            .args(["-metadata", "title=Fever", "-metadata", &format!("comment={long}")])
+            .arg(lab.music.join(format!("Lounge/{name}.m4a")))
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+    // What a careless tag editor did: shrank the comment and moved the
+    // audio up, leaving the moov box's size and the chunk offsets as they were.
+    let good = std::fs::read(lab.music.join("Lounge/01.m4a")).unwrap();
+    let at = good.windows(1000).position(|w| w.iter().all(|&b| b == b'x')).unwrap();
+    let shrink = |bytes: &[u8], end: usize| {
+        let mut b = [&bytes[..at], &bytes[at + 4000..end]].concat();
+        // The tag list itself made right (the comment, its data, the list),
+        // the boxes around it (meta, udta, moov) left as they were.
+        for name in [b"data", b"\xa9cmt", b"ilst"] {
+            let i = b[..at].windows(4).rposition(|w| w == name).unwrap() - 4;
+            let n = u32::from_be_bytes(b[i..i + 4].try_into().unwrap()) - 4000;
+            b[i..i + 4].copy_from_slice(&n.to_be_bytes());
+        }
+        b
+    };
+    let broken = shrink(&good, good.len());
+    std::fs::write(lab.music.join("Lounge/01.m4a"), &broken).unwrap();
+    // And one past saving: its audio box is cut short too.
+    let other = std::fs::read(lab.music.join("Lounge/02.m4a")).unwrap();
+    let cut = shrink(&other, other.len() - 500);
+    std::fs::write(lab.music.join("Lounge/02.m4a"), &cut).unwrap();
+    library::add(&db::open(&lab.db()).unwrap(), "Test", &lab.music, "music").unwrap();
+    lab.scan(true);
+    assert!(!mp4fix::sound(&lab.music.join("Lounge/01.m4a")).unwrap());
+    let conn = db::open(&lab.db()).unwrap();
+    let (one, two) = (lab.id_of("Lounge/01.m4a").unwrap(), lab.id_of("Lounge/02.m4a").unwrap());
+    let found: Vec<i64> = mp4fix::damaged(&conn, None, &[]).unwrap().iter().map(|d| d.id).collect();
+    assert_eq!(found, [one, two]);
+
+    // The one without its whole audio cannot be repaired.
+    let refused = mp4fix::plan(&conn, &[one, two]).unwrap().unwrap_err();
+    assert_eq!((refused.len(), refused[0].name.as_str()), (1, "Lounge/02.m4a"));
+
+    let plan = mp4fix::plan(&conn, &[one]).unwrap().unwrap();
+    assert!(changes::claim(&conn, plan.id).unwrap());
+    drop(conn);
+    changes::apply(&lab.db(), &lab.dir, plan.id).unwrap();
+    let path = lab.music.join("Lounge/01.m4a");
+    assert!(mp4fix::sound(&path).unwrap());
+    mp4fix::verify(&path).expect("the whole song plays");
+    assert_eq!(aoede::tags::read(&path).unwrap().title.as_deref(), Some("Fever"), "its tags kept");
+    let kept = lab.music.join(format!(".aoede-trash/plan-{}/Lounge/01.m4a", plan.id));
+    assert_eq!(std::fs::read(&kept).unwrap(), broken, "the original kept as it was");
+
+    // Now its details can be edited.
+    let conn = db::open(&lab.db()).unwrap();
+    assert!(retag::plan(&conn, &[(one, json!({ "genre": "Lounge" }).as_object().unwrap().clone())]).unwrap().is_ok());
+
+    // Undo puts the original back.
+    let shared = parking_lot::Mutex::new(conn);
+    let undo = retag::plan_undo_shared(&shared, plan.id).unwrap().unwrap();
+    assert_eq!(undo.steps[0].op, "unrepair");
+    assert!(changes::claim(&shared.lock(), undo.id).unwrap());
+    drop(shared);
+    changes::apply(&lab.db(), &lab.dir, undo.id).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), broken);
+    assert!(!kept.exists());
+}

@@ -410,12 +410,12 @@ async function showHistory() {
     return;
   }
   const log = await api('changes').catch(() => []);
-  const what = { add: 'Added', folder: 'Made folder', failed: 'Failed', trash: 'To the trash', retag: 'Details edited' };
+  const what = { add: 'Added', folder: 'Made folder', failed: 'Failed', trash: 'To the trash', retag: 'Details edited', repair: 'Repaired', unrepair: 'Original put back' };
   // One Undo per tag edit plan, on its newest line.
   const offered = new Set();
   $('inbox-log-rows').replaceChildren(...log.map((l) => {
     const op = el('td', { text: what[l.op] ?? l.op });
-    if (l.op === 'retag' && l.plan_id != null && !offered.has(l.plan_id) && who.may('fix_library')) {
+    if ((l.op === 'retag' || l.op === 'repair') && l.plan_id != null && !offered.has(l.plan_id) && who.may('fix_library')) {
       offered.add(l.plan_id);
       const b = el('button', { type: 'button', class: 'quiet small', text: 'Undo…', title: 'Write back what these files had before this edit' });
       b.addEventListener('click', () => undoEdit(l.plan_id, () => { box.hidden = true; showHistory(); }));

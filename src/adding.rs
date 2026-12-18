@@ -34,6 +34,8 @@ pub fn routes() -> Router<State> {
         .route("/health/check/stop", post(check_stop))
         .route("/health/forget", post(forget))
         .route("/health/trash", post(trash))
+        .route("/health/mp4", get(mp4_damaged))
+        .route("/health/repair", post(repair))
         .route("/tags", post(edit_tags))
         .route("/lookup/album", post(lookup_album))
         .route("/lookup/start", get(lookup_start))
@@ -208,7 +210,7 @@ async fn cancel(AxState(state): AxState<State>, Path(id): Path<i64>) -> Response
 async fn apply(AxState(state): AxState<State>, Extension(me): Extension<User>, Path(id): Path<i64>) -> Response {
     // Moving files to the trash or editing their tags is fixing the library.
     let trashes = match changes::get(&state.db.lock(), id) {
-        Ok(Some(p)) => p.steps.iter().any(|s| s.op == "trash" || s.op == "retag"),
+        Ok(Some(p)) => p.steps.iter().any(|s| s.op != "add" && s.op != "folder"),
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(e) => return failed(&e),
     };
@@ -268,6 +270,39 @@ async fn health_report(AxState(state): AxState<State>, Extension(me): Extension<
     match made {
         Ok(Ok(r)) => Json(r).into_response(),
         Ok(Err(e)) => failed(&e),
+        Err(e) => failed(&e.into()),
+    }
+}
+
+/// M4A files whose boxes are not sound (reads each one's box headers).
+async fn mp4_damaged(AxState(state): AxState<State>, Extension(me): Extension<User>, Query(q): Query<LibraryQuery>) -> Response {
+    let db_path = state.cfg.db_path();
+    let found = tokio::task::spawn_blocking(move || {
+        let conn = crate::db::open(&db_path)?;
+        let hidden = crate::library::hidden(&conn, me.id)?;
+        crate::mp4fix::damaged(&conn, q.library, &hidden)
+    })
+    .await;
+    match found {
+        Ok(Ok(r)) => Json(r).into_response(),
+        Ok(Err(e)) => failed(&e),
+        Err(e) => failed(&e.into()),
+    }
+}
+
+#[derive(Deserialize)]
+struct RepairRequest {
+    tracks: Vec<i64>,
+}
+
+/// Plans repairing damaged M4A files; nothing is written until applied.
+async fn repair(AxState(state): AxState<State>, Json(r): Json<RepairRequest>) -> Response {
+    let db_path = state.cfg.db_path();
+    let planned = tokio::task::spawn_blocking(move || crate::mp4fix::plan(&crate::db::open(&db_path)?, &r.tracks)).await;
+    match planned {
+        Ok(Ok(Ok(plan))) => (StatusCode::CREATED, Json(plan)).into_response(),
+        Ok(Ok(Err(problems))) => (StatusCode::CONFLICT, Json(json!({ "error": "These cannot be repaired.", "problems": problems }))).into_response(),
+        Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
         Err(e) => failed(&e.into()),
     }
 }

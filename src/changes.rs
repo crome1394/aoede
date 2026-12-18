@@ -402,6 +402,7 @@ pub fn apply(db_path: &Path, data: &Path, id: i64) -> Result<()> {
         let mut touched: Vec<(i64, String)> = Vec::new();
         let mut done_uploads = Vec::new();
         let mut failure = None;
+        let mut unrepaired = 0usize;
         for step in plan.steps.iter().filter(|s| s.status == "planned") {
             let Some(lib) = library::get(&conn, step.library_id)? else {
                 failure = Some(format!("the library of {} was removed", step.name));
@@ -424,6 +425,32 @@ pub fn apply(db_path: &Path, data: &Path, id: i64) -> Result<()> {
                         conn.execute("UPDATE change_steps SET status = 'failed', error = ?3 WHERE plan_id = ?1 AND n = ?2", params![id, step.n, message])?;
                         failure = Some(format!("{}: {message}", step.name));
                         break;
+                    }
+                }
+                continue;
+            }
+            if step.op == "repair" || step.op == "unrepair" {
+                let edit = step.edit.clone().unwrap_or_default();
+                let done = if step.op == "repair" {
+                    crate::mp4fix::apply_step(&conn, &lib, &step.path, id, step.n, &edit)
+                } else {
+                    crate::mp4fix::undo_step(&lib, &step.path, &edit)
+                };
+                match done {
+                    Ok(detail) => {
+                        log(&conn, id, &step.op, lib.id, &step.path, &detail)?;
+                        conn.execute("UPDATE change_steps SET status = 'done' WHERE plan_id = ?1 AND n = ?2", params![id, step.n])?;
+                        let folder = step.path.rsplit_once('/').map_or(String::new(), |(f, _)| f.to_string());
+                        if !touched.contains(&(lib.id, folder.clone())) {
+                            touched.push((lib.id, folder));
+                        }
+                    }
+                    Err(e) => {
+                        // One file that cannot be repaired does not stop the rest.
+                        let message = format!("{e:#}");
+                        log(&conn, id, "failed", lib.id, &step.path, &message)?;
+                        conn.execute("UPDATE change_steps SET status = 'failed', error = ?3 WHERE plan_id = ?1 AND n = ?2", params![id, step.n, message])?;
+                        unrepaired += 1;
                     }
                 }
                 continue;
@@ -515,6 +542,9 @@ pub fn apply(db_path: &Path, data: &Path, id: i64) -> Result<()> {
             }
         }
         inbox::remove(&conn, data, &done_uploads)?;
+        if failure.is_none() && unrepaired > 0 {
+            failure = Some(format!("{unrepaired} of the files could not be repaired and were left as they were; the History lists why"));
+        }
         match failure {
             Some(f) => bail!(f),
             None => Ok(()),

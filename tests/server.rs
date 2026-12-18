@@ -333,6 +333,8 @@ async fn people_have_their_own_playlists_and_only_the_permissions_given() {
         ("GET", "/api/lookup/start?track=1"),
         ("GET", "/api/health/report"),
         ("POST", "/api/health/trash"),
+        ("GET", "/api/health/mp4"),
+        ("POST", "/api/health/repair"),
         ("POST", "/api/health/check"),
         ("GET", "/api/changes"),
         ("GET", "/api/backups"),

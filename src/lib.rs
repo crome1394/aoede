@@ -23,6 +23,7 @@ pub mod keeping;
 pub mod levels;
 pub mod library;
 pub mod lookup;
+pub mod mp4fix;
 pub mod retag;
 pub mod names;
 pub mod playlists;

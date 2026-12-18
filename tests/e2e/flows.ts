@@ -1141,6 +1141,7 @@ await p.click("#health-check");
 await p.waitForFunction(() => /The last check finished/.test(document.getElementById("health-progress")!.textContent!), { timeout: 60000 }).catch(() => {});
 await sleep(2000);
 check("the damage check finds the damaged file", (await summary("damaged")).includes("1") && (await text("#health-damaged")).includes("02 Broken.mp3") && /Damaged from/.test(await text("#health-damaged")), [await text("#health-progress"), await text("#health-damaged")]);
+check("damaged M4A files are listed (none here)", /Damaged M4A files\s*none/.test(await summary("mp4")), await summary("mp4"));
 check("duplicates are listed", (await text("#health-duplicates")).includes("Copies/Overture.mp3") && (await text("#health-duplicates")).includes("Tron/CD1/01.mp3"), await text("#health-duplicates"));
 check("leftovers are listed", (await text("#health-leftovers")).includes("Hits/Thumbs.db"), await text("#health-leftovers"));
 await shot("health");

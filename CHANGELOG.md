@@ -71,6 +71,14 @@ All notable changes to Aoede. The format follows
 - Song details can be written into WMA files (only their tags change; the
   audio and other attributes stay byte for byte). WMA's own names for sort
   order, compilation and MusicBrainz ids are read too.
+- Library health → Damaged M4A files: M4As another tag editor left with a
+  table of contents running over their audio (they play a moment, or
+  nothing, anywhere). A repair rebuilds the table from the audio on a
+  copy, kept only if ffmpeg then plays the whole song without an error;
+  the original goes to the library's trash, and Undo in the History puts
+  it back. Files that fail are left as they were, with the reason.
+  Editing such a file's details now says it is damaged, instead of
+  failing with the tag library's error.
 - Manage → Trash (admins): what each library's `.aoede-trash` holds (originals of
   edited songs, songs taken out), its size in the sidebar, and emptying it,
   all at once, per library or one batch at a time. Settings is 20% larger.

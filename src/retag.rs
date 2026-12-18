@@ -205,7 +205,7 @@ fn value_of(m: &Meta, field: &str) -> Value {
     }
 }
 
-fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
+pub(crate) fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
     use std::os::unix::fs::MetadataExt;
     meta.mtime() * 1_000_000_000 + meta.mtime_nsec()
 }
@@ -464,6 +464,10 @@ pub fn plan_undo(conn: &Connection, plan_id: i64) -> Result<std::result::Result<
 
 /// As `plan_undo`, holding the shared database only briefly (see `plan_shared`).
 pub fn plan_undo_shared(db: &parking_lot::Mutex<Connection>, plan_id: i64) -> Result<std::result::Result<Plan, Vec<Problem>>> {
+    let repairs: i64 = db.lock().query_row("SELECT count(*) FROM change_steps WHERE plan_id = ?1 AND op = 'repair'", [plan_id], |r| r.get(0))?;
+    if repairs > 0 {
+        return crate::mp4fix::plan_undo(&db.lock(), plan_id);
+    }
     let edits = undo_edits(&db.lock(), plan_id)?;
     plan_shared(db, &edits)
 }
@@ -761,7 +765,7 @@ fn packet_digest(path: &Path) -> Result<String> {
 /// Keeps the original in the trash, under its own path: a second name
 /// for the same file where hard links work, else a copy checked byte for
 /// byte. Returns where, relative to the library.
-fn keep_original(root: &Path, rel: &str, plan: i64) -> Result<String> {
+pub(crate) fn keep_original(root: &Path, rel: &str, plan: i64) -> Result<String> {
     let to_rel = format!("{TRASH}/plan-{plan}/{rel}");
     let to = root.join(&to_rel);
     if to.symlink_metadata().is_ok() {
