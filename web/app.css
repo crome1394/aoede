@@ -106,7 +106,7 @@ ul.pick:focus li.sel .n { color: inherit; }
 /* Track list */
 .tracklist { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
 .tl-head, .tl-row { display: grid; align-items: center; }
-.tl-head { border-bottom: 1px solid var(--line); font-size: .8rem; color: var(--muted); font-weight: 600; user-select: none; }
+.tl-head { overflow: hidden; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: .8rem; color: var(--muted); font-weight: 600; user-select: none; }
 .tl-head > div { padding: .35rem .6rem; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-head > div.sorted { color: var(--fg); }
 .tl-body { flex: 1; overflow: auto; position: relative; outline: none; }

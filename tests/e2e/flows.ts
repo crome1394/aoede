@@ -728,6 +728,23 @@ const colAfter = await p.$$eval(".tl-head > div", (cs, i) => cs[i].getBoundingCl
 const rowCell = await p.$$eval(".tl-row:not([hidden])", (rs, i) => rs[0].children[i].getBoundingClientRect().width, titleHead);
 check("a column resizes by dragging", Math.abs(colAfter - (colBefore - 120)) < 6 && Math.abs(rowCell - colAfter) < 2, { colBefore, colAfter, rowCell });
 check("the width is kept", await p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("aoede.ui")!).widths ?? {}).includes("title")));
+// Wider than the window: the headings scroll sideways with the rows.
+const gb2 = (await (await p.$$(".tl-head > div .grip"))[titleHead].boundingBox())!;
+await p.mouse.move(gb2.x + gb2.width / 2, gb2.y + gb2.height / 2);
+await p.mouse.down();
+await p.mouse.move(gb2.x + 1500, gb2.y + gb2.height / 2, { steps: 5 });
+await p.mouse.up();
+await sleep(300);
+const headSync = await p.evaluate(() => {
+  const body = document.querySelector(".tl-body") as HTMLElement;
+  body.scrollLeft = body.scrollWidth;
+  body.dispatchEvent(new Event("scroll"));
+  const last = (el: Element) => el.lastElementChild!.getBoundingClientRect();
+  const row = document.querySelector(".tl-row:not([hidden])")!;
+  return { scrolled: body.scrollLeft, head: last(document.querySelector(".tl-head")!).left, row: last(row).left };
+});
+check("the headings scroll sideways with the rows", headSync.scrolled > 500 && Math.abs(headSync.head - headSync.row) < 2, headSync);
+await p.evaluate(() => { (document.querySelector(".tl-body") as HTMLElement).scrollLeft = 0; });
 await p.$$eval(".tl-head > div .grip", (gs, i) => gs[i].dispatchEvent(new MouseEvent("dblclick", { bubbles: true })), titleHead);
 check("double-click gives the usual width back", await p.evaluate(() => !("title" in (JSON.parse(localStorage.getItem("aoede.ui")!).widths ?? {}))));
 

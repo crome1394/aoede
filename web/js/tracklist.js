@@ -86,10 +86,17 @@ export class TrackList {
     this.body.append(this.spacer, this.rowsEl);
     root.replaceChildren(this.head, this.body);
     this.body.addEventListener('scroll', () => {
+      // The headings scroll sideways with the rows.
+      if (this.head.scrollLeft !== this.body.scrollLeft) this.head.scrollLeft = this.body.scrollLeft;
       this.render();
       this.scrolledAt = performance.now();
     });
-    new ResizeObserver(() => this.render()).observe(this.body);
+    new ResizeObserver(() => {
+      // Room for the rows' scroll bar, so the headings can scroll as far as the rows.
+      this.head.style.paddingRight = `${this.body.offsetWidth - this.body.clientWidth}px`;
+      this.head.scrollLeft = this.body.scrollLeft;
+      this.render();
+    }).observe(this.body);
     this.body.addEventListener('keydown', (e) => this.key(e));
     this.rowsEl.addEventListener('mousedown', (e) => {
       const twice = this.secondClick(e);
