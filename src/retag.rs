@@ -554,8 +554,23 @@ fn put_back_ratings(path: &Path, frames: Vec<lofty::id3::v2::Frame<'static>>) ->
 
 fn write_tags(path: &Path, set: &Map<String, Value>) -> Result<()> {
     let mut tagged = open_tagged(path)?;
-    if tagged.tags().is_empty() {
-        tagged.insert_tag(Tag::new(tagged.primary_tag_type()));
+    // No tag of the format's main kind (an MP3 with only an ID3v1 tag,
+    // which holds only a list of genres and 30 letters): one is added, with
+    // what the others say, and the edit goes into all of them.
+    let primary = tagged.primary_tag_type();
+    if tagged.tag(primary).is_none() {
+        let mut main = Tag::new(primary);
+        for other in tagged.tags() {
+            for item in other.items() {
+                if main.get(item.key()).is_none() {
+                    main.push(item.clone());
+                }
+            }
+            for picture in other.pictures() {
+                main.push_picture(picture.clone());
+            }
+        }
+        tagged.insert_tag(main);
     }
     let kinds: Vec<_> = tagged.tags().iter().map(Tag::tag_type).collect();
     for kind in kinds {

@@ -1349,6 +1349,15 @@ fn editing_tags_copes_with_old_rips() {
     let size3 = |shift: usize| u8::try_from(n3 >> shift & 0x7f).unwrap();
     let damaged = [b"ID3\x03\0\0".as_slice(), &[size3(21), size3(14), size3(7), size3(0)], &frames3, audio].concat();
     std::fs::write(lab.music.join("Old/03.mp3"), &damaged).unwrap();
+    // Only an ID3v1 tag, whose genre is a number from a fixed list.
+    let mut only_v1 = b"TAG".to_vec();
+    for (text, width) in [("Only Old", 30), ("Old Band", 30), ("Old Album", 30), ("1999", 4), ("", 30)] {
+        let mut field = text.as_bytes().to_vec();
+        field.resize(width, 0);
+        only_v1.extend(field);
+    }
+    only_v1.push(67);
+    std::fs::write(lab.music.join("Old/04.mp3"), [audio, &only_v1].concat()).unwrap();
     let sound = retag::audio_digest(&lab.music.join("Old/01.mp3")).unwrap();
     assert!(sound.starts_with(&format!("{}:", audio.len())), "the audio found between the tags: {sound}");
 
@@ -1385,6 +1394,20 @@ fn editing_tags_copes_with_old_rips() {
     assert_eq!(retag::audio_digest(&lab.music.join("Old/03.mp3")).unwrap(), damaged_sound);
     let at = written.windows(4).position(|w| w == b"POPM").expect("the rating is still there");
     assert_eq!(&written[at + 10..at + 10 + popm.len()], popm.as_slice(), "the rating, as it was");
+
+    let conn = db::open(&lab.db()).unwrap();
+    let v1_id = lab.id_of("Old/04.mp3").unwrap();
+    let fourth = retag::plan(&conn, &[(v1_id, json!({ "genre": "Psy-Trance" }).as_object().unwrap().clone())]).unwrap().unwrap();
+    assert!(changes::claim(&conn, fourth.id).unwrap());
+    drop(conn);
+    changes::apply(&lab.db(), &lab.dir, fourth.id).unwrap();
+    let m = aoede::tags::read(&lab.music.join("Old/04.mp3")).unwrap();
+    assert_eq!(
+        (m.genre.as_deref(), m.title.as_deref(), m.artist.as_deref(), m.album.as_deref(), m.year),
+        (Some("Psy-Trance"), Some("Only Old"), Some("Old Band"), Some("Old Album"), Some(1999)),
+        "a genre not in ID3v1's list goes into a new ID3v2 tag, with the rest"
+    );
+    assert!(std::fs::read(lab.music.join("Old/04.mp3")).unwrap().starts_with(b"ID3"));
 
     let path = lab.music.join("Old/01.mp3");
     let m = aoede::tags::read(&path).unwrap();
