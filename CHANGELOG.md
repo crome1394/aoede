@@ -59,6 +59,9 @@ All notable changes to Aoede. The format follows
 - Settings → Playlists lists your smart playlists: Show (in the sidebar or
   not), Edit rules…, and for built-in ones Back to the default.
 - The info window has Copy name beside the file's path along the bottom.
+- Saving details into a file with damaged tags works (what cannot be read,
+  such as a year of blank spaces, is left out; the plan says so), and MP3s
+  keep their rating and play count frames exactly as they were.
 - Saving details into an MP3 whose audio starts like an AAC frame no longer
   fails (the file is opened as its extension says first).
 - Song details can be written into WMA files (only their tags change; the
