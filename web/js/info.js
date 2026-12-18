@@ -309,13 +309,13 @@ async function copyText(text) {
   }
 }
 
-/// The Copy button beside the file's path.
+/// The Copy button beside the file's path: copies the file's name alone.
 function setupPathCopy() {
   const b = $('info-path-copy');
   b.addEventListener('click', async () => {
-    await copyText($('info-path').textContent);
+    await copyText($('info-path').textContent.split('/').pop());
     b.textContent = 'Copied';
-    setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+    setTimeout(() => { b.textContent = 'Copy name'; }, 1500);
   });
 }
 

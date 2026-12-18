@@ -332,7 +332,7 @@ await p.browserContext().overridePermissions(new URL(p.url()).origin, ["clipboar
 await p.click("#info-path-copy");
 await sleep(200);
 const copied = await p.evaluate(() => navigator.clipboard.readText()).catch((e) => String(e));
-check("Copy beside it puts the path on the clipboard", copied === (await text("#info-path")) && (await text("#info-path-copy")) === "Copied", copied);
+check("Copy name beside it puts the file's name on the clipboard", copied === "01.mp3" && (await text("#info-path-copy")) === "Copied", copied);
 // Moved by its heading; opened again, it stays where it was put.
 const infoBox = () => p.$eval("#info", (d) => { const r = d.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width) }; });
 const infoBefore = await infoBox();
