@@ -1711,3 +1711,46 @@ fn a_damaged_m4a_is_repaired_on_a_copy_and_put_back_by_undo() {
     assert_eq!(std::fs::read(&path).unwrap(), broken);
     assert!(!kept.exists());
 }
+
+#[test]
+fn one_copy_of_each_song_keeps_albums_whole() {
+    use aoede::browse::{self, Filter};
+    let Some(lab) = Lab::new("dups") else { return };
+    let song = [("artist", "Band"), ("title", "Hit")];
+    lab.make("Band/Album/01 Hit.mp3", 440, &[song[0], song[1], ("album", "Album")]);
+    lab.make("Band/Album/02 Other.mp3", 450, &[("artist", "Band"), ("title", "Other"), ("album", "Album")]);
+    lab.make("Various/Now 1/05 Hit.mp3", 460, &[song[0], song[1], ("album", "Now 1"), ("album_artist", "Various Artists")]);
+    lab.make("Lossless/Album/01 Hit.flac", 470, &[song[0], song[1], ("album", "Album")]);
+    let conn = db::open(&lab.db()).unwrap();
+    library::add(&conn, "Test", &lab.music, "music").unwrap();
+    lab.scan(false);
+    let id = |p: &str| lab.id_of(p).unwrap();
+    let rank = |p: &str| conn.query_row("SELECT dup_rank FROM tracks WHERE id = ?1", [id(p)], |r| r.get::<_, Option<i64>>(0)).unwrap();
+    assert_eq!(
+        [rank("Lossless/Album/01 Hit.flac"), rank("Band/Album/01 Hit.mp3"), rank("Various/Now 1/05 Hit.mp3"), rank("Band/Album/02 Other.mp3")],
+        [Some(0), Some(1), Some(2), None],
+        "lossless first, then the album's own copy over the compilation's; a song with no copy has no rank"
+    );
+    let paths = |f: &Filter| browse::tracks(&conn, f, "title", false, 0, 50).unwrap().rows.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+    let one = Filter { one_copy: true, ..yours() };
+    assert_eq!(paths(&yours()).len(), 4, "off: every copy");
+    assert_eq!(paths(&one), ["Lossless/Album/01 Hit.flac", "Band/Album/02 Other.mp3"]);
+    assert_eq!(paths(&Filter { q: Some("hit".into()), ..one.clone() }), ["Lossless/Album/01 Hit.flac"], "search too");
+    // An album keeps every track: the compilation stays whole.
+    assert_eq!(paths(&Filter { album: Some("Now 1".into()), ..one.clone() }), ["Various/Now 1/05 Hit.mp3"]);
+    // Within a filter the best copy it shows is kept: the compilation's
+    // artist shows its copy when the better ones are under another.
+    assert_eq!(paths(&Filter { artist: Some("Various Artists".into()), ..one.clone() }), ["Various/Now 1/05 Hit.mp3"]);
+    // The browser and albums are left whole.
+    assert_eq!(browse::columns(&conn, &one).unwrap().albums.len(), browse::columns(&conn, &yours()).unwrap().albums.len());
+
+    // A copy chosen by hand shows instead, and stays chosen after a scan.
+    assert!(aoede::dups::choose(&conn, id("Various/Now 1/05 Hit.mp3")).unwrap());
+    lab.scan(true);
+    assert_eq!(paths(&one), ["Various/Now 1/05 Hit.mp3", "Band/Album/02 Other.mp3"]);
+    assert!(!aoede::dups::choose(&conn, id("Band/Album/02 Other.mp3")).unwrap(), "no other copy");
+
+    // Each person's own setting.
+    aoede::dups::set_one_copy(&conn, 1, true).unwrap();
+    assert!(aoede::dups::one_copy(&conn, 1).unwrap() && !aoede::dups::one_copy(&conn, 2).unwrap());
+}

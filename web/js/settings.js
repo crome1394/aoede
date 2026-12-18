@@ -1,7 +1,7 @@
 // The settings window. Everything here belongs to this browser (kept in
 // localStorage), so a phone and a desktop can each look their own way.
 
-import { api, count, el } from './api.js';
+import { api, count, el, n } from './api.js';
 import { confirmBox } from './playlists.js';
 import * as pl from './playlists.js';
 import { signOut } from './signin.js';
@@ -239,7 +239,19 @@ function mayText(u) {
 
 /// Every smart playlist: shown in the sidebar or not, its rules, and
 /// for the built-in ones their usual rules again.
+async function drawOneCopy() {
+  try {
+    const o = await api('settings/one-copy');
+    $('set-one-copy').checked = o.on;
+    $('one-copy-msg').className = 'muted small';
+    $('one-copy-msg').textContent = `${n(o.songs_with_copies)} songs have another copy; on, ${n(o.left_out)} of them are left out of the song list.`;
+  } catch (e) {
+    $('one-copy-msg').textContent = e.message;
+  }
+}
+
 async function drawSmart() {
+  drawOneCopy();
   await pl.load();
   const msg = $('smartlists-msg');
   const act = async (work, done) => {
@@ -547,6 +559,15 @@ export function setup(hooks = {}) {
   });
   $('users-add').addEventListener('submit', addUser);
   setupEditing();
+  $('set-one-copy').addEventListener('change', async (e) => {
+    try {
+      await api('settings/one-copy', { method: 'PUT', body: JSON.stringify({ on: e.target.checked }) });
+      changedHook?.();
+    } catch (err) {
+      e.target.checked = !e.target.checked;
+      $('one-copy-msg').textContent = err.message;
+    }
+  });
   // Without backups, that tab holds only your own export.
   if (!who.may('admin')) $('tab-backups').textContent = 'Export';
   $('acct-signout').addEventListener('click', signOut);

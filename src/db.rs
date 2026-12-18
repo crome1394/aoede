@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -142,8 +142,25 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             Ok(())
         })?;
     }
+    if version < 16 {
+        conn.execute_batch(&format!("BEGIN;{SCHEMA_16}PRAGMA user_version = 16;COMMIT;"))?;
+        crate::dups::refresh(conn)?;
+    }
     Ok(())
 }
+
+/// Copies of one song (see `dups`): each copy's group and its rank in it
+/// (0 is shown under "Show one copy of each song"), and copies chosen by
+/// hand.
+const SCHEMA_16: &str = "
+ALTER TABLE tracks ADD COLUMN dup_key TEXT;
+ALTER TABLE tracks ADD COLUMN dup_rank INTEGER;
+CREATE INDEX tracks_dups ON tracks (dup_key, dup_rank);
+CREATE TABLE dup_choices (
+    key      TEXT PRIMARY KEY,
+    track_id INTEGER NOT NULL
+) STRICT;
+";
 
 /// Editing tags (after 0.1): a step that writes tags into a file keeps
 /// what it sets and what was there, so it can be shown and undone:

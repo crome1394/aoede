@@ -183,6 +183,8 @@ impl Scanner {
                     self.chapters(&conn, lib, full)?;
                 }
             }
+            // Copies of one song, for "Show one copy of each song".
+            crate::dups::refresh(&conn)?;
             // Tags first for every library, so the whole collection can be
             // browsed sooner; the slow waveforms after.
             for lib in libs.iter().filter(|l| l.waveforms) {
@@ -244,6 +246,7 @@ impl Scanner {
             if !self.stopping() {
                 self.chapters(&conn, &lib, false)?;
             }
+            crate::dups::refresh(&conn)?;
             if lib.waveforms && !self.stopping() {
                 self.waveforms(&conn, &lib)?;
             }

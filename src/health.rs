@@ -313,6 +313,9 @@ pub struct Song {
     pub damaged: bool,
     pub plays: i64,
     pub when: Option<i64>,
+    /// Its place among copies of the song (see `dups`): 0 is shown under
+    /// "Show one copy of each song"; none when it has no other copy.
+    pub copy_rank: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -370,7 +373,7 @@ pub struct Report {
 
 const SONG: &str = "SELECT t.id, l.name, t.path, t.title, t.artist, t.format, t.bitrate, t.duration_ms, t.size,
     coalesce(c.problem, t.problem), coalesce(c.ok = 0, 0), (SELECT coalesce(sum(u.plays), 0) FROM user_tracks u WHERE u.track_id = t.id),
-    t.missing_since
+    t.missing_since, t.dup_rank
     FROM tracks t JOIN libraries l ON l.id = t.library_id
     LEFT JOIN track_checks c ON c.track_id = t.id AND c.mtime = t.mtime";
 
@@ -389,6 +392,7 @@ fn song(r: &rusqlite::Row) -> rusqlite::Result<Song> {
         damaged: r.get(10)?,
         plays: r.get(11)?,
         when: r.get(12)?,
+        copy_rank: r.get(13)?,
     })
 }
 

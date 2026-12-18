@@ -147,7 +147,17 @@ function draw() {
       const kept = keep.get(gi) === s.id;
       const parts = [el('label', { class: 'keep' }, radio, 'keep')];
       parts.push(kept ? el('span', { class: 'spacer' }) : check(trash, s.id, `Move ${s.path} to the trash`));
-      box.append(songLine(s, parts));
+      const line = songLine(s, parts);
+      // Which copy "Show one copy of each song" shows.
+      if (s.copy_rank === 0) {
+        line.append(el('span', { class: 'badge', text: 'shown', title: 'The copy shown when "Show one copy of each song" is on' }));
+      } else if (s.copy_rank != null) {
+        const b = button('Show this copy', () => showCopy(s), null);
+        b.classList.add('small');
+        b.title = 'Show this copy instead when "Show one copy of each song" is on; nothing is moved';
+        line.append(b);
+      }
+      box.append(line);
     }
     return box;
   });
@@ -184,7 +194,7 @@ function draw() {
   $('health-sections').replaceChildren(
     section('damaged', 'Damaged files', r.damaged, [el('p', { class: 'muted small', text: 'Flagged only: never moved or hidden, and they still play up to the damage. A good copy elsewhere (a backup) is the fix.' }), ...damaged], true),
     section('mp4', 'Damaged M4A files', r.mp4, [el('p', { class: 'muted small', text: 'Their table of contents runs over their audio (left so by another tag editor), so they play a moment, or nothing, anywhere, and their details cannot be edited. The audio is all there: a repair rebuilds the table from it, on a copy, kept only if the whole song then plays without an error; the original goes to the library’s trash, and Undo in the History puts it back.' }), ...mp4, mp4Buttons], true),
-    section('duplicates', 'Duplicates', r.duplicates, [el('p', { class: 'muted small', text: 'The suggested copy to keep is not damaged and has the best quality. Copies moved to the trash give their plays, rating and playlist places to the one kept.' }), ...dups, dupButtons], true),
+    section('duplicates', 'Duplicates', r.duplicates, [el('p', { class: 'muted small', text: 'The suggested copy to keep is not damaged and has the best quality. Copies moved to the trash give their plays, rating and playlist places to the one kept. Or leave them all: with “Show one copy of each song” (Settings › Playlists), the song list shows only the copy marked shown, and albums keep every track.' }), ...dups, dupButtons], true),
     section('missing', 'Missing files', r.missing, [el('p', { class: 'muted small', text: 'Songs whose files were not found at the last scan. A file that was moved is found again by the next scan, plays and all; forget only songs that are gone for good.' }), ...missing, missButtons]),
     section('unreadable', 'Files that cannot be read', r.unreadable, unreadable),
     section('leftovers', 'Leftovers that are not music', r.leftovers, [el('p', { class: 'muted small', text: 'Found by scans as they read each folder; a full scan lists them everywhere. Pictures, cue sheets, playlists and rip logs are not listed.' }), ...left, leftButtons]),
@@ -236,6 +246,16 @@ function trashChosen() {
     done: (k) => `Moved ${count(k, 'file')} to the trash.`,
     after: () => { hooks.changed(); load(); },
   });
+}
+
+async function showCopy(s) {
+  try {
+    await api('health/shown', { method: 'POST', body: JSON.stringify({ track: s.id }) });
+    hooks.changed();
+    await load();
+  } catch (e) {
+    $('health-progress').textContent = e.message;
+  }
 }
 
 function repairChosen() {

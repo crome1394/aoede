@@ -71,6 +71,14 @@ All notable changes to Aoede. The format follows
 - Song details can be written into WMA files (only their tags change; the
   audio and other attributes stay byte for byte). WMA's own names for sort
   order, compilation and MusicBrainz ids are read too.
+- Show one copy of each song (Settings → Playlists, each person's own): the
+  song list, search and smart playlists show only the best copy of a song
+  that is in the library more than once (the same artist, title and
+  length): undamaged, lossless over lossy, the higher bit rate, the album's
+  own copy over a compilation's. Albums, folders and the browser still
+  show every track, so compilations stay whole; nothing is moved. Library
+  health → Duplicates marks the copy shown, and Show this copy picks
+  another.
 - Library health → Damaged M4A files: M4As another tag editor left with a
   table of contents running over their audio (they play a moment, or
   nothing, anywhere). A repair rebuilds the table from the audio on a

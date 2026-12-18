@@ -13,6 +13,7 @@ pub mod chapters;
 pub mod config;
 pub mod db;
 pub mod download;
+pub mod dups;
 pub mod export;
 pub mod group;
 pub mod guess;

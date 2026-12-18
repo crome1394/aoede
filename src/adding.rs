@@ -36,6 +36,7 @@ pub fn routes() -> Router<State> {
         .route("/health/trash", post(trash))
         .route("/health/mp4", get(mp4_damaged))
         .route("/health/repair", post(repair))
+        .route("/health/shown", post(shown))
         .route("/tags", post(edit_tags))
         .route("/lookup/album", post(lookup_album))
         .route("/lookup/start", get(lookup_start))
@@ -287,6 +288,21 @@ async fn mp4_damaged(AxState(state): AxState<State>, Extension(me): Extension<Us
         Ok(Ok(r)) => Json(r).into_response(),
         Ok(Err(e)) => failed(&e),
         Err(e) => failed(&e.into()),
+    }
+}
+
+#[derive(Deserialize)]
+struct Shown {
+    track: i64,
+}
+
+/// Makes this copy of a song the one shown under "Show one copy of each
+/// song", for everyone; nothing changes on disk.
+async fn shown(AxState(state): AxState<State>, Json(s): Json<Shown>) -> Response {
+    match crate::dups::choose(&state.db.lock(), s.track) {
+        Ok(true) => Json(json!({ "shown": s.track })).into_response(),
+        Ok(false) => refuse(StatusCode::CONFLICT, "That song has no other copy."),
+        Err(e) => failed(&e),
     }
 }
 

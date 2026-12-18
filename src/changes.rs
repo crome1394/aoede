@@ -541,6 +541,7 @@ pub fn apply(db_path: &Path, data: &Path, id: i64) -> Result<()> {
                 scanner.index_folders(&conn, &lib, &folders)?;
             }
         }
+        crate::dups::refresh(&conn)?;
         inbox::remove(&conn, data, &done_uploads)?;
         if failure.is_none() && unrepaired > 0 {
             failure = Some(format!("{unrepaired} of the files could not be repaired and were left as they were; the History lists why"));

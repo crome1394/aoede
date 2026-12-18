@@ -340,6 +340,15 @@
     <p class="muted small">Off, the info window stays open on the song, with Undo in it. For this browser only.</p>
   </section>
   <section data-panel="smartlists" hidden>
+    <h3>Copies of one song</h3>
+    <label class="check"><input id="set-one-copy" type="checkbox"> Show one copy of each song</label>
+    <p class="muted small">The song list, search and smart playlists show only the best copy of a song
+      that is in the library more than once (the same artist, title and length): lossless over lossy,
+      the higher bit rate, the album's own copy over a compilation's. Albums, folders and the browser
+      still show every track, so compilations stay whole. Nothing is moved or deleted; Library health ›
+      Duplicates can choose which copy shows. For you only.</p>
+    <p id="one-copy-msg" class="small" aria-live="polite"></p>
+    <h3>Smart playlists</h3>
     <p class="muted small">Your smart playlists fill themselves from their rules. Edit rules… changes
       what each holds: for <b>Mixes</b>, what counts as a mix (a length, genres, libraries);
       <b>Unfinished</b> holds the songs of Mixes you stopped part way. Show puts one in the sidebar.</p>

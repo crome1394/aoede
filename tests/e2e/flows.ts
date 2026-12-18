@@ -1162,6 +1162,29 @@ check("damaged M4A files are listed (none here)", /Damaged M4A files\s*none/.tes
 check("duplicates are listed", (await text("#health-duplicates")).includes("Copies/Overture.mp3") && (await text("#health-duplicates")).includes("Tron/CD1/01.mp3"), await text("#health-duplicates"));
 check("leftovers are listed", (await text("#health-leftovers")).includes("Hits/Thumbs.db"), await text("#health-leftovers"));
 await shot("health");
+// Show one copy of each song: the copy marked shown is the only one in the
+// song list; Show this copy picks the other.
+const total = () => p.evaluate(async () => (await (await fetch("/api/tracks?limit=1")).json()).total as number);
+const allSongs = await total();
+await p.click("#settings-button");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="smartlists"]') as HTMLElement).click());
+await p.waitForFunction(() => /another copy/.test(document.getElementById("one-copy-msg")!.textContent!), { timeout: 5000 }).catch(() => {});
+check("Settings says how many songs have a copy", /^2 songs have another copy; on, 1 of them/.test(await text("#one-copy-msg")), await text("#one-copy-msg"));
+await p.click("#set-one-copy");
+for (let i = 0; i < 50 && (await total()) !== allSongs - 1; i++) await sleep(100);
+check("one copy on: one song fewer in the list", (await total()) === allSongs - 1, [allSongs, await total()]);
+await p.evaluate(() => (document.getElementById("settings") as HTMLDialogElement).close());
+const shownPath = () => p.$$eval("#health-duplicates .item", (is) => is.find((i) => [...i.querySelectorAll(".badge")].some((b) => b.textContent === "shown"))?.querySelector(".path")?.textContent ?? "");
+const wasShown = await shownPath();
+await p.evaluate(() => ([...document.querySelectorAll("#health-duplicates button")].find((b) => b.textContent === "Show this copy") as HTMLElement).click());
+await p.waitForFunction((w) => {
+  const i = [...document.querySelectorAll("#health-duplicates .item")].find((i) => [...i.querySelectorAll(".badge")].some((b) => b.textContent === "shown"));
+  return i && i.querySelector(".path")!.textContent !== w;
+}, { timeout: 5000 }, wasShown).catch(() => {});
+check("Show this copy moves which copy is shown", wasShown !== "" && (await shownPath()) !== "" && (await shownPath()) !== wasShown, [wasShown, await shownPath()]);
+await p.evaluate(() => fetch("/api/settings/one-copy", { method: "PUT", headers: { "content-type": "application/json", "x-aoede": "1" }, body: JSON.stringify({ on: false }) }));
+check("one copy off: every song again", (await total()) === allSongs, [allSongs, await total()]);
+await shot("health");
 await p.evaluate(() => [...document.querySelectorAll("#health-duplicates button")].find((b) => b.textContent!.startsWith("Choose every"))!.click());
 await sleep(300);
 await p.click("#health-trash-dups");

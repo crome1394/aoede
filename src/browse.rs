@@ -39,6 +39,11 @@ pub struct Filter {
     /// chosen (All music).
     #[serde(skip)]
     pub hidden: Vec<i64>,
+    /// "Show one copy of each song": the song list leaves out a song with a
+    /// better copy (see `dups`) that the same filter shows. Not where an
+    /// album is chosen, nor in a plain playlist: those keep every track.
+    #[serde(skip)]
+    pub one_copy: bool,
 }
 
 /// A song shown with a guessed name (the same test as the rows' `guessed`).
@@ -63,13 +68,28 @@ impl Filter {
     /// The WHERE clause, leaving out the levels named in `skip` (the column
     /// browser lists each level filtered by the levels above it only).
     fn clause(&self, skip: &[&str]) -> Where {
-        let mut sql = vec!["t.status = 'ok'".to_string()];
+        let mut w = self.clause_as("t", skip);
+        if self.one_copy && self.album.is_none() && self.list.is_none() {
+            // Left out when a better copy passes the same filter.
+            let inner = self.clause_as("o", skip);
+            w.sql = format!(
+                "{} AND (t.dup_key IS NULL OR NOT EXISTS (SELECT 1 FROM tracks o WHERE o.dup_key = t.dup_key AND o.dup_rank < t.dup_rank AND {}))",
+                w.sql, inner.sql
+            );
+            w.args.extend(inner.args);
+        }
+        w
+    }
+
+    /// The WHERE clause for the tracks table under the name `a`.
+    fn clause_as(&self, a: &str, skip: &[&str]) -> Where {
+        let mut sql = vec![format!("{a}.status = 'ok'")];
         let mut args: Vec<Sql> = Vec::new();
         if let Some(l) = self.library {
-            sql.push("t.library_id = ?".into());
+            sql.push(format!("{a}.library_id = ?"));
             args.push(l.into());
         } else if self.members.is_none() && !self.hidden.is_empty() {
-            sql.push(format!("t.library_id NOT IN ({})", vec!["?"; self.hidden.len()].join(", ")));
+            sql.push(format!("{a}.library_id NOT IN ({})", vec!["?"; self.hidden.len()].join(", ")));
             args.extend(self.hidden.iter().map(|&h| Sql::from(h)));
         }
         let mut text = |name: &str, column: &str, value: &Option<String>| {
@@ -77,22 +97,22 @@ impl Filter {
                 return;
             }
             if let Some(v) = value {
-                sql.push(format!("coalesce({column}, '') = ? COLLATE NOCASE"));
+                sql.push(format!("coalesce({a}.{column}, '') = ? COLLATE NOCASE"));
                 args.push(v.clone().into());
             }
         };
-        text("genre", "t.genre", &self.genre);
-        text("artist", "t.group_artist", &self.artist);
-        text("album", "t.group_album", &self.album);
+        text("genre", "genre", &self.genre);
+        text("artist", "group_artist", &self.artist);
+        text("album", "group_album", &self.album);
         if let Some((members, member_args)) = &self.members {
-            sql.push(format!("t.id IN ({members})"));
+            sql.push(format!("{a}.id IN ({members})"));
             args.extend(member_args.iter().cloned());
         }
         if self.guessed {
-            sql.push(GUESSED.into());
+            sql.push(GUESSED.replace("t.", &format!("{a}.")));
         }
         if let Some(q) = self.q.as_deref().and_then(fts_query) {
-            sql.push("t.id IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)".into());
+            sql.push(format!("{a}.id IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)"));
             args.push(q.into());
         }
         Where { sql: sql.join(" AND "), args }
@@ -330,7 +350,7 @@ const GUESSED_ARTIST: &str = "(t.artist IS NULL AND t.album_artist IS NULL AND t
 pub fn columns(conn: &Connection, f: &Filter) -> Result<Columns> {
     // `guessed`: every track's value for this entry comes from file names.
     let list = |column: &str, guessed: &str, order: &str, skip: &[&str]| -> Result<Vec<Entry>> {
-        let w = f.clause(skip);
+        let w = f.clause_as("t", skip);
         let mut stmt = conn.prepare(&format!(
             "SELECT coalesce({column}, '') AS name, count(*), min({guessed}) FROM tracks t WHERE {} GROUP BY name COLLATE NOCASE ORDER BY {order}",
             w.sql
@@ -350,7 +370,7 @@ pub fn columns(conn: &Connection, f: &Filter) -> Result<Columns> {
 /// Albums matching the filter (all levels but those in `skip`), sorted by
 /// artist then album, as for the album grid.
 pub fn albums(conn: &Connection, f: &Filter, skip: &[&str]) -> Result<Vec<Album>> {
-    let w = f.clause(skip);
+    let w = f.clause_as("t", skip);
     let mut stmt = conn.prepare(&format!(
         // The names must not be "album" or "artist": GROUP BY would take
         // those as the tag columns and split compilations by artist.

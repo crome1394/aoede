@@ -31,6 +31,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/scan", get(scan_status).merge(post(scan_start).layer(from_fn(need_fix_library))))
         .route("/scan/stop", post(scan_stop).layer(from_fn(need_fix_library)))
         .route("/libraries/{id}/hidden", put(library_hide))
+        .route("/settings/one-copy", get(one_copy).put(one_copy_set))
         .route("/libraries/{id}/rescan", post(rescan_folder).layer(from_fn(need_fix_library)))
         .route("/libraries/{id}/counts", get(folder_counts).layer(from_fn(need_fix_library)))
         .route("/libraries/{id}/subfolders", get(library_subfolders).layer(from_fn(need_fix_library)))
@@ -232,6 +233,32 @@ async fn scan_start(AxState(state): AxState<State>, Extension(me): Extension<Use
 }
 
 #[derive(Deserialize)]
+struct OneCopy {
+    on: bool,
+}
+
+/// Whether the asker sees one copy of each song in the song list, and how
+/// many songs have another copy.
+async fn one_copy(AxState(state): AxState<State>, Extension(me): Extension<User>) -> Response {
+    let conn = state.db.lock();
+    let copies = conn.query_row("SELECT count(*) FROM tracks WHERE status = 'ok' AND dup_key IS NOT NULL", [], |r| r.get::<_, i64>(0));
+    let hidden = conn.query_row("SELECT count(*) FROM tracks WHERE status = 'ok' AND dup_rank > 0", [], |r| r.get::<_, i64>(0));
+    match (crate::dups::one_copy(&conn, me.id), copies, hidden) {
+        (Ok(on), Ok(copies), Ok(hidden)) => Json(json!({ "on": on, "songs_with_copies": copies, "left_out": hidden })).into_response(),
+        (Err(e), _, _) => failed(&e),
+        (_, Err(e), _) | (_, _, Err(e)) => failed(&e.into()),
+    }
+}
+
+/// Only the asker's own list changes.
+async fn one_copy_set(AxState(state): AxState<State>, Extension(me): Extension<User>, Json(o): Json<OneCopy>) -> Response {
+    match crate::dups::set_one_copy(&state.db.lock(), me.id, o.on) {
+        Ok(()) => Json(json!({ "on": o.on })).into_response(),
+        Err(e) => failed(&e),
+    }
+}
+
+#[derive(Deserialize)]
 struct Hide {
     hidden: bool,
 }
@@ -391,6 +418,7 @@ impl ListQuery {
             q: self.q.clone(),
             guessed: self.guessed.unwrap_or(false),
             hidden: if self.library.is_none() && members.is_none() { library::hidden(conn, user)? } else { Vec::new() },
+            one_copy: crate::dups::one_copy(conn, user)?,
             members,
             list,
             user,
