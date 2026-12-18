@@ -507,6 +507,52 @@ pub fn write(path: &Path, set: &Map<String, Value>) -> Result<()> {
     if crate::asf::is_asf(path) {
         return crate::asf::write(path, set);
     }
+    // Ratings and play counts (POPM) go through the tag writer as star
+    // ratings and come back changed (another player's name, 0 stars as 1):
+    // they are put back as they were afterwards.
+    let ratings = mp3_ratings(path);
+    write_tags(path, set)?;
+    if let Some(frames) = ratings {
+        put_back_ratings(path, frames)?;
+    }
+    Ok(())
+}
+
+fn mp3_options(mode: ParsingMode) -> ParseOptions {
+    parse_options().parsing_mode(mode).read_properties(false)
+}
+
+/// An MP3's `ID3v2` tag, read the way `open_tagged` would.
+fn read_mp3(path: &Path) -> Option<lofty::mpeg::MpegFile> {
+    use lofty::file::AudioFile;
+    let is_mp3 = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
+    if !is_mp3 {
+        return None;
+    }
+    [ParsingMode::BestAttempt, ParsingMode::Relaxed]
+        .into_iter()
+        .find_map(|mode| std::fs::File::open(path).ok().and_then(|mut f| lofty::mpeg::MpegFile::read_from(&mut f, mp3_options(mode)).ok()))
+}
+
+/// The POPM frames of an MP3, when it has any.
+fn mp3_ratings(path: &Path) -> Option<Vec<lofty::id3::v2::Frame<'static>>> {
+    let mp3 = read_mp3(path)?;
+    let frames: Vec<_> = mp3.id3v2()?.into_iter().filter(|f| f.id_str() == "POPM").cloned().collect();
+    (!frames.is_empty()).then_some(frames)
+}
+
+fn put_back_ratings(path: &Path, frames: Vec<lofty::id3::v2::Frame<'static>>) -> Result<()> {
+    let mut mp3 = read_mp3(path).context("reading the written copy again")?;
+    let tag = mp3.id3v2_mut().context("the written copy has no ID3v2 tag")?;
+    tag.retain(|f| f.id_str() != "POPM");
+    for f in frames {
+        tag.insert(f);
+    }
+    tag.save_to_path(path, WriteOptions::default().use_id3v23(true)).context("putting the ratings back")?;
+    Ok(())
+}
+
+fn write_tags(path: &Path, set: &Map<String, Value>) -> Result<()> {
     let mut tagged = open_tagged(path)?;
     if tagged.tags().is_empty() {
         tagged.insert_tag(Tag::new(tagged.primary_tag_type()));

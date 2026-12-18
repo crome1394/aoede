@@ -1340,6 +1340,15 @@ fn editing_tags_copes_with_old_rips() {
     let header2 = [b"ID3\x03\0\0".as_slice(), &[seven(21), seven(14), seven(7), seven(0)]].concat();
     let fooled = [header2, frames.clone(), vec![0x10, 0x68, 0x3b, 0x8a, 0xff, 0xf8, 0x12, 0x13, 0, 0, 0, 0], audio.to_vec()].concat();
     std::fs::write(lab.music.join("Old/02.mp3"), &fooled).unwrap();
+    // Damaged: a year of blank spaces (the tag reader gives up on it) and a
+    // rating frame with no player named and no rating, only a play count
+    // (the tag writer would make it a MusicBee 1-star rating).
+    let popm = b"\0\0\0\0\0\x05".to_vec();
+    let frames3 = [frame(b"TIT2", b"\0Damaged"), frame(b"TYER", b"\0    "), frame(b"POPM", &popm)].concat();
+    let n3 = frames3.len();
+    let size3 = |shift: usize| u8::try_from(n3 >> shift & 0x7f).unwrap();
+    let damaged = [b"ID3\x03\0\0".as_slice(), &[size3(21), size3(14), size3(7), size3(0)], &frames3, audio].concat();
+    std::fs::write(lab.music.join("Old/03.mp3"), &damaged).unwrap();
     let sound = retag::audio_digest(&lab.music.join("Old/01.mp3")).unwrap();
     assert!(sound.starts_with(&format!("{}:", audio.len())), "the audio found between the tags: {sound}");
 
@@ -1362,6 +1371,20 @@ fn editing_tags_copes_with_old_rips() {
     changes::apply(&lab.db(), &lab.dir, second.id).unwrap();
     assert_eq!(aoede::tags::read(&lab.music.join("Old/02.mp3")).unwrap().genre.as_deref(), Some("Rock"), "an MP3 that looks like AAC inside");
     assert_eq!(retag::audio_digest(&lab.music.join("Old/02.mp3")).unwrap(), fooled_sound);
+
+    let conn = db::open(&lab.db()).unwrap();
+    let damaged_id = lab.id_of("Old/03.mp3").unwrap();
+    let damaged_sound = retag::audio_digest(&lab.music.join("Old/03.mp3")).unwrap();
+    let third = retag::plan(&conn, &[(damaged_id, json!({ "genre": "Disco" }).as_object().unwrap().clone())]).unwrap().unwrap();
+    assert!(third.warnings.iter().any(|w| w.contains("damaged tags")), "{:?}", third.warnings);
+    assert!(changes::claim(&conn, third.id).unwrap());
+    drop(conn);
+    changes::apply(&lab.db(), &lab.dir, third.id).unwrap();
+    let written = std::fs::read(lab.music.join("Old/03.mp3")).unwrap();
+    assert_eq!(aoede::tags::read(&lab.music.join("Old/03.mp3")).unwrap().genre.as_deref(), Some("Disco"), "a damaged tag can be written");
+    assert_eq!(retag::audio_digest(&lab.music.join("Old/03.mp3")).unwrap(), damaged_sound);
+    let at = written.windows(4).position(|w| w == b"POPM").expect("the rating is still there");
+    assert_eq!(&written[at + 10..at + 10 + popm.len()], popm.as_slice(), "the rating, as it was");
 
     let path = lab.music.join("Old/01.mp3");
     let m = aoede::tags::read(&path).unwrap();
