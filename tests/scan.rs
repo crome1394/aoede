@@ -1677,6 +1677,9 @@ fn a_damaged_m4a_is_repaired_on_a_copy_and_put_back_by_undo() {
     let found: Vec<i64> = mp4fix::damaged(&conn, None, &[]).unwrap().iter().map(|d| d.id).collect();
     assert_eq!(found, [one, two]);
 
+    // Editing its details is refused, saying why.
+    let refused = retag::plan(&conn, &[(one, json!({ "genre": "Lounge" }).as_object().unwrap().clone())]).unwrap().unwrap_err();
+    assert!(refused[0].problem.contains("damaged"), "{:?}", refused[0].problem);
     // The one without its whole audio cannot be repaired.
     let refused = mp4fix::plan(&conn, &[one, two]).unwrap().unwrap_err();
     assert_eq!((refused.len(), refused[0].name.as_str()), (1, "Lounge/02.m4a"));

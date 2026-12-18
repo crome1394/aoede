@@ -390,6 +390,10 @@ fn read_files(wanted: Vec<Wanted>) -> Result<std::result::Result<Read, Vec<Probl
             say("The file cannot be opened.".into());
             continue;
         };
+        if crate::mp4fix::is_mp4(&full) && matches!(crate::mp4fix::sound(&full), Ok(false)) {
+            say("This file is damaged: its table of contents runs over its audio, so it does not play in full anywhere. Repair it first in Library health › Damaged M4A files.".into());
+            continue;
+        }
         if crate::asf::is_asf(&full) {
             if let Err(e) = crate::asf::writable(&full) {
                 say(format!("This WMA file cannot be written: {e}."));
