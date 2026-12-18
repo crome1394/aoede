@@ -1680,11 +1680,13 @@ fn a_damaged_m4a_is_repaired_on_a_copy_and_put_back_by_undo() {
     // Editing its details is refused, saying why.
     let refused = retag::plan(&conn, &[(one, json!({ "genre": "Lounge" }).as_object().unwrap().clone())]).unwrap().unwrap_err();
     assert!(refused[0].problem.contains("damaged"), "{:?}", refused[0].problem);
-    // The one without its whole audio cannot be repaired.
-    let refused = mp4fix::plan(&conn, &[one, two]).unwrap().unwrap_err();
+    // The one without its whole audio cannot be repaired: alone, refused;
+    // with others, left out and said so.
+    let refused = mp4fix::plan(&conn, &[two]).unwrap().unwrap_err();
     assert_eq!((refused.len(), refused[0].name.as_str()), (1, "Lounge/02.m4a"));
-
-    let plan = mp4fix::plan(&conn, &[one]).unwrap().unwrap();
+    let plan = mp4fix::plan(&conn, &[one, two]).unwrap().unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert!(plan.warnings[0].starts_with("Lounge/02.m4a: It cannot be repaired"), "{:?}", plan.warnings);
     assert!(changes::claim(&conn, plan.id).unwrap());
     drop(conn);
     changes::apply(&lab.db(), &lab.dir, plan.id).unwrap();

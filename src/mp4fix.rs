@@ -316,6 +316,7 @@ pub fn plan(conn: &Connection, tracks: &[i64]) -> Result<std::result::Result<Pla
     ensure!(!tracks.is_empty(), "no songs chosen");
     let libs = library::list(conn)?;
     let mut problems = Vec::new();
+    let mut cannot = Vec::new();
     let mut steps: Vec<(i64, String, i64, i64, Value)> = Vec::new();
     for &track in tracks {
         let row: Option<(i64, String)> =
@@ -338,18 +339,22 @@ pub fn plan(conn: &Connection, tracks: &[i64]) -> Result<std::result::Result<Pla
             continue;
         };
         if let Err(e) = candidates(&bytes) {
-            say(format!("It cannot be repaired: {e}."));
+            cannot.push(Problem { inbox_id: 0, name: path.clone(), problem: format!("It cannot be repaired: {e}.") });
             continue;
         }
         let meta = std::fs::metadata(&full)?;
         let size = i64::try_from(meta.len())?;
         steps.push((lib.id, path, size, track, json!({ "size": size, "mtime": crate::retag::mtime_ns(&meta) })));
     }
-    if !problems.is_empty() {
+    if !problems.is_empty() || steps.is_empty() && !cannot.is_empty() {
+        problems.extend(cannot);
         return Ok(Err(problems));
     }
     ensure!(!steps.is_empty(), "none of these songs is there to repair");
-    save(conn, "repair", &steps).map(Ok)
+    // Those past repair are left out, and said so: choosing all still works.
+    let mut plan = save(conn, "repair", &steps)?;
+    plan.warnings = cannot.into_iter().map(|p| format!("{}: {} It is left as it is.", p.name, p.problem)).collect();
+    Ok(Ok(plan))
 }
 
 fn save(conn: &Connection, op: &str, steps: &[(i64, String, i64, i64, Value)]) -> Result<Plan> {
