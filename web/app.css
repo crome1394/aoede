@@ -547,3 +547,8 @@ html.glass dialog:has(> dialog.floating[open]) { backdrop-filter: none; }
 .tl-row .better { color: var(--accent); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-row .better:hover { text-decoration: underline; }
 .tl-body:focus .tl-row.sel .better { color: var(--on-accent); }
+
+/* Settings → Activity */
+table.activity td { vertical-align: top; }
+table.activity tr.playing td:nth-child(3) strong { color: var(--accent); }
+table.activity .np-state { color: var(--accent); font-size: .8em; }

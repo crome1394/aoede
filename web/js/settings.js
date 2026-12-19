@@ -1,7 +1,7 @@
 // The settings window. Everything here belongs to this browser (kept in
 // localStorage), so a phone and a desktop can each look their own way.
 
-import { api, count, el, n } from './api.js';
+import { api, count, duration, el, n } from './api.js';
 import { confirmBox } from './playlists.js';
 import * as pl from './playlists.js';
 import { signOut } from './signin.js';
@@ -162,6 +162,76 @@ async function checkSpeed() {
   } finally {
     $('net-check').disabled = false;
   }
+}
+
+// ---- Activity tab (admins): who is signed in, what they play ---------------
+
+let activityTimer = null;
+
+async function drawActivity() {
+  clearTimeout(activityTimer);
+  const who = $('activity-who').value;
+  let a;
+  try {
+    a = await api(`activity?limit=100${who ? `&user=${who}` : ''}`);
+  } catch (e) {
+    $('activity-msg').textContent = e.message;
+    return;
+  }
+  $('activity-msg').textContent = '';
+  const pick = $('activity-who');
+  if (pick.options.length !== a.people.length + 1) {
+    pick.replaceChildren(el('option', { value: '', text: 'Everyone' }), ...a.people.map((p) => el('option', { value: String(p.id), text: p.name })));
+    pick.value = who;
+  }
+  const clock = (s) => duration(Math.max(0, Math.round(s * 1000)));
+  $('activity-devices').tBodies[0].replaceChildren(...(a.devices.length ? a.devices.map((d) => {
+    const p = d.playing;
+    const playing = p
+      ? el('td', {}, el('span', { class: 'np-state', text: p.paused ? '❚❚ ' : '▶ ', title: p.paused ? 'Paused' : 'Playing' }),
+        el('strong', { text: p.title }), el('div', { class: 'muted small', text: [p.artist, p.album].filter(Boolean).join(' — ') }),
+        el('div', { class: 'muted small', text: `${clock(p.position)}${p.duration_ms ? ` of ${duration(p.duration_ms)}` : ''}` }))
+      : el('td', { class: 'muted', text: '—' });
+    const out = el('td');
+    if (!d.current) {
+      const b = el('button', { type: 'button', class: 'quiet small', text: 'Sign out' });
+      b.addEventListener('click', async () => {
+        if (!(await confirmBox(`Sign out ${d.user}’s ${device(d.agent)}?`, 'Sign out', { note: 'That device has to sign in again to play anything.' }))) return;
+        try {
+          await api(`activity/sessions/${d.id}`, { method: 'DELETE' });
+        } catch (e) {
+          $('activity-msg').textContent = e.message;
+        }
+        drawActivity();
+      });
+      out.append(b);
+    }
+    return el('tr', { class: p ? 'playing' : '' },
+      el('td', { text: d.user }),
+      el('td', {}, device(d.agent), d.current ? ' (this browser)' : '', el('div', { class: 'muted small', text: `${d.ip} · signed in ${when(d.created)}` })),
+      playing,
+      el('td', { text: ago(d.last_seen) }),
+      out);
+  }) : [el('tr', {}, el('td', { colspan: 5, class: 'muted', text: 'No one is signed in.' }))]));
+  $('activity-plays').tBodies[0].replaceChildren(...(a.plays.length ? a.plays.map((p) => el('tr', {},
+    el('td', { text: when(p.at) }),
+    el('td', { text: p.user }),
+    el('td', {}, el('strong', { text: p.title }), el('div', { class: 'muted small', text: [p.artist, p.album].filter(Boolean).join(' — ') })),
+    el('td', { class: 'num', title: p.counted ? 'Counted as a play' : 'Not long enough to count as a play', text: `${clock(p.heard)}${p.duration_ms ? ` of ${duration(p.duration_ms)}` : ''}${p.counted ? ' ✓' : ''}` }),
+  )) : [el('tr', {}, el('td', { colspan: 4, class: 'muted', text: 'Nothing played yet.' }))]));
+  // Kept up to date while it is open.
+  activityTimer = setTimeout(() => {
+    if ($('settings').open && !document.querySelector('#settings [data-panel="activity"]').hidden) drawActivity();
+  }, 10000);
+}
+
+/// "2 minutes ago", "just now".
+function ago(secs) {
+  const d = Math.max(0, Date.now() / 1000 - secs);
+  if (d < 90) return 'just now';
+  if (d < 3600) return `${Math.round(d / 60)} minutes ago`;
+  if (d < 86400) return `${Math.round(d / 3600)} hours ago`;
+  return when(secs);
 }
 
 // ---- Account tab --------------------------------------------------------
@@ -553,12 +623,14 @@ export function setup(hooks = {}) {
       if (tab === 'about') drawAbout();
       if (tab === 'backups') drawBackups();
       if (tab === 'users') drawUsers();
+      if (tab === 'activity') drawActivity();
       if (tab === 'editing') drawEditing();
       if (tab === 'smartlists') drawSmart();
     },
   });
   $('users-add').addEventListener('submit', addUser);
   setupEditing();
+  $('activity-who').addEventListener('change', () => drawActivity());
   $('set-one-copy').addEventListener('change', async (e) => {
     try {
       await api('settings/one-copy', { method: 'PUT', body: JSON.stringify({ on: e.target.checked }) });

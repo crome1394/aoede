@@ -71,6 +71,7 @@ pub fn routes(state: State) -> Router<State> {
         .merge(crate::adding::routes())
         .merge(crate::keeping::routes())
         .merge(crate::account::routes())
+        .merge(crate::activity::routes())
         .layer(axum::middleware::from_fn_with_state(state, crate::account::require))
         .route("/health", get(health))
         .merge(crate::account::public_routes())
@@ -157,7 +158,7 @@ async fn track_stats(AxState(state): AxState<State>, Extension(me): Extension<Us
     }
 }
 
-fn failed(e: &anyhow::Error) -> Response {
+pub(crate) fn failed(e: &anyhow::Error) -> Response {
     tracing::error!("{e:#}");
     (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": format!("{e:#}") }))).into_response()
 }
@@ -903,7 +904,7 @@ struct PortChange {
     force: bool,
 }
 
-fn refuse(status: StatusCode, message: &str) -> Response {
+pub(crate) fn refuse(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 

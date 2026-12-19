@@ -1657,6 +1657,17 @@ const mix3 = await p.evaluate(async () => (await (await fetch("api/playlists")).
 check("Back to the default gives Mixes its rules back", JSON.stringify(mix3.rules).includes('"value":20') && !JSON.stringify(mix3.rules).includes('"value":45'), mix3.rules);
 await p.keyboard.press("Escape");
 
+// Settings → Activity (admins): this browser, what it plays, the plays of late.
+const someSong = await p.evaluate(async () => (await (await fetch("/api/tracks?limit=1&sort=title")).json()).rows[0]);
+await p.evaluate((id) => fetch("/api/now", { method: "POST", headers: { "content-type": "application/json", "x-aoede": "1" }, body: JSON.stringify({ track: id, position: 61, paused: false }) }), someSong.id);
+await p.click("#settings-button");
+await p.evaluate(() => (document.querySelector('#settings [data-tab="activity"]') as HTMLElement).click());
+await p.waitForFunction(() => /this browser/.test(document.getElementById("activity-devices")!.textContent!), { timeout: 5000 }).catch(() => {});
+const devicesText = await text("#activity-devices");
+check("Activity lists this browser and what it plays", devicesText.includes("(this browser)") && devicesText.includes(someSong.title) && devicesText.includes("1:01"), devicesText);
+check("Activity lists the plays of late", (await p.$$("#activity-plays tbody tr")).length > 0, await text("#activity-plays"));
+await p.keyboard.press("Escape");
+
 // Dark mode.
 await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
 await p.evaluate(() => (document.querySelector('.side li') as HTMLElement).click());

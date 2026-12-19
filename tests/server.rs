@@ -335,6 +335,8 @@ async fn people_have_their_own_playlists_and_only_the_permissions_given() {
         ("POST", "/api/health/trash"),
         ("GET", "/api/health/mp4"),
         ("POST", "/api/health/repair"),
+        ("GET", "/api/activity"),
+        ("DELETE", "/api/activity/sessions/1"),
         ("POST", "/api/health/check"),
         ("GET", "/api/changes"),
         ("GET", "/api/backups"),
@@ -402,6 +404,20 @@ async fn people_have_their_own_playlists_and_only_the_permissions_given() {
     assert!(a["activity"].as_array().unwrap().iter().all(|e| e["who"] == "Daughter"), "{a}");
     let a = json_of(bare(&app, "GET", "/api/account", serde_json::Value::Null, &as_admin).await).await;
     assert!(a["activity"].as_array().unwrap().iter().any(|e| e["who"] == "Daughter"));
+
+    // Anyone says what they play; the admin sees every device, and can sign hers out.
+    let res = bare(&app, "POST", "/api/now", serde_json::json!({ "track": null }), &as_her).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let a = json_of(bare(&app, "GET", "/api/activity", serde_json::Value::Null, &as_admin).await).await;
+    let devices = a["devices"].as_array().unwrap();
+    let hers = devices.iter().find(|d| d["user"] == "Daughter").expect("her device is listed");
+    assert!(devices.iter().any(|d| d["user"] == "admin" && d["current"] == true), "{a}");
+    assert_eq!(a["people"].as_array().unwrap().len(), 2);
+    let res = bare(&app, "DELETE", &format!("/api/activity/sessions/{}", hers["id"]), serde_json::Value::Null, &as_admin).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(bare(&app, "GET", "/api/libraries", serde_json::Value::Null, &as_her).await.status(), StatusCode::UNAUTHORIZED, "signed out");
+    let her = sign_in(&app, "daughter", "her own password").await;
+    let as_her = [("cookie", her.as_str()), ("x-aoede", "1")];
 
     // The admin lets her add music; then the inbox opens, and the health page still does not.
     let res = bare(&app, "PUT", &format!("/api/users/{her_id}"), serde_json::json!({ "add_music": true }), &as_admin).await;

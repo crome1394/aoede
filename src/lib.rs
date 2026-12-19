@@ -1,6 +1,7 @@
 //! Aoede: a music library and player for the browser.
 
 pub mod account;
+pub mod activity;
 pub mod adding;
 pub mod api;
 pub mod auth;
@@ -63,6 +64,8 @@ pub struct App {
     pub limiter: auth::Limiter,
     /// The damage check of library health.
     pub checker: Arc<health::Checker>,
+    /// What each signed-in device is playing (Settings → Activity).
+    pub now: activity::NowPlaying,
 }
 
 pub type State = Arc<App>;
@@ -75,7 +78,7 @@ impl App {
         if let Err(e) = crate::changes::recover(&conn) {
             tracing::warn!("checking for change plans cut off by a restart: {e:#}");
         }
-        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)), net: Arc::new(serve::Listeners::new(serve::Limits::default())), limiter: auth::Limiter::default(), checker: Arc::default() })
+        Arc::new(Self { cfg, db: Mutex::new(conn), scanner: Arc::default(), conversions: stream::conversion_slots(), waves: Arc::new(tokio::sync::Semaphore::new(1)), net: Arc::new(serve::Listeners::new(serve::Limits::default())), limiter: auth::Limiter::default(), checker: Arc::default(), now: activity::NowPlaying::default() })
     }
 }
 

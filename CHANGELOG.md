@@ -71,6 +71,10 @@ All notable changes to Aoede. The format follows
 - Song details can be written into WMA files (only their tags change; the
   audio and other attributes stay byte for byte). WMA's own names for sort
   order, compilation and MusicBrainz ids are read too.
+- Settings → Activity (admins): every device signed in, by person, with
+  the song it is playing now and how far in (each player says so every 20
+  seconds), Sign out for any device, and the plays of late, everyone's or
+  one person's, with how much of each was heard.
 - A Better copy column in the song list: ▲ FLAC, ▲ 320k MP3 and so on
   where a clearly better-sounding copy of the song (lossless over lossy,
   more bits or a higher sample rate, or 64 kbit/s more) is elsewhere in

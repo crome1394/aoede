@@ -495,8 +495,18 @@ on('error', () => {
   loaded = false;
   failed(`Could not play “${track?.title ?? 'this song'}”.`);
 });
+// ---- Telling the server what plays (Settings → Activity, for admins) -----
+
+let nowSaid = 0;
+function sayNow(keepalive = false, nothing = false) {
+  nowSaid = Date.now();
+  const body = JSON.stringify(nothing || !track ? { track: null } : { track: track.id, position: audio.currentTime || 0, paused: audio.paused });
+  api('now', { method: 'POST', body, keepalive }).catch(() => {});
+}
+
 on('timeupdate', () => {
   hear();
+  if (!audio.paused && Date.now() - nowSaid > 20000) sayNow();
   drawTime();
   if (!audio.paused) prepare();
   if (Date.now() - lastSaved > 15000) savePlace();
@@ -505,9 +515,11 @@ for (const e of ['play', 'pause']) {
   on(e, () => {
     drawControls();
     savePlace();
+    sayNow();
   });
 }
 addEventListener('pagehide', () => {
+  sayNow(true, true);
   if (track) savePlace(true);
   endListen(false, true);
 });
@@ -515,6 +527,8 @@ addEventListener('pagehide', () => {
 // ---- Now-playing bar -----------------------------------------------------
 
 function drawTrack() {
+  // A new song (gapless ones start without a play event).
+  setTimeout(() => sayNow(), 500);
   $('np-title').textContent = track.title;
   $('np-artist').textContent = [track.artist, track.album].filter(Boolean).join(' — ');
   $('np-title').classList.toggle('guessed', !!(track.guessed & 1));

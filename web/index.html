@@ -234,6 +234,7 @@
     <button type="button" role="tab" data-tab="smartlists" title="Smart playlists">Playlists</button>
     <button type="button" role="tab" data-tab="editing" data-needs="fix_library">Editing</button>
     <button type="button" role="tab" data-tab="users" data-needs="admin">Users</button>
+    <button type="button" role="tab" data-tab="activity" data-needs="admin">Activity</button>
     <button type="button" role="tab" data-tab="backups" id="tab-backups">Backups</button>
     <button type="button" role="tab" data-tab="about">About</button>
   </div>
@@ -357,6 +358,22 @@
       <tbody></tbody>
     </table>
     <p id="smartlists-msg" class="small" aria-live="polite"></p>
+  </section>
+  <section data-panel="activity" hidden>
+    <h3>Signed in</h3>
+    <p class="muted small">Every device signed in, and what it is playing now (each player says so every
+      20 seconds). Sign out ends a device's session; it has to sign in again.</p>
+    <table class="libraries activity" id="activity-devices">
+      <thead><tr><th>Person</th><th>Device</th><th>Now playing</th><th>Last seen</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <h3>Played lately</h3>
+    <label class="row">Whose plays <select id="activity-who"><option value="">Everyone</option></select></label>
+    <table class="libraries activity" id="activity-plays">
+      <thead><tr><th>When</th><th>Person</th><th>Song</th><th class="num">Heard</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="activity-msg" class="small" aria-live="polite"></p>
   </section>
   <section data-panel="users" hidden>
     <p class="muted small">Everyone has their own playlists, ratings, loved songs, play counts and
