@@ -542,3 +542,8 @@ html.glass dialog:has(> dialog.floating[open]) { backdrop-filter: none; }
 
 .info-path > span { flex: 1; min-width: 0; }
 .info-path button { font: 500 .8rem system-ui, sans-serif; font-style: normal; flex: none; padding: .15rem .6rem; }
+
+/* The Better copy column: a link to that copy. */
+.tl-row .better { color: var(--accent); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-row .better:hover { text-decoration: underline; }
+.tl-body:focus .tl-row.sel .better { color: var(--on-accent); }

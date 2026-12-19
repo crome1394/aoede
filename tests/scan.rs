@@ -1731,6 +1731,16 @@ fn one_copy_of_each_song_keeps_albums_whole() {
         [Some(0), Some(1), Some(2), None],
         "lossless first, then the album's own copy over the compilation's; a song with no copy has no rank"
     );
+    // The Better copy column: the lossless copy for both MP3s, none for it
+    // or for the two MP3s against each other (the same bit rate).
+    let better = |p: &str| {
+        let rows = browse::by_ids(&conn, 1, &[id(p)]).unwrap();
+        rows[0].better.as_ref().map(|b| (b.id, b.format.clone()))
+    };
+    let flac = id("Lossless/Album/01 Hit.flac");
+    assert_eq!(better("Band/Album/01 Hit.mp3"), Some((flac, "flac".to_string())));
+    assert_eq!(better("Various/Now 1/05 Hit.mp3"), Some((flac, "flac".to_string())));
+    assert_eq!((better("Lossless/Album/01 Hit.flac"), better("Band/Album/02 Other.mp3")), (None, None));
     let paths = |f: &Filter| browse::tracks(&conn, f, "title", false, 0, 50).unwrap().rows.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
     let one = Filter { one_copy: true, ..yours() };
     assert_eq!(paths(&yours()).len(), 4, "off: every copy");

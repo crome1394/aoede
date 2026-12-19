@@ -45,7 +45,23 @@ export const COLUMNS = [
   { key: 'rating', label: 'Rating', width: '6.2rem', sort: 'rating', cell: ratingCell, title: 'Rating (1–5, 0 clears)' },
   { key: 'plays', label: 'Plays', width: '4rem', sort: 'plays', num: true, show: (r) => r.plays || '' },
   { key: 'last_played', label: 'Last played', width: '7rem', sort: 'played', show: (r) => ago(r.last_played) },
+  { key: 'better', label: 'Better copy', width: '7.5rem', sort: 'better', cell: betterCell, title: 'A clearly better-sounding copy of the song is elsewhere in the library (click to go to it)' },
 ];
+
+/// "FLAC 24/96", "320k MP3": how a copy sounds, in short.
+export function qualityText(q) {
+  const f = (q.format || '').toUpperCase();
+  if (['FLAC', 'ALAC', 'WAV', 'AIFF', 'APE', 'WAVPACK'].includes(f)) {
+    const deep = (q.bit_depth ?? 16) > 16 || (q.sample_rate ?? 44100) > 48000;
+    return deep ? `${f} ${q.bit_depth ?? '?'}/${Math.round((q.sample_rate ?? 0) / 1000)}` : f;
+  }
+  return q.bitrate ? `${q.bitrate}k ${f}` : f;
+}
+
+function betterCell(r) {
+  if (!r.better) return el('div');
+  return el('div', { class: 'better', text: `▲ ${qualityText(r.better)}`, 'data-act': 'better', title: `A better copy is in the library (${qualityText(r.better)}, this one ${qualityText(r)}): click to go to it` });
+}
 
 function loveCell(r) {
   return el('div', { class: `love${r.starred ? ' on' : ''}`, text: '♥', 'data-act': 'love', title: r.starred ? 'Loved: click to unlove' : 'Love' });
@@ -59,14 +75,14 @@ function ratingCell(r) {
   return cell;
 }
 
-export const DEFAULT_COLUMNS = ['starred', 'track_no', 'title', 'duration_ms', 'artist', 'album', 'genre', 'year', 'rating', 'plays'];
+export const DEFAULT_COLUMNS = ['starred', 'track_no', 'title', 'duration_ms', 'artist', 'album', 'genre', 'year', 'rating', 'plays', 'better'];
 /// Columns that came after a person may have chosen theirs: shown once.
-export const NEW_COLUMNS = { 2: ['starred', 'rating', 'plays'] };
+export const NEW_COLUMNS = { 2: ['starred', 'rating', 'plays'], 3: ['better'] };
 
 export class TrackList {
   // fetchPage(offset, limit, { signal, count }) → { total, seconds, rows };
   // total and seconds come only when count is true.
-  constructor(root, { fetchPage, fetchIds, columns, widths, sort, desc, onSort, onColumns, onWidths, onCount, onActivate, onMark, onMenu, onRemove, canReorder, onReorder }) {
+  constructor(root, { fetchPage, fetchIds, columns, widths, sort, desc, onSort, onColumns, onWidths, onCount, onActivate, onMark, onBetter, onMenu, onRemove, canReorder, onReorder }) {
     this.fetchPage = fetchPage;
     // Every song's id, in the list's order: for selections not all loaded.
     this.fetchIds = fetchIds;
@@ -74,7 +90,7 @@ export class TrackList {
     // `selected` is the one the keys move from (and acts alone).
     this.ranges = [];
     this.anchor = -1;
-    Object.assign(this, { onSort, onColumns, onWidths, onCount, onActivate, onMark, onMenu, onRemove, canReorder, onReorder });
+    Object.assign(this, { onSort, onColumns, onWidths, onCount, onActivate, onMark, onBetter, onMenu, onRemove, canReorder, onReorder });
     this.widths = { ...(widths ?? {}) }; // column key → pixels, for columns dragged to a size
     this.columns = columns;
     this.sort = sort;
@@ -554,6 +570,7 @@ export class TrackList {
     const r = row && this.row(Number(row.dataset.i));
     if (!act || !r) return;
     if (act.dataset.act === 'love') this.onMark?.(r, { starred: !r.starred });
+    else if (act.dataset.act === 'better') this.onBetter?.(r);
     else {
       const n = Number(act.dataset.n);
       this.onMark?.(r, { rating: r.rating === n ? 0 : n });

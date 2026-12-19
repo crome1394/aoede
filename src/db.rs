@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 /// The schema this build writes. Each upgrade step in `migrate` raises
 /// `PRAGMA user_version` by one, inside its own transaction.
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -143,7 +143,11 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         })?;
     }
     if version < 16 {
+        // Copies are ranked once the database is up to date (below).
         conn.execute_batch(&format!("BEGIN;{SCHEMA_16}PRAGMA user_version = 16;COMMIT;"))?;
+    }
+    if version < 17 {
+        conn.execute_batch("BEGIN;ALTER TABLE tracks ADD COLUMN better_id INTEGER;PRAGMA user_version = 17;COMMIT;")?;
         crate::dups::refresh(conn)?;
     }
     Ok(())

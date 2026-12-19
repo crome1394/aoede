@@ -71,6 +71,10 @@ All notable changes to Aoede. The format follows
 - Song details can be written into WMA files (only their tags change; the
   audio and other attributes stay byte for byte). WMA's own names for sort
   order, compilation and MusicBrainz ids are read too.
+- A Better copy column in the song list: ▲ FLAC, ▲ 320k MP3 and so on
+  where a clearly better-sounding copy of the song (lossless over lossy,
+  more bits or a higher sample rate, or 64 kbit/s more) is elsewhere in
+  the library; a click goes to it. Shown once to everyone, and sortable.
 - Show one copy of each song (Settings → Playlists, each person's own): the
   song list, search and smart playlists show only the best copy of a song
   that is in the library more than once (the same artist, title and

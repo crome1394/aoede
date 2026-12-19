@@ -124,6 +124,11 @@ const list = new TrackList($('songs'), {
   },
   onActivate: (row, index, how) => playFromList(row, index, how),
   onMark: (row, change) => markSongs([row.id], change),
+  // The Better copy column: to that copy, in the song list.
+  onBetter: async (row) => {
+    const [b] = await api(`tracks/by-id?ids=${row.better.id}`).catch(() => []);
+    if (b) revealSong({ id: b.id, library_id: b.library });
+  },
   onMenu: (row, index, x, y) => menu(x, y, songItems(row, index)),
   onRemove: (row, index) => {
     if (!inList()) return;

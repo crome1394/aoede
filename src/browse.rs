@@ -144,6 +144,7 @@ pub fn order_by(sort: &str, descending: bool) -> String {
         "time" => format!("t.duration_ms {dir}, t.title_key"),
         "added" => format!("t.added {dir}, t.id {dir}"),
         "format" => format!("t.format {dir}, t.bitrate {dir}, t.title_key"),
+        "better" => format!("t.better_id IS NULL {dir}, t.artist_key, {album_order}"),
         "rating" => format!("coalesce(u.rating, 0) {dir}, t.artist_key, {album_order}"),
         "starred" => format!("u.starred IS NULL {dir}, u.starred DESC, t.artist_key, {album_order}"),
         "plays" => format!("coalesce(u.plays, 0) {dir}, u.last_played {dir}, t.artist_key, {album_order}"),
@@ -182,6 +183,19 @@ pub struct TrackRow {
     /// What the damage check found wrong with the file (see `health`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub damaged: Option<String>,
+    /// A clearly better copy of the song elsewhere in the library (see
+    /// `dups`): its id, format, bit rate, bits and sample rate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub better: Option<Better>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Better {
+    pub id: i64,
+    pub format: String,
+    pub bitrate: Option<i64>,
+    pub bit_depth: Option<i64>,
+    pub sample_rate: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -233,11 +247,12 @@ const ROW: &str = "t.id, coalesce(t.title, t.guess_title), t.path, coalesce(t.ar
     t.has_art, t.library_id, t.added,
     (t.title IS NULL) | ((t.artist IS NULL AND t.guess_artist IS NOT NULL) << 1) | ((t.album IS NULL AND t.guess_album IS NOT NULL) << 2),
     u.rating, u.starred IS NOT NULL, coalesce(u.plays, 0), u.last_played,
-    (SELECT c.problem FROM track_checks c WHERE c.track_id = t.id AND c.ok = 0 AND c.mtime = t.mtime)";
+    (SELECT c.problem FROM track_checks c WHERE c.track_id = t.id AND c.ok = 0 AND c.mtime = t.mtime),
+    b.id, coalesce(b.format, ''), b.bitrate, b.bit_depth, b.sample_rate";
 /// What `ROW` reads from: a track and what this person has done with it.
 /// (The id is a number from the session, not text from the request.)
 pub fn from(user: i64) -> String {
-    format!("tracks t LEFT JOIN user_tracks u ON u.track_id = t.id AND u.user_id = {user}")
+    format!("tracks t LEFT JOIN user_tracks u ON u.track_id = t.id AND u.user_id = {user} LEFT JOIN tracks b ON b.id = t.better_id AND b.status = 'ok'")
 }
 
 fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
@@ -264,6 +279,10 @@ fn track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
         plays: r.get(19)?,
         last_played: r.get(20)?,
         damaged: r.get(21)?,
+        better: match r.get::<_, Option<i64>>(22)? {
+            Some(id) => Some(Better { id, format: r.get(23)?, bitrate: r.get(24)?, bit_depth: r.get(25)?, sample_rate: r.get(26)? }),
+            None => None,
+        },
         path,
     })
 }
